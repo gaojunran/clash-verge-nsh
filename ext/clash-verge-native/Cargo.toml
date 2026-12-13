@@ -6,7 +6,6 @@ members = ["."]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
-publish = false
 
 # Every upstream crate comes from one commit: declare the rev here once and
 # `mise run upstream:bump` moves all of them together. Two revs of the same
@@ -60,6 +59,6 @@ sysproxy.workspace = true
 
 # P1 links the whole upstream crate set so the git rev is proven to resolve in
 # one place; only `clash-verge-i18n` answers a call until P2's runtime uses the
-# rest, so the unused-dependency lint stays off for this crate alone.
-[lints.rust]
-unused_crate_dependencies = "allow"
+# rest, so cargo's unused-dependency lint stays off for this crate alone.
+[lints.cargo]
+unused_dependencies = "allow"
