@@ -1,0 +1,65 @@
+[workspace]
+resolver = "3"
+members = ["."]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+# Every upstream crate comes from one commit: declare the rev here once and
+# `mise run upstream:bump` moves all of them together. Two revs of the same
+# repository would compile its crates twice and mix their types.
+[workspace.dependencies]
+clash-verge-backup-archive = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash-verge-config-render = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash-verge-draft = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash-verge-i18n = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash-verge-limiter = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash-verge-logging = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash-verge-media-unlock = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash-verge-profile = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash-verge-profile-script = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash-verge-proxy-view = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash-verge-runtime-bundle = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash-verge-signal = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash-verge-subscription = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash-verge-task = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e98621e87ea6c37953521162d9b1414790" }
+clash_verge_service_ipc = { git = "https://github.com/clash-verge-rev/clash-verge-service-ipc.git", rev = "a9fc7314802ded05fef1a5e3e6860365983ac64e", default-features = false, features = ["client"] }
+sysproxy = { git = "https://github.com/clash-verge-rev/sysproxy-rs.git", rev = "995ad8130bc6b9c5afb6ee46196dc60111baae76", features = ["guard"] }
+nsh-core = "0.9.0"
+nsh-base = { version = "0.9.0", default-features = false }
+
+[package]
+name = "clash-verge-native"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+nsh-core.workspace = true
+nsh-base.workspace = true
+clash-verge-backup-archive.workspace = true
+clash-verge-config-render.workspace = true
+clash-verge-draft.workspace = true
+clash-verge-i18n.workspace = true
+clash-verge-limiter.workspace = true
+clash-verge-logging.workspace = true
+clash-verge-media-unlock.workspace = true
+clash-verge-profile.workspace = true
+clash-verge-profile-script.workspace = true
+clash-verge-proxy-view.workspace = true
+clash-verge-runtime-bundle.workspace = true
+clash-verge-signal.workspace = true
+clash-verge-subscription.workspace = true
+clash-verge-task.workspace = true
+clash_verge_service_ipc.workspace = true
+sysproxy.workspace = true
+
+# P1 links the whole upstream crate set so the git rev is proven to resolve in
+# one place; only `clash-verge-i18n` answers a call until P2's runtime uses the
+# rest, so the unused-dependency lint stays off for this crate alone.
+[lints.rust]
+unused_crate_dependencies = "allow"

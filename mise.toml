@@ -1,0 +1,63 @@
+## Tools used by this project. Nothing here is installed globally: mise keeps
+## every one of them under its own installs directory.
+##
+## The last four are for building the Windows app from Linux (`nsh` builds the
+## runner itself when the app has Rust crates, and `cargo-xwin` supplies MSVC's
+## C runtime and the Windows SDK headers and libraries).
+[tools]
+rust = "1.100.1"
+node = "26.15.0"
+"github:longbridge/nsh" = "0.9.0"
+"conda:clang" = "22.1.8"
+"conda:lld" = "22.1.8"
+"conda:llvm-tools" = "22.1.8"
+"conda:libclang" = "22.1.8"
+"github:rust-cross/cargo-xwin" = "0.25.0"
+
+[tasks.dev]
+description = "Run the app in the desktop development host (needs GTK 4.14+ on Linux)"
+run = "nsh run"
+
+[tasks.run]
+description = "Alias of `dev`"
+run = "nsh run"
+
+[tasks.check]
+description = "Type check TSX and `cargo check` the Rust extension"
+run = ["nsh check", "cargo check --manifest-path ext/clash-verge-native/Cargo.toml --all-targets"]
+
+[tasks.test]
+description = "Run the TypeScript tests and the extension's Rust tests"
+run = "nsh test"
+
+[tasks.build]
+description = "Build the bundle"
+run = "nsh build"
+
+[tasks.package]
+description = "Package the app for this machine"
+run = "nsh package"
+
+[tasks.locales]
+description = "Regenerate locales/ from the upstream Tauri app's src/locales JSON"
+run = "node scripts/locales.mjs"
+
+[tasks."upstream:bump"]
+description = "Move the upstream crate rev to upstream/dev's HEAD and re-resolve"
+run = "scripts/upstream-bump.sh"
+
+[tasks.fmt]
+description = "Format the Rust extension"
+run = "cargo fmt --manifest-path ext/clash-verge-native/Cargo.toml"
+
+[tasks."windows:package"]
+description = "Cross-build the Windows app into .nsh/out/Clash Verge/ (launchable through WSL interop)"
+run = """
+export LIBCLANG_PATH="$(mise where conda:libclang)/lib"
+export PATH="$(mise where conda:llvm-tools)/bin:$(mise where conda:clang)/bin:$(mise where conda:lld)/bin:$PATH"
+nsh package --target windows
+"""
+
+[tasks."windows:target"]
+description = "Add the MSVC target to this project's Rust toolchain"
+run = "rustup target add x86_64-pc-windows-msvc"

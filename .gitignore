@@ -1,0 +1,8 @@
+/.nsh/
+/app/.nsh/
+/target/
+/ext/clash-verge-native/target/
+node_modules/
+.tmp/
+# Local [patch] overrides pointing at a checkout of the upstream crates.
+/.cargo/config.toml

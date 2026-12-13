@@ -1,0 +1,22 @@
+{
+  "name": "Clash Verge",
+  "id": "io.github.clash-verge-rev.clash-verge-nsh",
+  "version": "0.1.0",
+  "build": 1,
+  "nsh": ">=0.9, <0.10",
+  "entry": "app/App.tsx",
+  "theme": "theme.json",
+  "appearance": "system",
+  "schemes": ["clash"],
+  "singleInstance": true,
+  "window": {
+    "title": "Clash Verge",
+    "defaultSize": { "width": 1100, "height": 720 },
+    "minSize": { "width": 880, "height": 560 },
+    "titleBar": { "style": "hidden", "height": 38 }
+  },
+  "application": { "quitMode": "explicit" },
+  "dependencies": {
+    "clash-verge-native": { "path": "ext/clash-verge-native" }
+  }
+}

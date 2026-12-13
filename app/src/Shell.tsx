@@ -1,0 +1,50 @@
+// The window and the frame around every page: the app's own title bar, the
+// sidebar of the eight routes, and the tray icon that keeps the app running
+// with no window (`application.quitMode: "explicit"` in nsh.json).
+import { cleanup, effect, signal, View } from "nsh";
+import { Application, Tray, currentWindow } from "nsh/desktop";
+import { t } from "nsh/i18n";
+import tray from "../assets/icons/tray.svg";
+import { setLanguage, startupLanguage } from "./i18n";
+import { RoutePage } from "./pages/RoutePage";
+import { routes, type RouteId } from "./routes";
+import { Sidebar } from "./sidebar/Sidebar";
+import { TitleBar } from "./titlebar/TitleBar";
+
+setLanguage(startupLanguage());
+
+export function Shell() {
+  const win = currentWindow();
+  const route = signal<RouteId>("home");
+  const collapsed = signal(false);
+
+  // The close button hides the window; the app keeps running in the tray.
+  win.on("closePress", () => win.hide());
+  // A later launch on Windows and Linux asks the app to show itself again.
+  Application.on("reopen", () => win.focus());
+
+  effect(() => {
+    Tray.set({
+      icon: tray,
+      tooltip: "Clash Verge",
+      onClick: () => win.focus(),
+      menu: [
+        { label: t("shell.tray.show"), onSelect: () => win.focus() },
+        { label: t("shell.tray.hide"), onSelect: () => win.hide() },
+        { type: "separator" },
+        { role: "quit", label: t("shell.tray.quit") },
+      ],
+    });
+  });
+  cleanup(() => Tray.set(null));
+
+  return (
+    <View class="flex-1 bg-background">
+      <TitleBar collapsed={collapsed} onToggleCollapsed={() => collapsed.update((c) => !c)} />
+      <View class="flex-1 flex-row">
+        <Sidebar current={route} onSelect={(id) => route.set(id)} collapsed={collapsed} />
+        <RoutePage route={() => routes.find((r) => r.id === route()) ?? routes[0]} />
+      </View>
+    </View>
+  );
+}

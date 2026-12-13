@@ -1,0 +1,23 @@
+# Local development against a checkout of the upstream crates.
+#
+# Copy this file to `.cargo/config.toml` (untracked) and point the paths at
+# `~/Projects/clash-verge-rev/crates` to build the extension against the
+# upstream sources instead of the pinned git rev. Cargo then takes these crates
+# from the paths, and `ext/clash-verge-native/Cargo.lock` records them without a
+# source: do not commit that lock while the patch is in place.
+#
+# [patch."https://github.com/clash-verge-rev/clash-verge-rev"]
+# clash-verge-backup-archive = { path = "../../clash-verge-rev/crates/clash-verge-backup-archive" }
+# clash-verge-config-render = { path = "../../clash-verge-rev/crates/clash-verge-config-render" }
+# clash-verge-draft = { path = "../../clash-verge-rev/crates/clash-verge-draft" }
+# clash-verge-i18n = { path = "../../clash-verge-rev/crates/clash-verge-i18n" }
+# clash-verge-limiter = { path = "../../clash-verge-rev/crates/clash-verge-limiter" }
+# clash-verge-logging = { path = "../../clash-verge-rev/crates/clash-verge-logging" }
+# clash-verge-media-unlock = { path = "../../clash-verge-rev/crates/clash-verge-media-unlock" }
+# clash-verge-profile = { path = "../../clash-verge-rev/crates/clash-verge-profile" }
+# clash-verge-profile-script = { path = "../../clash-verge-rev/crates/clash-verge-profile-script" }
+# clash-verge-proxy-view = { path = "../../clash-verge-rev/crates/clash-verge-proxy-view" }
+# clash-verge-runtime-bundle = { path = "../../clash-verge-rev/crates/clash-verge-runtime-bundle" }
+# clash-verge-signal = { path = "../../clash-verge-rev/crates/clash-verge-signal" }
+# clash-verge-subscription = { path = "../../clash-verge-rev/crates/clash-verge-subscription" }
+# clash-verge-task = { path = "../../clash-verge-rev/crates/clash-verge-task" }
