@@ -5,13 +5,10 @@ import { cleanup, effect, signal, View } from "nsh";
 import { Application, Tray, currentWindow } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import tray from "../assets/icons/tray.svg";
-import { setLanguage, startupLanguage } from "./i18n";
 import { RoutePage } from "./pages/RoutePage";
 import { routes, type RouteId } from "./routes";
 import { Sidebar } from "./sidebar/Sidebar";
 import { TitleBar } from "./titlebar/TitleBar";
-
-setLanguage(startupLanguage());
 
 export function Shell() {
   const win = currentWindow();

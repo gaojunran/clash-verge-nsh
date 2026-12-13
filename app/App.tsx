@@ -2,7 +2,11 @@
 // pages, and the page the sidebar selects.
 import { mount } from "nsh";
 import { Window } from "nsh/desktop";
+import { setLanguage, startupLanguage } from "./src/i18n";
 import { Shell } from "./src/Shell";
+
+// The user's language, or the system's, before the first frame.
+setLanguage(startupLanguage());
 
 mount(() => (
   <Window id="main">

@@ -27,13 +27,18 @@ export function TitleBar(props: { collapsed: () => boolean; onToggleCollapsed: (
     >
       <View
         onPress={props.onToggleCollapsed}
+        accessibilityLabel={props.collapsed() ? t("shell.sidebar.expand") : t("shell.sidebar.collapse")}
         class="size-6 items-center justify-center rounded-md hover:bg-muted active:bg-accent"
       >
         <Text class="text-sm text-muted-foreground">{props.collapsed() ? "»" : "«"}</Text>
       </View>
       <Text class="ml-2 text-sm font-semibold text-foreground">Clash Verge</Text>
       <View class="flex-1" />
-      <View onPress={(e) => pickLanguage(e.pagePosition)} class="rounded-md px-2 py-1 hover:bg-muted active:bg-accent">
+      <View
+        onPress={(e) => pickLanguage(e.pagePosition)}
+        accessibilityLabel={t("shell.language")}
+        class="rounded-md px-2 py-1 hover:bg-muted active:bg-accent"
+      >
         <Text class="text-xs text-muted-foreground">{t("shell.language")}</Text>
       </View>
     </View>

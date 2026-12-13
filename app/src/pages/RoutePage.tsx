@@ -8,9 +8,11 @@ import type { Route } from "../routes";
 
 function Field(props: { label: string; value: string }) {
   return (
-    <View class="flex-row items-center justify-between gap-4">
-      <Text class="text-sm text-muted-foreground">{props.label}</Text>
-      <Text class="shrink text-sm text-card-foreground">{props.value}</Text>
+    <View class="flex-row items-center gap-4">
+      <Text class="shrink-0 text-sm text-muted-foreground">{props.label}</Text>
+      <Text class="flex-1 text-right text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
+        {props.value}
+      </Text>
     </View>
   );
 }
