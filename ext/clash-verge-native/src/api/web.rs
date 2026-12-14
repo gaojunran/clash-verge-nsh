@@ -8,7 +8,7 @@
 
 use nsh_core::prelude::{Signal, global};
 
-use super::{ApiConfigs, ApiVersion, Traffic};
+use super::{ApiConfigs, ApiVersion, Memory, Traffic};
 
 const NO_CORE: &str = "the core's API needs a native target: the web build has no socket to call";
 
@@ -48,4 +48,8 @@ pub async fn traffic() -> Signal<Traffic> {
 
 pub async fn connections_count() -> Signal<u32> {
     global::<u32>()
+}
+
+pub async fn memory() -> Signal<Memory> {
+    global::<Memory>()
 }

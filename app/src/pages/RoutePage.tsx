@@ -5,7 +5,8 @@
 import { Scroll, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
-import { Field } from "../components/Field";
+import { CardRow } from "../components/CardRow";
+import { PageHeader } from "../components/PageHeader";
 import type { Route } from "../routes";
 import { CoreLogs } from "./CoreLogs";
 import { CorePanel } from "./CorePanel";
@@ -21,10 +22,10 @@ function NativePanel(props: { info: NativeInfo }) {
   return (
     <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
       <Text class="text-sm font-medium text-card-foreground">{t("shell.native.title")}</Text>
-      <Field label={t("shell.native.version")} value={Native.version()} />
-      <Field label={t("shell.native.systemLanguage")} value={Native.systemLanguage()} />
-      <Field label={t("shell.native.upstream")} value={Native.upstream()} />
-      <Field label={t("shell.native.dataDir")} value={props.info.dataDir || "—"} />
+      <CardRow label={t("shell.native.version")} value={Native.version()} />
+      <CardRow label={t("shell.native.systemLanguage")} value={Native.systemLanguage()} />
+      <CardRow label={t("shell.native.upstream")} value={Native.upstream()} />
+      <CardRow label={t("shell.native.dataDir")} value={props.info.dataDir || "—"} />
     </View>
   );
 }
@@ -36,16 +37,16 @@ function ConfigPanel(props: { info: NativeInfo; verge: Record<string, unknown> }
   return (
     <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
       <Text class="text-sm font-medium text-card-foreground">{t("shell.native.config")}</Text>
-      <Field label={t("settings.sections.clash.form.fields.clashCore")} value={props.info.clashCore} />
-      <Field label={t("settings.sections.clash.form.fields.logLevel")} value={props.info.logLevel} />
-      <Field label={t("settings.modals.clashPort.fields.mixed")} value={String(props.info.mixedPort)} />
-      <Field label={t("settings.sections.clash.form.fields.external")} value={props.info.externalController} />
-      <Field label={t("shell.native.secret")} value={props.info.secret || "—"} />
-      <Field label={t("settings.components.verge.basic.fields.themeMode")} value={setting("theme_mode")} />
-      <Field label={t("settings.components.verge.basic.fields.language")} value={setting("language")} />
-      <Field label={t("settings.components.verge.basic.fields.startPage")} value={setting("start_page")} />
-      <Field label={t("settings.modals.tun.title")} value={setting("enable_tun_mode")} />
-      <Field label={t("settings.sections.proxyControl.fields.systemProxy")} value={setting("enable_system_proxy")} />
+      <CardRow label={t("settings.sections.clash.form.fields.clashCore")} value={props.info.clashCore} />
+      <CardRow label={t("settings.sections.clash.form.fields.logLevel")} value={props.info.logLevel} />
+      <CardRow label={t("settings.modals.clashPort.fields.mixed")} value={String(props.info.mixedPort)} />
+      <CardRow label={t("settings.sections.clash.form.fields.external")} value={props.info.externalController} />
+      <CardRow label={t("shell.native.secret")} value={props.info.secret || "—"} />
+      <CardRow label={t("settings.components.verge.basic.fields.themeMode")} value={setting("theme_mode")} />
+      <CardRow label={t("settings.components.verge.basic.fields.language")} value={setting("language")} />
+      <CardRow label={t("settings.components.verge.basic.fields.startPage")} value={setting("start_page")} />
+      <CardRow label={t("settings.modals.tun.title")} value={setting("enable_tun_mode")} />
+      <CardRow label={t("settings.sections.proxyControl.fields.systemProxy")} value={setting("enable_system_proxy")} />
     </View>
   );
 }
@@ -67,50 +68,50 @@ export function RoutePage(props: { route: () => Route }) {
   // The routes with a page of their own; the rest still show what they will hold.
   const built = () => ["home", "proxies", "profiles"].includes(props.route().id);
   return (
-    <Scroll class="flex-1">
-      <View class="gap-4 p-6">
-        <View class="gap-1">
-          <Text class="text-xl font-semibold text-foreground">{t(props.route().label)}</Text>
+    <View class="flex-1">
+      <PageHeader title={t(props.route().label)} />
+      <Scroll class="flex-1 bg-background">
+        <View class="gap-3 px-2.5 py-2.5">
           <If when={!built()}>
             <Text class="text-sm text-muted-foreground">{t("shell.placeholder.title")}</Text>
           </If>
+
+          {/* The core's process is the app's state: it shows on both pages that can act on it. */}
+          <If when={props.route().id === "home" || props.route().id === "settings"}>
+            <CorePanel />
+          </If>
+
+          {/* P2-C's `coreLogs()` has a surface from the start: the logs page shows the core's
+              own output until the app's log files arrive. */}
+          <If when={props.route().id === "logs"}>
+            <CoreLogs />
+          </If>
+
+          <If when={!built()}>
+            <View class="gap-2 rounded-2xl bg-card p-4">
+              <Text class="text-sm text-card-foreground">{t(props.route().planned)}</Text>
+              <Text class="text-xs text-muted-foreground">{t("shell.placeholder.body")}</Text>
+            </View>
+          </If>
+
+          {/* P2-D: the core's own data, on the two pages that read it. */}
+          <If when={props.route().id === "home"}>
+            <HomePage />
+          </If>
+
+          <If when={props.route().id === "proxies"}>
+            <ProxiesPage />
+          </If>
+
+          <If when={props.route().id === "profiles"}>
+            <ProfilesPage />
+          </If>
+
+          <If when={props.route().id === "settings"}>
+            <SettingsSection />
+          </If>
         </View>
-
-        {/* The core's process is the app's state: it shows on both pages that can act on it. */}
-        <If when={props.route().id === "home" || props.route().id === "settings"}>
-          <CorePanel />
-        </If>
-
-        {/* P2-C's `coreLogs()` has a surface from the start: the logs page shows the core's
-            own output until the app's log files arrive. */}
-        <If when={props.route().id === "logs"}>
-          <CoreLogs />
-        </If>
-
-        <If when={!built()}>
-          <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
-            <Text class="text-sm text-card-foreground">{t(props.route().planned)}</Text>
-            <Text class="text-xs text-muted-foreground">{t("shell.placeholder.body")}</Text>
-          </View>
-        </If>
-
-        {/* P2-D: the core's own data, on the two pages that read it. */}
-        <If when={props.route().id === "home"}>
-          <HomePage />
-        </If>
-
-        <If when={props.route().id === "proxies"}>
-          <ProxiesPage />
-        </If>
-
-        <If when={props.route().id === "profiles"}>
-          <ProfilesPage />
-        </If>
-
-        <If when={props.route().id === "settings"}>
-          <SettingsSection />
-        </If>
-      </View>
-    </Scroll>
+      </Scroll>
+    </View>
   );
 }

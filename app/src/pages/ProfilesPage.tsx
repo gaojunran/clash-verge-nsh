@@ -6,7 +6,7 @@
 import { effect, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
-import { Field } from "../components/Field";
+import { CardRow } from "../components/CardRow";
 
 type Summary = ReturnType<typeof Native.profileSummary>;
 type Generated = Awaited<ReturnType<typeof Native.generateConfig>>;
@@ -56,10 +56,10 @@ function SummaryCard(props: { summary: Summary }) {
       <Text class="text-sm font-medium text-card-foreground">profiles.yaml</Text>
       <If
         when={current() !== null}
-        else={<Field label={t("shell.profiles.current")} value={t("shell.profiles.empty")} />}
+        else={<CardRow label={t("shell.profiles.current")} value={t("shell.profiles.empty")} />}
       >
-        <Field label={t("shell.profiles.current")} value={name()} />
-        <Field
+        <CardRow label={t("shell.profiles.current")} value={name()} />
+        <CardRow
           label={t("shell.profiles.chain")}
           value={[
             props.summary.chain.merge,
@@ -93,9 +93,9 @@ function RuntimeCard(props: {
   return (
     <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
       <Text class="text-sm font-medium text-card-foreground">{t("shell.profiles.runtime")}</Text>
-      <Field label={t("shell.profiles.keys")} value={String(keyCount())} />
+      <CardRow label={t("shell.profiles.keys")} value={String(keyCount())} />
       <If when={props.generated() !== null}>
-        <Field label={t("shell.profiles.path")} value={props.generated()?.path ?? "—"} />
+        <CardRow label={t("shell.profiles.path")} value={props.generated()?.path ?? "—"} />
       </If>
       <Each of={logsOf(props.generated())}>
         {(line) => (

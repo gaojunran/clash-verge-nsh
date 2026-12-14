@@ -1,48 +1,24 @@
-// The bar the app draws in place of the system's: it drags the window, leaves
-// the system's window controls their room, and holds the language menu.
-import { Text, View } from "nsh";
-import { Menu, currentWindow, isAvailable, titleBar } from "nsh/desktop";
+// The bar the app draws in place of the system's, as upstream's `.the-bar`
+// (`layout.scss:197-213`): a drag area that leaves the system's window controls
+// their room, and the language menu as an icon until the settings page takes it.
+import { View } from "nsh";
+import { TitleBar as Bar } from "nsh/base";
+import { Menu } from "nsh/desktop";
 import { t } from "nsh/i18n";
+import globe from "../../assets/icons/ui/globe.svg";
+import { IconButton } from "../components/IconButton";
 import { languages, setLanguage } from "../i18n";
 
-export function TitleBar(props: { collapsed: () => boolean; onToggleCollapsed: () => void }) {
-  // The browser has no window of the app's (`isAvailable`): `titleBar()` reads
-  // all zero there and the bar keeps the height nsh.json gives it.
-  const win = isAvailable ? currentWindow() : null;
-  const area = () => (win ? win.titleBar() : titleBar());
-
-  const pickLanguage = (at: { x: number; y: number }) =>
-    Menu.popup(
-      languages().map(({ tag, name }) => ({ label: name, onSelect: () => setLanguage(tag) })),
-      at,
-    );
+export function TitleBar() {
+  const pickLanguage = () =>
+    Menu.popup(languages().map(({ tag, name }) => ({ label: name, onSelect: () => setLanguage(tag) })));
 
   return (
-    <View
-      desktop={{ windowDrag: true }}
-      class="flex-row items-center border-b border-border bg-card"
-      style={{
-        height: area().height || 38,
-        paddingLeft: area().left + 10,
-        paddingRight: area().right + 10,
-      }}
-    >
-      <View
-        onPress={props.onToggleCollapsed}
-        accessibilityLabel={props.collapsed() ? t("shell.sidebar.expand") : t("shell.sidebar.collapse")}
-        class="size-6 items-center justify-center rounded-md hover:bg-muted active:bg-accent"
-      >
-        <Text class="text-sm text-muted-foreground">{props.collapsed() ? "»" : "«"}</Text>
-      </View>
-      <Text class="ml-2 text-sm font-semibold text-foreground">Clash Verge</Text>
+    <Bar class="h-9 bg-sidebar">
       <View class="flex-1" />
-      <View
-        onPress={(e) => pickLanguage(e.pagePosition)}
-        accessibilityLabel={t("shell.language")}
-        class="rounded-md px-2 py-1 hover:bg-muted active:bg-accent"
-      >
-        <Text class="text-xs text-muted-foreground">{t("shell.language")}</Text>
+      <View class="pr-2.5">
+        <IconButton testID="language" icon={globe} iconSize={16} label={t("shell.language")} onPress={pickLanguage} />
       </View>
-    </View>
+    </Bar>
   );
 }

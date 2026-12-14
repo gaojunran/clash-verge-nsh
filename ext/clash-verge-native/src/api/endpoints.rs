@@ -329,6 +329,29 @@ mod live {
             .expect("a frame");
         let _: crate::mihomo::models::Traffic = serde_json::from_str(&frame).expect("a sample");
 
+        // The sidebar's memory line: a frame of `/memory` that parses into what it shows.
+        let (sender, mut frames) = tokio::sync::mpsc::unbounded_channel::<String>();
+        crate::mihomo::app()
+            .expect("a client")
+            .ws_memory(move |text| {
+                let _ = sender.send(text.to_owned());
+            })
+            .await
+            .expect("the memory stream opens");
+        let memory = loop {
+            let frame = tokio::time::timeout(Duration::from_secs(5), frames.recv())
+                .await
+                .expect("a memory frame within 5s")
+                .expect("a frame");
+            let sample: crate::mihomo::models::Memory =
+                serde_json::from_str(&frame).expect("a memory sample");
+            // The core's first frame can report nothing yet; the next one has the heap.
+            if sample.inuse > 0 {
+                break crate::api::Memory::from(sample);
+            }
+        };
+        assert!(memory.inuse > 0, "{memory:?}");
+
         let _ = child.kill();
         let _ = child.wait();
     }

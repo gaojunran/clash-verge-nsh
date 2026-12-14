@@ -46,10 +46,15 @@ export function Shell() {
   cleanup(() => Tray.set(null));
 
   return (
-    <View class="flex-1 bg-background">
-      <TitleBar collapsed={collapsed} onToggleCollapsed={() => collapsed.update((c) => !c)} />
+    <View class="flex-1 bg-sidebar">
+      <TitleBar />
       <View class="flex-1 flex-row">
-        <Sidebar current={route} onSelect={(id) => route.set(id)} collapsed={collapsed} />
+        <Sidebar
+          current={route}
+          onSelect={(id) => route.set(id)}
+          collapsed={collapsed}
+          onToggleCollapsed={() => collapsed.update((c) => !c)}
+        />
         <RoutePage route={() => routes.find((r) => r.id === route()) ?? routes[0]} />
       </View>
     </View>

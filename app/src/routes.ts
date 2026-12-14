@@ -1,14 +1,14 @@
 // The eight pages of the upstream Tauri app, in its order. P1 draws each as a
 // placeholder; the pages themselves arrive in P3 and later.
 import type { TranslationKey } from "nsh/i18n";
-import connections from "../assets/icons/connections.svg";
-import home from "../assets/icons/home.svg";
-import logs from "../assets/icons/logs.svg";
-import profiles from "../assets/icons/profiles.svg";
-import proxies from "../assets/icons/proxies.svg";
-import rules from "../assets/icons/rules.svg";
-import settings from "../assets/icons/settings.svg";
-import unlock from "../assets/icons/unlock.svg";
+import connections from "../assets/icons/nav/connections.svg";
+import home from "../assets/icons/nav/home.svg";
+import logs from "../assets/icons/nav/logs.svg";
+import profiles from "../assets/icons/nav/profiles.svg";
+import proxies from "../assets/icons/nav/proxies.svg";
+import rules from "../assets/icons/nav/rules.svg";
+import settings from "../assets/icons/nav/settings.svg";
+import unlock from "../assets/icons/nav/unlock.svg";
 
 /** The upstream route each page stands for (`src/pages/_navigation-meta.ts`). */
 export type RouteId = "home" | "proxies" | "profiles" | "connections" | "rules" | "logs" | "unlock" | "settings";

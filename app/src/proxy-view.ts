@@ -101,6 +101,24 @@ export function latencyKey(delay: number): TranslationKey {
   return "home.components.currentProxy.status.latencyExcellent";
 }
 
+/** A delay as upstream's chip writes it (`services/delay.ts:426-439`): the number alone. */
+export function formatDelay(delay: number): string {
+  if (delay === -2) return "testing";
+  if (delay < 0) return "-";
+  if (delay > 1e5) return "Error";
+  if (delay === 0 || delay >= 10000) return "Timeout";
+  return String(delay);
+}
+
+/** The chip's color for a delay (`services/delay.ts:441-455`), on other thresholds than `latencyKey`'s. */
+export function delayTone(delay: number): "neutral" | "success" | "primary" | "warning" | "error" {
+  if (delay < 0) return "neutral";
+  if (delay === 0 || delay >= 10000) return "error";
+  if (delay >= 400) return "warning";
+  if (delay >= 250) return "primary";
+  return "success";
+}
+
 /** The strategy a group's `type` is, in the words upstream translates. */
 export function strategyKey(proxyType: string): TranslationKey {
   switch (proxyType) {
@@ -127,6 +145,14 @@ export function bytes(total: number): string {
     unit += 1;
   }
   return unit === 0 ? `${Math.round(value)} ${units[unit]}` : `${value.toFixed(1)} ${units[unit]}`;
+}
+
+/** Bytes as a number and its unit, three significant digits (upstream's `utils/parse-traffic.ts`). */
+export function trafficParts(total: number): [string, string] {
+  const units = ["B", "KB", "MB", "GB", "TB", "PB"];
+  const exp = total < 1 ? 0 : Math.min(Math.floor(Math.log2(total) / 10), units.length - 1);
+  const value = total / 1024 ** exp;
+  return [Math.round(value) >= 1000 ? value.toFixed(0) : value.toPrecision(3), units[exp]];
 }
 
 /** Bytes as the traffic card writes them: `1.2 MB/s`, and `—` for nothing yet. */

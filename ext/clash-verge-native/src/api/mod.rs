@@ -1,5 +1,5 @@
 //! The core's API as the shell asks for it (`docs/p2-runtime.md` §1.5, §2 P2-D):
-//! the endpoints the home and proxies pages read, and the two streams that feed
+//! the endpoints the home and proxies pages read, and the streams that feed
 //! numbers instead of answers.
 //!
 //! Everything here is mihomo's own contract, reached through `mihomo`'s fork of
@@ -55,6 +55,24 @@ impl From<crate::mihomo::models::Traffic> for Traffic {
     }
 }
 
+/// One sample of `ws /memory` (`clash_verge_native::mihomo::models::Memory`): the bytes
+/// the core holds now, and the limit the system gives it (`0`: none).
+#[derive(Debug, Clone, Copy, Default, PartialEq, JsObject)]
+pub struct Memory {
+    pub inuse: u64,
+    pub oslimit: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl From<crate::mihomo::models::Memory> for Memory {
+    fn from(sample: crate::mihomo::models::Memory) -> Self {
+        Self {
+            inuse: sample.inuse,
+            oslimit: sample.oslimit,
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod endpoints;
 #[cfg(not(target_arch = "wasm32"))]
@@ -67,8 +85,9 @@ mod web;
 #[cfg(not(target_arch = "wasm32"))]
 pub use endpoints::{configs, delay, patch_config, proxy_view, rules, select, version};
 #[cfg(not(target_arch = "wasm32"))]
-pub use streams::{connections_count, traffic};
+pub use streams::{connections_count, memory, traffic};
 #[cfg(target_arch = "wasm32")]
 pub use web::{
-    configs, connections_count, delay, patch_config, proxy_view, rules, select, traffic, version,
+    configs, connections_count, delay, memory, patch_config, proxy_view, rules, select, traffic,
+    version,
 };

@@ -1,5 +1,6 @@
-//! The two numbers the home page follows without asking: how fast traffic moves
-//! (`ws /traffic`) and how many connections are open (`ws /connections`).
+//! The numbers the shell follows without asking: how fast traffic moves
+//! (`ws /traffic`), how many connections are open (`ws /connections`) and how
+//! much memory the core holds (`ws /memory`).
 //!
 //! A page cannot poll these without being wrong between polls, and the core
 //! pushes a sample about once a second anyway. So each lives in a `Signal` of
@@ -18,7 +19,7 @@ use std::time::Duration;
 use nsh_core::prelude::{Signal, global, spawn};
 use tokio::sync::mpsc;
 
-use super::Traffic;
+use super::{Memory, Traffic};
 use crate::mihomo::{self, models};
 
 /// How long to wait before dialling again. The usual reason a stream ended is a
@@ -49,6 +50,16 @@ pub async fn connections_count() -> Signal<u32> {
     signal
 }
 
+/// The memory the core holds, which the sidebar's footer shows under the traffic.
+pub async fn memory() -> Signal<Memory> {
+    let signal = global::<Memory>();
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        spawn(memory_pump(signal));
+    });
+    signal
+}
+
 async fn traffic_pump(signal: Signal<Traffic>) {
     loop {
         if let Ok(client) = mihomo::app() {
@@ -62,6 +73,28 @@ async fn traffic_pump(signal: Signal<Traffic>) {
                 serde_json::from_str::<models::Traffic>(&text)
                     .ok()
                     .map(Traffic::from)
+            };
+            if opened.is_ok() && !drain(signal, received, parsed).await {
+                return;
+            }
+        }
+        tokio::time::sleep(RETRY).await;
+    }
+}
+
+async fn memory_pump(signal: Signal<Memory>) {
+    loop {
+        if let Ok(client) = mihomo::app() {
+            let (frames, received) = mpsc::unbounded_channel::<String>();
+            let opened = client
+                .ws_memory(move |text: &str| {
+                    let _ = frames.send(text.to_owned());
+                })
+                .await;
+            let parsed = |text: String| {
+                serde_json::from_str::<models::Memory>(&text)
+                    .ok()
+                    .map(Memory::from)
             };
             if opened.is_ok() && !drain(signal, received, parsed).await {
                 return;

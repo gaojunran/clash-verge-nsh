@@ -8,7 +8,9 @@
 import { cleanup, effect, type JSX, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
-import { bytes, byteRate, delayOf, latencyKey, nowOf, type ProxyView } from "../proxy-view";
+import { bytes, byteRate, type ProxyGroup, type ProxyView } from "../proxy-view";
+import { ClashModeCard } from "./ClashModeCard";
+import { CurrentProxyCard } from "./CurrentProxyCard";
 
 type Version = Awaited<ReturnType<typeof Native.mihomoVersion>>;
 type Configs = Awaited<ReturnType<typeof Native.mihomoConfigs>>;
@@ -17,13 +19,6 @@ type Configs = Awaited<ReturnType<typeof Native.mihomoConfigs>>;
 // shown, so a write updates that line and not the page around it.
 const traffic = await Native.traffic();
 const connections = await Native.connectionsCount();
-
-/** The three modes mihomo runs in, in upstream's order and words. */
-const MODES = [
-  { mode: "rule", label: "home.components.clashMode.labels.rule", description: "home.components.clashMode.descriptions.rule" },
-  { mode: "global", label: "home.components.clashMode.labels.global", description: "home.components.clashMode.descriptions.global" },
-  { mode: "direct", label: "home.components.clashMode.labels.direct", description: "home.components.clashMode.descriptions.direct" },
-] as const;
 
 function Card(props: { title: string; children: JSX.Element }) {
   return (
@@ -40,33 +35,6 @@ function Row(props: { label: string; value: string }) {
       <Text class="shrink-0 text-sm text-muted-foreground">{props.label}</Text>
       <Text class="flex-1 text-right text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
         {props.value}
-      </Text>
-    </View>
-  );
-}
-
-/** A pressable label: the shell has no button of its own, and its rows are this shape. */
-function Action(props: { label: string; testID: string; active: () => boolean; disabled: () => boolean; onPress: () => void }) {
-  return (
-    <View
-      role="button"
-      testID={props.testID}
-      accessibilityLabel={props.label}
-      onPress={() => {
-        if (!props.disabled()) props.onPress();
-      }}
-      class="rounded-(--radius) border px-3 py-1"
-      classList={{
-        "border-primary bg-primary": props.active(),
-        "border-border hover:bg-muted active:bg-accent": !props.active(),
-        "opacity-50": props.disabled(),
-      }}
-    >
-      <Text
-        class="text-xs"
-        classList={{ "text-primary-foreground": props.active(), "text-card-foreground": !props.active() }}
-      >
-        {props.label}
       </Text>
     </View>
   );
@@ -116,32 +84,26 @@ export function HomePage() {
   };
 
   const mode = () => configs()?.mode ?? "";
-  // Which group "the current node" is the choice of: GLOBAL in global mode, and in rule
-  // mode the first group — `ProxyViewV1` draws the groups in the config's order, and
-  // that first one is the profile's main selector.
-  const group = () => {
-    const drawn = view();
-    if (!drawn) return null;
-    if (mode() === "global") return drawn.global;
-    if (mode() === "direct") return null;
-    return drawn.groups[0] ?? null;
-  };
-  const node = () => {
-    const drawn = view();
-    const owner = group();
-    return drawn && owner ? nowOf(drawn, owner) : null;
-  };
 
-  // Measuring writes the history the delay comes from, so the card re-reads the view
-  // afterwards; a provider's node is measured on the provider's path, a core node on
-  // its own (`api::delay`).
-  const measure = async () => {
-    const record = node();
-    if (!record) return;
-    const provider = record.source.kind === "provider" ? record.source.providerName : "";
+  // Measuring writes the history the delays come from, so the card re-reads the view
+  // afterwards. Upstream's button measures the whole group in view; each node is
+  // measured on its own path, a provider's through the provider (`api::delay`).
+  const measure = async (group: ProxyGroup) => {
+    const drawn = view();
+    if (!drawn) return;
+    const records = group.members.flatMap((member) =>
+      member.kind === "node" && drawn.records[member.recordId] ? [drawn.records[member.recordId]] : [],
+    );
     busy.set(true);
     try {
-      await Native.mihomoDelay(record.source.proxyName, provider);
+      await Promise.all(
+        records.map((record) =>
+          Native.mihomoDelay(
+            record.source.proxyName,
+            record.source.kind === "provider" ? record.source.providerName : "",
+          ),
+        ),
+      );
       await load();
     } catch (error) {
       failure.set(error instanceof Error ? error.message : String(error));
@@ -150,14 +112,30 @@ export function HomePage() {
     }
   };
 
-  const latency = () => {
-    const delay = delayOf(node() ?? undefined);
-    const status = t(latencyKey(delay));
-    return delay > 0 ? `${delay} ms · ${status}` : status;
+  const select = async (group: string, node: string) => {
+    busy.set(true);
+    try {
+      await Native.mihomoSelect(group, node);
+      await load();
+    } catch (error) {
+      failure.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      busy.set(false);
+    }
   };
 
   return (
-    <View class="gap-4">
+    <View class="gap-3">
+      <CurrentProxyCard
+        view={view()}
+        mode={mode()}
+        busy={busy()}
+        onSelect={(group, node) => void select(group, node)}
+        onMeasure={(group) => void measure(group)}
+      />
+
+      <ClashModeCard mode={mode()} busy={busy()} onSwitch={(next) => void switchMode(next)} />
+
       <Card title={t("home.components.clashInfo.title")}>
         <Row label={t("home.components.clashInfo.fields.coreVersion")} value={version()?.version ?? "—"} />
         <Row
@@ -165,44 +143,6 @@ export function HomePage() {
           value={String(configs()?.mixedPort ?? "—")}
         />
         <Row label={t("settings.sections.clash.form.fields.logLevel")} value={configs()?.logLevel ?? "—"} />
-      </Card>
-
-      <Card title={t("home.page.cards.proxyMode")}>
-        <View class="flex-row gap-2">
-          {MODES.map((entry) => (
-            <Action
-              label={t(entry.label)}
-              testID={`mode-${entry.mode}`}
-              active={() => mode() === entry.mode}
-              disabled={busy}
-              onPress={() => void switchMode(entry.mode)}
-            />
-          ))}
-        </View>
-        <Text class="text-xs text-muted-foreground">
-          {t(MODES.find((entry) => entry.mode === mode())?.description ?? MODES[0].description)}
-        </Text>
-      </Card>
-
-      <Card title={t("home.components.currentProxy.title")}>
-        <Row
-          label={t("home.components.currentProxy.labels.group")}
-          value={mode() === "direct" ? t("home.components.currentProxy.labels.directMode") : (group()?.name ?? "—")}
-        />
-        <Row
-          label={t("home.components.currentProxy.labels.proxy")}
-          value={node()?.name ?? t("home.components.currentProxy.labels.noActiveNode")}
-        />
-        <View class="flex-row items-center gap-3">
-          <Text class="flex-1 text-sm text-muted-foreground">{latency()}</Text>
-          <Action
-            label={t("home.components.currentProxy.actions.refreshDelay")}
-            testID="delay"
-            active={() => false}
-            disabled={() => busy() || node() === null}
-            onPress={() => void measure()}
-          />
-        </View>
       </Card>
 
       <Card title={t("home.page.cards.trafficStats")}>

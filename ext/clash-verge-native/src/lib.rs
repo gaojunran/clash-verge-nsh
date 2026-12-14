@@ -210,6 +210,11 @@ impl Native {
     pub async fn connections_count() -> Signal<u32> {
         api::connections_count().await
     }
+
+    /// The memory the core holds, in bytes, as it pushes it (`ws /memory`).
+    pub async fn memory() -> Signal<api::Memory> {
+        api::memory().await
+    }
 }
 
 /// What the TSX imports from `clash-verge-native`.

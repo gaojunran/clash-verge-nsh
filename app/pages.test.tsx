@@ -114,10 +114,12 @@ test("the home cards show what the core reports, and a mode switch is a patch of
 
   await app.waitFor("text:v1.19.35");
   expect(app.texts()).toContain("7890");
-  // The group, the node it picked, and the delay that node was last measured at.
+  // The group, the node it picked, and the delay that node was last measured at: the
+  // chip holds the number, and the card's signal icon says what it means, as upstream's do.
   expect(app.texts()).toContain("Select");
   expect(app.texts()).toContain("node-a");
-  expect(app.texts()).toContain("42 ms · Excellent latency");
+  expect(app.texts()).toContain("42");
+  expect(app.shows("label:Excellent latency: 42")).toBe(true);
   // The pushed numbers come from the real Rust accessors — a stand-in cannot hand a
   // function back across the boundary — and with no core behind them they stay at
   // zero, which is what a card reading a stream that has said nothing shows.
@@ -129,6 +131,47 @@ test("the home cards show what the core reports, and a mode switch is a patch of
   await app.press("id:mode-global");
   // One field, as JSON: the core applies a patch and keeps everything else.
   expect(patches).toEqual(['{"mode":"global"}']);
+});
+
+test("the current-proxy card's node select chooses a member of the group it shows", async () => {
+  const chosen: [string, string][] = [];
+  const app = await open("./App.tsx", {
+    modules: modules({
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () => JSON.stringify(VIEW),
+      "Native.mihomoSelect": async (group: string, node: string) => {
+        chosen.push([group, node]);
+      },
+    }),
+  });
+
+  await app.waitFor("text:v1.19.35");
+  await app.press("id:current-node");
+  await app.press("text:node-b");
+  expect(chosen).toEqual([["Select", "node-b"]]);
+});
+
+test("the sidebar's appearance switch shows the scheme at once and keeps it in verge.yaml", async () => {
+  const patches: string[] = [];
+  const app = await open("./App.tsx", {
+    colorScheme: "light",
+    modules: modules({
+      "Native.verge": JSON.stringify({ start_page: "/", theme_mode: "light" }),
+      "Native.patchVerge": async (patch: string) => {
+        patches.push(patch);
+        return "{}";
+      },
+    }),
+  });
+
+  const light = app.viewStyle("id:current-proxy")?.backgroundColor;
+  await app.press("id:theme-dark");
+  expect(patches).toEqual(['{"theme_mode":"dark"}']);
+  // The card is `bg-card`: white in the light theme, #282A36 once dark is shown.
+  expect(light).toBe("#ffffffff");
+  expect(app.viewStyle("id:current-proxy")?.backgroundColor).toBe("#282a36ff");
+  expect(app.accessibility("id:theme-dark")?.selected).toBe(true);
 });
 
 test("the proxies page lists a group's members and a press chooses one", async () => {
