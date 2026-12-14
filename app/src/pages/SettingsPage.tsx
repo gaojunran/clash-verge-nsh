@@ -2,9 +2,10 @@
 // cards — system and Clash on the left, Verge basic and advanced on the right — with
 // only controls the app can actually carry out.
 import { cleanup, signal, Text, View } from "nsh";
-import { Button, Select, Switch, type SelectItem } from "nsh/base";
+import { Button, Input, Select, Switch, type SelectItem } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import settingsIcon from "../../assets/icons/nav/settings.svg";
 import developerBoard from "../../assets/icons/ui/developer-board.svg";
 import dropdown from "../../assets/icons/ui/dropdown.svg";
 import infoIcon from "../../assets/icons/ui/info.svg";
@@ -35,12 +36,34 @@ const THEME_SCHEME: Record<ThemeMode, TranslationKey> = {
 /** A route's `start_page` value: upstream stores routes as paths. */
 const startValue = (route: Route) => (route.id === "home" ? "/" : `/${route.id}`);
 
+const LOG_LEVELS = ["debug", "info", "warning", "error", "silent"] as const;
+
+/** The JSON layer a native call returns, or an empty object if it is not one. */
+function parseObject(text: string): Record<string, unknown> {
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+const CLASH_INPUT =
+  "h-8 w-[150px] rounded-lg border border-foreground/23 bg-background px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary disabled:opacity-50";
+
 function SettingSelect(props: {
   testID: string;
   label: string;
   items: SelectItem[];
   value: string;
   display: string;
+  disabled?: boolean;
   onChange: (value: string) => void;
 }) {
   return (
@@ -49,6 +72,7 @@ function SettingSelect(props: {
       accessibilityLabel={props.label}
       items={props.items}
       value={props.value}
+      disabled={props.disabled}
       onChange={(event) => event.value !== null && props.onChange(event.value)}
       popupClass="max-h-[320px] rounded-lg bg-popover py-1 shadow-lg"
       itemClass="px-3 py-1.5 text-sm text-popover-foreground focus:bg-foreground/6 selected:bg-primary/12"
@@ -68,6 +92,7 @@ function SettingSwitch(props: {
   testID: string;
   label: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: (checked: boolean) => void;
 }) {
   return (
@@ -75,6 +100,7 @@ function SettingSwitch(props: {
       testID={props.testID}
       accessibilityLabel={props.label}
       checked={props.checked}
+      disabled={props.disabled}
       onChange={(event) => props.onChange(event.checked)}
       trackClass="w-9 rounded-full bg-foreground/20 p-0.5 transition-colors checked:bg-primary"
       thumbClass="size-4 rounded-full bg-white transition-transform checked:translate-x-4"
@@ -219,6 +245,10 @@ function CoreCard(props: { info: AppInfo }) {
           <If when={running()}>
             <SettingItem label={t("shell.core.pid")} value={String(status().pid)} />
           </If>
+          <SettingItem
+            label={t("settings.sections.clash.form.fields.clashCore")}
+            value={props.info.clashCore}
+          />
           <SettingItem label={t("shell.settings.coreActions")} testID="core-actions">
             <View class="flex-row items-center gap-2">
               <CoreButton
@@ -257,26 +287,237 @@ function CoreCard(props: { info: AppInfo }) {
             {error()}
           </Text>
         </If>
+      </View>
+    </Card>
+  );
+}
 
-        <SettingList title={t("shell.settings.clashConfig")}>
+function ClashConfigCard(props: { verge: Record<string, unknown> }) {
+  const initial = parseObject(Native.clashConfig());
+  const config = signal(initial);
+  const userVerge = signal(props.verge);
+  const portText = signal(String(initial["mixed-port"] ?? ""));
+  const controllerAddress = signal(String(initial["external-controller"] ?? ""));
+  const controllerSecret = signal(String(initial["secret"] ?? ""));
+  const error = signal("");
+  const busy = signal(false);
+
+  const portValue = () => Number(portText().trim());
+  const logLevel = () => String(config()["log-level"] ?? "info");
+  const allowLan = () => config()["allow-lan"] === true;
+  const ipv6 = () => config()["ipv6"] !== false;
+  const unifiedDelay = () => config()["unified-delay"] !== false;
+  const externalEnabled = () => userVerge()["enable_external_controller"] === true;
+
+  const commit = async (patch: Record<string, unknown>) => {
+    if (busy()) return;
+    busy.set(true);
+    error.set("");
+    try {
+      const updated = await Native.patchClashConfig(JSON.stringify(patch));
+      const next = parseObject(updated);
+      config.set(next);
+      if ("mixed-port" in patch) portText.set(String(next["mixed-port"] ?? ""));
+      if ("external-controller" in patch && typeof next["external-controller"] === "string") {
+        controllerAddress.set(next["external-controller"] as string);
+      }
+    } catch (failure) {
+      error.set(errorMessage(failure));
+    }
+    busy.set(false);
+  };
+
+  const commitPort = async () => {
+    if (busy()) return;
+    const value = portValue();
+    if (!Number.isInteger(value) || value < 1 || value > 65535) {
+      error.set(t("settings.modals.clashPort.messages.invalidPort"));
+      return;
+    }
+    if (value === config()["mixed-port"]) return;
+    await commit({ "mixed-port": value });
+  };
+
+  const setExternalController = async (enabled: boolean) => {
+    if (busy()) return;
+    busy.set(true);
+    error.set("");
+    try {
+      if (enabled) {
+        const address = controllerAddress().trim();
+        const secret = controllerSecret().trim();
+        if (!address) {
+          error.set(t("settings.sections.externalController.messages.addressRequired"));
+          busy.set(false);
+          return;
+        }
+        if (!secret) {
+          error.set(t("settings.sections.externalController.messages.secretRequired"));
+          busy.set(false);
+          return;
+        }
+        const saved = parseObject(await Native.patchVerge(JSON.stringify({ enable_external_controller: true })));
+        userVerge.set({ ...userVerge(), ...saved, enable_external_controller: true });
+        try {
+          const updated = parseObject(
+            await Native.patchClashConfig(JSON.stringify({ "external-controller": address, secret })),
+          );
+          config.set(updated);
+          if (typeof updated["external-controller"] === "string") {
+            controllerAddress.set(updated["external-controller"] as string);
+          }
+        } catch (failure) {
+          try {
+            const reverted = parseObject(
+              await Native.patchVerge(JSON.stringify({ enable_external_controller: false })),
+            );
+            userVerge.set({ ...userVerge(), ...reverted, enable_external_controller: false });
+          } catch {
+            // Keep the original failure; the next status refresh shows the saved switch.
+          }
+          throw failure;
+        }
+      } else {
+        const saved = parseObject(await Native.patchVerge(JSON.stringify({ enable_external_controller: false })));
+        userVerge.set({ ...userVerge(), ...saved, enable_external_controller: false });
+        const updated = parseObject(await Native.patchClashConfig(JSON.stringify({ "external-controller": "" })));
+        config.set(updated);
+        controllerAddress.set("");
+      }
+    } catch (failure) {
+      error.set(errorMessage(failure));
+    }
+    busy.set(false);
+  };
+
+  const commitController = async () => {
+    if (busy() || !externalEnabled()) return;
+    const address = controllerAddress().trim();
+    const secret = controllerSecret().trim();
+    if (!address) {
+      error.set(t("settings.sections.externalController.messages.addressRequired"));
+      return;
+    }
+    if (!secret) {
+      error.set(t("settings.sections.externalController.messages.secretRequired"));
+      return;
+    }
+    await commit({ "external-controller": address, secret });
+  };
+
+  return (
+    <Card
+      testID="settings-clash-config"
+      title={t("shell.settings.clashConfig")}
+      icon={settingsIcon}
+      tone="secondary"
+    >
+      <View class="gap-5">
+        <SettingList>
           <SettingItem
             label={t("settings.modals.clashPort.fields.mixed")}
-            value={String(props.info.mixedPort)}
-          />
-          <SettingItem
-            label={t("settings.sections.clash.form.fields.logLevel")}
-            value={props.info.logLevel}
-          />
-          <SettingItem
-            label={t("settings.sections.clash.form.fields.external")}
-            value={props.info.externalController}
-          />
-          <SettingItem label={t("shell.native.secret")} value={props.info.secret || "—"} />
-          <SettingItem
-            label={t("settings.sections.clash.form.fields.clashCore")}
-            value={props.info.clashCore}
-          />
+            hint={t("shell.settings.clash.portHint")}
+          >
+            <Input
+              testID="clash-mixed-port"
+              accessibilityLabel={t("settings.modals.clashPort.fields.mixed")}
+              value={portText()}
+              onChange={({ value }) => {
+                portText.set(value);
+                if (error()) error.set("");
+              }}
+              onBlur={() => void commitPort()}
+              onSubmit={() => void commitPort()}
+              keyboardType="number-pad"
+              autoCorrect={false}
+              disabled={busy()}
+              class={CLASH_INPUT}
+            />
+          </SettingItem>
+          <SettingItem label={t("settings.sections.clash.form.fields.logLevel")}>
+            <SettingSelect
+              testID="clash-log-level"
+              label={t("settings.sections.clash.form.fields.logLevel")}
+              items={LOG_LEVELS.map((level) => ({ value: level, title: level }))}
+              value={logLevel()}
+              display={logLevel()}
+              disabled={busy()}
+              onChange={(value) => void commit({ "log-level": value })}
+            />
+          </SettingItem>
+          <SettingItem label={t("settings.sections.clash.form.fields.allowLan")}>
+            <SettingSwitch
+              testID="clash-allow-lan"
+              label={t("settings.sections.clash.form.fields.allowLan")}
+              checked={allowLan()}
+              disabled={busy()}
+              onChange={(checked) => void commit({ "allow-lan": checked })}
+            />
+          </SettingItem>
+          <SettingItem label={t("settings.sections.clash.form.fields.ipv6")}>
+            <SettingSwitch
+              testID="clash-ipv6"
+              label={t("settings.sections.clash.form.fields.ipv6")}
+              checked={ipv6()}
+              disabled={busy()}
+              onChange={(checked) => void commit({ ipv6: checked })}
+            />
+          </SettingItem>
+          <SettingItem label={t("settings.sections.clash.form.fields.unifiedDelay")}>
+            <SettingSwitch
+              testID="clash-unified-delay"
+              label={t("settings.sections.clash.form.fields.unifiedDelay")}
+              checked={unifiedDelay()}
+              disabled={busy()}
+              onChange={(checked) => void commit({ "unified-delay": checked })}
+            />
+          </SettingItem>
+          <SettingItem label={t("settings.sections.externalController.fields.enable")}>
+            <SettingSwitch
+              testID="clash-external-controller"
+              label={t("settings.sections.externalController.fields.enable")}
+              checked={externalEnabled()}
+              disabled={busy()}
+              onChange={(checked) => void setExternalController(checked)}
+            />
+          </SettingItem>
+          <SettingItem label={t("settings.sections.externalController.fields.address")}>
+            <Input
+              testID="clash-controller-address"
+              accessibilityLabel={t("settings.sections.externalController.fields.address")}
+              value={controllerAddress()}
+              onChange={({ value }) => controllerAddress.set(value)}
+              onBlur={() => void commitController()}
+              onSubmit={() => void commitController()}
+              placeholder={t("settings.sections.externalController.placeholders.address")}
+              autoCorrect={false}
+              autoCapitalize="none"
+              disabled={busy() || !externalEnabled()}
+              class={CLASH_INPUT}
+            />
+          </SettingItem>
+          <SettingItem label={t("settings.sections.externalController.fields.secret")}>
+            <Input
+              testID="clash-controller-secret"
+              accessibilityLabel={t("settings.sections.externalController.fields.secret")}
+              value={controllerSecret()}
+              onChange={({ value }) => controllerSecret.set(value)}
+              onBlur={() => void commitController()}
+              onSubmit={() => void commitController()}
+              placeholder={t("settings.sections.externalController.placeholders.secret")}
+              autoCorrect={false}
+              autoCapitalize="none"
+              disabled={busy() || !externalEnabled()}
+              class={CLASH_INPUT}
+            />
+          </SettingItem>
         </SettingList>
+
+        <If when={error() !== ""}>
+          <Text testID="clash-config-error" class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
+            {error()}
+          </Text>
+        </If>
       </View>
     </Card>
   );
@@ -333,19 +574,16 @@ function AboutCard(props: { info: AppInfo }) {
 
 export function SettingsPage() {
   const info = Native.appInfo();
-  const verge = JSON.parse(Native.verge()) as Record<string, unknown>;
+  const verge = parseObject(Native.verge());
   return (
-    <View class="grid grid-cols-12 gap-3">
-      <View class="col-span-6">
+    <View class="flex-row items-start gap-3">
+      <View class="flex-1 gap-3">
         <SystemCard verge={verge} />
-      </View>
-      <View class="col-span-6">
-        <DisplayCard />
-      </View>
-      <View class="col-span-6">
         <CoreCard info={info} />
       </View>
-      <View class="col-span-6">
+      <View class="flex-1 gap-3">
+        <ClashConfigCard verge={verge} />
+        <DisplayCard />
         <AboutCard info={info} />
       </View>
     </View>

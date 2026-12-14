@@ -95,6 +95,10 @@ mod web {
         serde_json::to_string(&IVerge::template()).unwrap_or_else(|_| "{}".into())
     }
 
+    pub fn clash_json() -> String {
+        IClashTemp::template(&Paths::production()).to_json_string()
+    }
+
     pub fn paths() -> Paths {
         Paths::production()
     }
@@ -104,6 +108,10 @@ mod web {
     }
 
     pub async fn patch_verge(_patch: String) -> Result<String, String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn patch_clash(_patch: String) -> Result<String, String> {
         Err(NO_FILES.into())
     }
 
@@ -130,8 +138,9 @@ mod web {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{
-    Config, IRuntime, app_info, config, core_name, delete_profile, import_profile, lock_write,
-    patch_verge, paths, reload, select_profile, update_profile, verge_json,
+    Config, IRuntime, app_info, clash_json, config, core_name, delete_profile, import_profile,
+    lock_write, patch_clash, patch_verge, paths, reload, select_profile, update_profile,
+    verge_json,
 };
 /// The other layers' tests build a home with it; the store's own call it directly.
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -141,8 +150,8 @@ pub use native::{ensure_defaults, install_for_tests};
 // same store surface (`§1.6`).
 #[allow(unused_imports)]
 pub use web::{
-    app_info, core_name, delete_profile, import_profile, patch_verge, paths, reload,
-    select_profile, update_profile, verge_json,
+    app_info, clash_json, core_name, delete_profile, import_profile, patch_clash, patch_verge,
+    paths, reload, select_profile, update_profile, verge_json,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -158,7 +167,7 @@ mod native {
 
     use super::{
         AppInfo, CLASH_HEADER, IClashTemp, IVerge, MERGE_UID, PROFILES_HEADER, Paths, SCRIPT_UID,
-        VERGE_HEADER, io, profiles,
+        VERGE_HEADER, apply, io, profiles,
     };
 
     /// What rendering a profile produced (`src-tauri/src/config/runtime.rs:6`).
@@ -219,6 +228,10 @@ mod native {
             &self.paths
         }
 
+        pub fn clash(&self) -> Draft<IClashTemp> {
+            self.clash_config.clone()
+        }
+
         pub fn verge(&self) -> Draft<IVerge> {
             self.verge_config.clone()
         }
@@ -251,6 +264,13 @@ mod native {
         pub fn reset_layers(&self, profiles: IProfiles, runtime: IRuntime) {
             self.profiles_config.edit_draft(|draft| *draft = profiles);
             self.profiles_config.apply();
+            self.replace_runtime(runtime);
+        }
+
+        /// Puts the clash and runtime layers back after a failed patch.
+        pub fn reset_clash_layers(&self, clash: IClashTemp, runtime: IRuntime) {
+            self.clash_config.edit_draft(|draft| *draft = clash);
+            self.clash_config.apply();
             self.replace_runtime(runtime);
         }
 
@@ -429,6 +449,10 @@ mod native {
         serde_json::to_string(&config().verge_snapshot()).unwrap_or_else(|_| "{}".into())
     }
 
+    pub fn clash_json() -> String {
+        config().clash_snapshot().to_json_string()
+    }
+
     /// Where this app keeps its files. The core's own files live in the same home, so
     /// it asks the store rather than resolving a second, possibly different, directory.
     pub fn paths() -> Paths {
@@ -447,6 +471,15 @@ mod native {
             serde_json::from_str(&patch).map_err(|error| format!("patchVerge: {error}"))?;
         let patched = config().patch_verge(&patch).await?;
         serde_json::to_string(&patched).map_err(|error| format!("patchVerge: {error}"))
+    }
+
+    /// Merges a JSON object of whitelisted mihomo keys into `config.yaml`,
+    /// renders `clash-verge.yaml`, and reloads or restarts a running core;
+    /// resolves with the layer after the patch.
+    pub async fn patch_clash(patch: String) -> Result<String, String> {
+        let patch = IClashTemp::patch_from_json(&patch)?;
+        let patched = apply::patch_clash(config(), patch).await?;
+        Ok(patched.to_json_string())
     }
 
     pub async fn reload() -> Result<(), String> {

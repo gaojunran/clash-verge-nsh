@@ -84,6 +84,19 @@ impl Native {
         store::patch_verge(patch).await
     }
 
+    /// The whole `config.yaml` layer as JSON, so the Clash settings card reads
+    /// the core's keys from one shape.
+    pub fn clash_config() -> String {
+        store::clash_json()
+    }
+
+    /// Merges `patch` — a JSON object of whitelisted mihomo keys — into
+    /// `config.yaml`, renders `clash-verge.yaml`, and reloads or restarts a
+    /// running core; resolves with the layer after the patch.
+    pub async fn patch_clash_config(patch: String) -> Result<String, String> {
+        store::patch_clash(patch).await
+    }
+
     /// Re-reads `verge.yaml`, `config.yaml` and `profiles.yaml` from disk.
     /// Rejects with the files that did not parse, whose layers keep their last
     /// good values.

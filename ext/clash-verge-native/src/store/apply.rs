@@ -10,8 +10,13 @@ use std::path::PathBuf;
 
 use clash_verge_draft::DraftTransaction;
 use clash_verge_profile::IProfiles;
+use serde_yaml_ng::Mapping;
 
-use super::{Config, PROFILES_HEADER, io};
+use super::{
+    CLASH_HEADER, Config, PROFILES_HEADER,
+    clash::{CoreEffect, IClashTemp},
+    io,
+};
 
 /// One file's contents before a transaction, so a failed change can put it back.
 pub struct Snapshot {
@@ -129,4 +134,446 @@ pub async fn commit_profiles<R>(
     }
 
     Ok((changed, generated))
+}
+
+/// Applies `patch` to `config.yaml` under the write lock, renders
+/// `clash-verge.yaml`, and hands a running core the new config according to
+/// `effect`. A failure before the commit restores every snapshot, the drafts and
+/// the committed layers; a failure to apply to the core keeps the saved files
+/// and says so, as `commit_profiles` does.
+///
+/// The applier is a parameter so a test can record which effect was chosen
+/// without a running core (`tests::a_patch_hot_reloads_and_a_port_restarts`).
+pub async fn commit_clash<F, Fut>(
+    store: &Config,
+    patch: Mapping,
+    apply: F,
+) -> Result<IClashTemp, String>
+where
+    F: FnOnce(CoreEffect) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let _write = super::lock_write().await;
+    let mut snapshots = Vec::new();
+    capture(&mut snapshots, store.paths().clash())?;
+    capture(&mut snapshots, &store.paths().runtime_config)?;
+
+    let previous_clash = store.clash_snapshot();
+    let previous_runtime = store.runtime_snapshot();
+
+    let clash = store.clash();
+    let runtime = store.runtime();
+    let transaction = DraftTransaction::begin(vec![&clash, &runtime])
+        .map_err(|busy| format!("another configuration update is running: {busy}"))?;
+    let effect = CoreEffect::for_patch(&patch);
+
+    let applied = async {
+        clash.edit_draft(|draft| draft.patch_config(&patch))?;
+        let latest = clash.latest_arc();
+        io::save_yaml(&store.paths().clash(), &(**latest).0, Some(CLASH_HEADER))?;
+        crate::render::render_current(store).await?;
+        Ok::<IClashTemp, String>((**latest).clone())
+    }
+    .await;
+
+    let patched = match applied {
+        Ok(patched) => patched,
+        Err(error) => {
+            transaction.rollback();
+            restore_all(&snapshots);
+            store.reset_clash_layers(previous_clash, previous_runtime);
+            return Err(error);
+        }
+    };
+
+    transaction.commit();
+
+    if let Err(error) = apply(effect).await {
+        return Err(format!(
+            "the configuration was saved, but the core did not apply it: {error}"
+        ));
+    }
+
+    Ok(patched)
+}
+
+/// Hands a saved config to the core this app runs, if it runs: keys the core
+/// cannot change under a reload (ports, controller address, secret) restart it.
+async fn apply_to_core(effect: CoreEffect) -> Result<(), String> {
+    if crate::core::status().mode != "sidecar" {
+        return Ok(());
+    }
+    match effect {
+        CoreEffect::Reload => crate::core::reload().await,
+        CoreEffect::Restart => crate::core::restart().await,
+    }
+}
+
+/// The production entry point: a patch saved by the settings page is rendered
+/// and handed to a running core with the effect its keys call for.
+pub async fn patch_clash(store: &Config, patch: Mapping) -> Result<IClashTemp, String> {
+    commit_clash(store, patch, apply_to_core).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use serde_yaml_ng::Mapping;
+
+    use super::{CoreEffect, commit_clash};
+    use crate::store::{Config, Paths, clash::IClashTemp, ensure_defaults};
+
+    const SUBSCRIPTION: &str = r#"
+proxies:
+  - name: one
+    type: ss
+    server: 127.0.0.1
+    port: 8388
+    cipher: aes-128-gcm
+    password: one
+rules:
+  - MATCH,DIRECT
+"#;
+
+    fn home() -> (tempfile::TempDir, Paths) {
+        let tmp = tempfile::tempdir().expect("a temporary directory");
+        let paths = Paths::at(tmp.path());
+        ensure_defaults(&paths).expect("the first launch creates its files");
+        std::fs::write(paths.profiles.join("sub.yaml"), SUBSCRIPTION).expect("a subscription");
+        std::fs::write(
+            paths.profiles_index(),
+            "current: sub\nitems:\n  - uid: sub\n    type: local\n    name: Sub\n    file: sub.yaml\n  \
+             - uid: Merge\n    type: merge\n    name: Merge\n    file: Merge.yaml\n  \
+             - uid: Script\n    type: script\n    name: Script\n    file: Script.js\n",
+        )
+        .expect("an index");
+        (tmp, paths)
+    }
+
+    fn patch(json: &str) -> Mapping {
+        IClashTemp::patch_from_json(json).expect("a JSON patch")
+    }
+
+    fn rendered(paths: &Paths) -> Mapping {
+        let text = std::fs::read_to_string(&paths.runtime_config).expect("the runtime config");
+        serde_yaml_ng::from_str(&text).expect("YAML")
+    }
+
+    #[tokio::test]
+    async fn a_patch_writes_renders_and_hot_reloads() {
+        let (_tmp, paths) = home();
+        let store = Config::at(paths.clone());
+        let effects = std::cell::RefCell::new(Vec::new());
+
+        commit_clash(
+            &store,
+            patch(r#"{"mixed-port":7890,"log-level":"debug"}"#),
+            |effect| {
+                effects.borrow_mut().push(effect);
+                async { Ok(()) }
+            },
+        )
+        .await
+        .expect("the patch is applied");
+
+        assert_eq!(
+            effects.borrow().as_slice(),
+            [CoreEffect::Restart],
+            "a port restarts the core"
+        );
+        let text = std::fs::read_to_string(paths.clash()).expect("config.yaml");
+        assert!(text.starts_with("# Generated by Clash Verge\n"), "{text}");
+        let clash = store.clash_snapshot();
+        assert_eq!(
+            clash.0.get("mixed-port"),
+            Some(&7890u64.into()),
+            "the port is saved"
+        );
+        assert_eq!(clash.get_log_level(), "debug");
+        assert_eq!(
+            clash.0.get("allow-lan"),
+            Some(&false.into()),
+            "an untouched key keeps its value"
+        );
+        let config = rendered(&paths);
+        assert_eq!(
+            config.get("mixed-port").and_then(|value| value.as_u64()),
+            Some(7890),
+            "the renderer follows config.yaml: {config:?}"
+        );
+        assert_eq!(config.get("log-level"), Some(&"debug".into()));
+    }
+
+    #[tokio::test]
+    async fn a_log_level_patch_hot_reloads() {
+        let (_tmp, paths) = home();
+        let store = Config::at(paths);
+        let effects = std::cell::RefCell::new(Vec::new());
+
+        commit_clash(&store, patch(r#"{"log-level":"debug"}"#), |effect| {
+            effects.borrow_mut().push(effect);
+            async { Ok(()) }
+        })
+        .await
+        .expect("the patch is applied");
+
+        assert_eq!(effects.borrow().as_slice(), [CoreEffect::Reload]);
+    }
+
+    #[tokio::test]
+    async fn an_invalid_patch_changes_nothing_and_does_not_apply() {
+        let (_tmp, paths) = home();
+        let store = Config::at(paths.clone());
+        let before = std::fs::read(paths.clash()).expect("config.yaml");
+        let touched = std::cell::Cell::new(false);
+
+        let error = commit_clash(&store, patch(r#"{"dns":{"enable":true}}"#), |_| {
+            touched.set(true);
+            async { Ok(()) }
+        })
+        .await
+        .expect_err("an unknown key is refused");
+
+        assert!(error.contains("not an editable"), "{error}");
+        assert!(!touched.get(), "the core is not touched");
+        assert_eq!(std::fs::read(paths.clash()).expect("config.yaml"), before);
+        assert_eq!(store.clash_snapshot().get_log_level(), "info");
+        assert!(
+            !paths.runtime_config.exists(),
+            "nothing is rendered from a refused patch"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_render_failure_rolls_back_the_file_and_the_memory() {
+        let (_tmp, paths) = home();
+        std::fs::write(paths.profiles.join("sub.yaml"), "proxies: [").expect("a broken body");
+        let store = Config::at(paths.clone());
+        let before = std::fs::read(paths.clash()).expect("config.yaml");
+        let touched = std::cell::Cell::new(false);
+
+        let error = commit_clash(&store, patch(r#"{"log-level":"debug"}"#), |_| {
+            touched.set(true);
+            async { Ok(()) }
+        })
+        .await
+        .expect_err("the profile does not parse");
+
+        assert!(error.contains("rendering the profile"), "{error}");
+        assert!(!touched.get(), "a failed render never reaches the core");
+        assert_eq!(
+            std::fs::read(paths.clash()).expect("config.yaml"),
+            before,
+            "config.yaml is put back"
+        );
+        assert_eq!(
+            store.clash_snapshot().get_log_level(),
+            "info",
+            "the in-memory layer is put back"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_core_failure_keeps_the_saved_file_and_says_so() {
+        let (_tmp, paths) = home();
+        let store = Config::at(paths.clone());
+
+        let error = commit_clash(&store, patch(r#"{"log-level":"debug"}"#), |_| async {
+            Err("the core refused it".to_owned())
+        })
+        .await
+        .expect_err("the core refused the reload");
+
+        assert_eq!(
+            error,
+            "the configuration was saved, but the core did not apply it: the core refused it"
+        );
+        assert_eq!(store.clash_snapshot().get_log_level(), "debug");
+        assert!(
+            std::fs::read_to_string(paths.clash())
+                .expect("config.yaml")
+                .contains("log-level: debug")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_patch_keeps_keys_outside_the_whitelist_that_are_already_in_the_file() {
+        let (_tmp, paths) = home();
+        let text = std::fs::read_to_string(paths.clash()).expect("config.yaml");
+        std::fs::write(paths.clash(), format!("{text}\nsniffer:\n  enable: true\n"))
+            .expect("a hand-edited key");
+        let store = Config::at(paths.clone());
+
+        commit_clash(&store, patch(r#"{"log-level":"debug"}"#), |_| async {
+            Ok(())
+        })
+        .await
+        .expect("the log level is patched");
+
+        let saved = std::fs::read_to_string(paths.clash()).expect("config.yaml");
+        assert!(
+            saved.contains("sniffer:\n  enable: true"),
+            "an unknown key already in config.yaml survives: {saved}"
+        );
+        assert_eq!(
+            store.clash_snapshot().get_log_level(),
+            "debug",
+            "the known key is written too"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_external_controller_switch_reaches_the_rendered_config() {
+        let (_tmp, paths) = home();
+        let store = Config::at(paths.clone());
+        let mut verge = crate::store::verge::IVerge::default();
+        verge.enable_external_controller = Some(true);
+        store.patch_verge(&verge).await.expect("the switch is on");
+
+        commit_clash(
+            &store,
+            patch(r#"{"external-controller":"127.0.0.1:9099","secret":"abc"}"#),
+            |_| async { Ok(()) },
+        )
+        .await
+        .expect("the controller is patched");
+        let config = rendered(&paths);
+        assert_eq!(
+            config.get("external-controller"),
+            Some(&"127.0.0.1:9099".into()),
+            "enabled: the rendered config carries the address: {config:?}"
+        );
+        assert_eq!(config.get("secret"), Some(&"abc".into()));
+
+        let mut off = crate::store::verge::IVerge::default();
+        off.enable_external_controller = Some(false);
+        store.patch_verge(&off).await.expect("the switch is off");
+        commit_clash(&store, patch(r#"{"external-controller":""}"#), |_| async {
+            Ok(())
+        })
+        .await
+        .expect("the address is cleared");
+        let config = rendered(&paths);
+        assert_eq!(
+            config.get("external-controller"),
+            Some(&"".into()),
+            "disabled: the rendered config has an empty address: {config:?}"
+        );
+    }
+
+    fn project() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    /// Runs the whole settings path against a real core: the patch renders
+    /// `clash-verge.yaml`, a log-level change hot reloads without changing the
+    /// PID, and a port change restarts the core onto the new listener.
+    ///
+    /// ```text
+    /// cargo test --manifest-path ext/clash-verge-native/Cargo.toml \
+    ///   -- --ignored patch_clash_live --nocapture
+    /// ```
+    #[tokio::test]
+    #[ignore = "starts a real core: run with `--ignored patch_clash_live` alone"]
+    async fn patch_clash_live_changes_a_real_core() {
+        let core = std::env::var("NSH_CLASH_CORE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| project().join(".tmp/core/verge-mihomo"));
+        assert!(
+            core.is_file(),
+            "no core at {}: put one in .tmp/core/verge-mihomo or set NSH_CLASH_CORE",
+            core.display()
+        );
+
+        let home = project().join(".tmp/settings-live");
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).expect("a home");
+        let home = std::fs::canonicalize(&home).expect("a canonical home");
+        let paths = Paths::at(&home);
+        ensure_defaults(&paths).expect("the first launch creates its files");
+        std::fs::write(paths.profiles.join("sub.yaml"), SUBSCRIPTION).expect("a subscription");
+        std::fs::write(
+            paths.profiles_index(),
+            "current: sub\nitems:\n  - uid: sub\n    type: local\n    name: Sub\n    file: sub.yaml\n  \
+             - uid: Merge\n    type: merge\n    name: Merge\n    file: Merge.yaml\n  \
+             - uid: Script\n    type: script\n    name: Script\n    file: Script.js\n",
+        )
+        .expect("an index");
+        crate::store::install_for_tests(paths.clone());
+        let initial_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("a free port");
+        let initial_port = initial_listener.local_addr().expect("an address").port();
+        drop(initial_listener);
+        crate::store::patch_clash(serde_json::json!({ "mixed-port": initial_port }).to_string())
+            .await
+            .expect("the first render on a free port");
+
+        let managed = paths.core_binary("verge-mihomo");
+        if let Some(parent) = managed.parent() {
+            std::fs::create_dir_all(parent).expect("the managed core directory");
+        }
+        std::fs::copy(&core, &managed).expect("the core is copied into the app home");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&managed, std::fs::Permissions::from_mode(0o755))
+                .expect("an executable core");
+        }
+
+        crate::core::start().await.expect("the core starts");
+        let outcome: Result<(), String> = async {
+            let started = crate::core::status();
+            assert_eq!(started.mode, "sidecar");
+            assert!(started.pid > 0);
+            let before = crate::api::configs().await?;
+            assert_eq!(before.log_level, "info");
+            assert_eq!(before.mixed_port, initial_port);
+
+            let updated = crate::store::patch_clash(r#"{"log-level":"debug"}"#.into()).await?;
+            let level: serde_json::Value =
+                serde_json::from_str(&updated).map_err(|error| error.to_string())?;
+            assert_eq!(level["log-level"], "debug");
+            let after_log = crate::api::configs().await?;
+            assert_eq!(after_log.log_level, "debug", "the core took the log level");
+            assert_eq!(
+                crate::core::status().pid,
+                started.pid,
+                "a log-level change is a hot reload, not a restart"
+            );
+
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .map_err(|error| error.to_string())?;
+            let port = listener
+                .local_addr()
+                .map_err(|error| error.to_string())?
+                .port();
+            drop(listener);
+            let patch = serde_json::json!({ "mixed-port": port }).to_string();
+            crate::store::patch_clash(patch).await?;
+            let restarted = crate::core::status();
+            assert_ne!(
+                restarted.pid, started.pid,
+                "a port change restarts the core"
+            );
+            assert_eq!(restarted.mode, "sidecar");
+            let after_port = crate::api::configs().await?;
+            assert_eq!(after_port.mixed_port, port);
+            tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .map_err(|error| format!("the new mixed port {port} refused: {error}"))?;
+            let text = std::fs::read_to_string(&paths.runtime_config)
+                .map_err(|error| error.to_string())?;
+            assert!(
+                text.contains(&format!("mixed-port: {port}")),
+                "clash-verge.yaml has the new port: {text}"
+            );
+            Ok(())
+        }
+        .await;
+        let _ = crate::core::stop().await;
+        outcome.expect("the settings patch works against the real core");
+    }
 }

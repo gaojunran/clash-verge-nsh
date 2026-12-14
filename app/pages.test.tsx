@@ -309,6 +309,16 @@ test("the settings page writes the appearance, start page and language it change
         theme_mode: "light",
         enable_memory_usage: true,
         traffic_graph: true,
+        enable_external_controller: false,
+      }),
+      "Native.clashConfig": JSON.stringify({
+        "mixed-port": 7890,
+        "log-level": "info",
+        "allow-lan": false,
+        ipv6: true,
+        "unified-delay": true,
+        "external-controller": "127.0.0.1:9090",
+        secret: "s3cret",
       }),
       "Native.appInfo": {
         dataDir: "/tmp/verge-data",
@@ -331,9 +341,11 @@ test("the settings page writes the appearance, start page and language it change
   await app.press("id:route-settings");
   await app.waitFor("id:settings-system");
   expect(app.texts()).toContain("Clash Setting");
-  expect(app.texts()).toContain("7890");
-  expect(app.texts()).toContain("127.0.0.1:9090");
-  expect(app.texts()).toContain("s3cret");
+  expect(app.texts()).toContain("Clash Configuration");
+  expect(app.texts()).toContain("info");
+  expect(app.value("id:clash-mixed-port")).toBe("7890");
+  expect(app.value("id:clash-controller-address")).toBe("127.0.0.1:9090");
+  expect(app.value("id:clash-controller-secret")).toBe("s3cret");
 
   await app.press("id:setting-theme");
   await app.press("text:Dark");
@@ -357,6 +369,138 @@ test("the settings page writes the appearance, start page and language it change
   await app.press("text:简体中文");
   await app.waitFor("text:外观与启动");
   expect(patches).toContain('{"language":"zh-CN"}');
+});
+
+test("the Clash settings card patches its fields and the external controller in order", async () => {
+  const calls: string[] = [];
+  const clash: Record<string, unknown> = {
+    "mixed-port": 7890,
+    "log-level": "info",
+    "allow-lan": false,
+    ipv6: true,
+    "unified-delay": true,
+    "external-controller": "127.0.0.1:9097",
+    secret: "s3cret",
+  };
+  const verge: Record<string, unknown> = {
+    start_page: "/",
+    enable_external_controller: false,
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify(verge),
+      "Native.clashConfig": JSON.stringify(clash),
+      "Native.patchVerge": async (patch: string) => {
+        calls.push(`verge:${patch}`);
+        Object.assign(verge, JSON.parse(patch));
+        return JSON.stringify(verge);
+      },
+      "Native.patchClashConfig": async (patch: string) => {
+        calls.push(`clash:${patch}`);
+        Object.assign(clash, JSON.parse(patch));
+        return JSON.stringify(clash);
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:settings-clash-config");
+
+  await app.clear("id:clash-mixed-port");
+  await app.type("id:clash-mixed-port", "70000");
+  await app.submit("id:clash-mixed-port");
+  await app.waitFor("id:clash-config-error");
+  expect(app.texts()).toContain("Enter a port between 1 and 65535");
+  expect(calls).toEqual([]);
+
+  await app.clear("id:clash-mixed-port");
+  await app.type("id:clash-mixed-port", "7891");
+  await app.submit("id:clash-mixed-port");
+  await app.waitUntil(() => calls.includes('clash:{"mixed-port":7891}'));
+  expect(app.shows("id:clash-config-error")).toBe(false);
+
+  await app.press("id:clash-log-level");
+  await app.press("text:debug");
+  await app.waitUntil(() => calls.includes('clash:{"log-level":"debug"}'));
+  await app.waitFor("text:debug");
+
+  await app.press("id:clash-allow-lan");
+  await app.waitUntil(() => calls.includes('clash:{"allow-lan":true}'));
+  expect(app.accessibility("id:clash-allow-lan")?.checked).toBe("true");
+
+  await app.press("id:clash-ipv6");
+  await app.waitUntil(() => calls.includes('clash:{"ipv6":false}'));
+  expect(app.accessibility("id:clash-ipv6")?.checked).toBe("false");
+
+  const before = calls.length;
+  await app.press("id:clash-external-controller");
+  await app.waitUntil(() => calls.length === before + 2);
+  expect(calls.slice(before)).toEqual([
+    'verge:{"enable_external_controller":true}',
+    'clash:{"external-controller":"127.0.0.1:9097","secret":"s3cret"}',
+  ]);
+  expect(app.accessibility("id:clash-external-controller")?.checked).toBe("true");
+  expect(app.enabled("id:clash-controller-address")).toBe(true);
+});
+
+test("the Clash settings card shows a failed save in the card", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({ start_page: "/" }),
+      "Native.clashConfig": JSON.stringify({ "mixed-port": 7890, "log-level": "info" }),
+      "Native.patchClashConfig": async () => {
+        throw new Error("the configuration was saved, but the core did not apply it: boom");
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:settings-clash-config");
+  await app.press("id:clash-log-level");
+  await app.press("text:debug");
+  await app.waitFor("id:clash-config-error");
+  expect(app.texts()).toContain("the configuration was saved, but the core did not apply it: boom");
+});
+
+test("a failed external controller save switches the controller back off", async () => {
+  const calls: string[] = [];
+  const verge: Record<string, unknown> = {
+    start_page: "/",
+    enable_external_controller: false,
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify(verge),
+      "Native.clashConfig": JSON.stringify({
+        "mixed-port": 7890,
+        "log-level": "info",
+        "external-controller": "127.0.0.1:9097",
+        secret: "s3cret",
+      }),
+      "Native.patchVerge": async (patch: string) => {
+        calls.push(`verge:${patch}`);
+        Object.assign(verge, JSON.parse(patch));
+        return JSON.stringify(verge);
+      },
+      "Native.patchClashConfig": async () => {
+        throw new Error("patchClashConfig: \"external-controller\" is not valid");
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:settings-clash-config");
+  await app.press("id:clash-external-controller");
+  await app.waitFor("id:clash-config-error");
+  expect(app.texts()).toContain('patchClashConfig: "external-controller" is not valid');
+  expect(app.accessibility("id:clash-external-controller")?.checked).toBe("false");
+  expect(calls).toEqual([
+    'verge:{"enable_external_controller":true}',
+    'verge:{"enable_external_controller":false}',
+  ]);
 });
 
 test("a language chosen on one launch starts the next one", async () => {

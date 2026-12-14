@@ -14,7 +14,7 @@ Tauri 插件 fork 来自 `tauri-plugin-mihomo` 0.7.1（commit `7e4fa86`，入口
 | 1 | 订阅导入 / 更新 / 切换 | P2 `store/profiles.rs`、`render/`、`core::reload`；`clash-verge-subscription`（已声明）；新增 `url` 直接依赖（见下） | **高**：跨文件事务 + 与 `render::generate_at` 的“先 reload”交互 + 下载客户端需要系统 CA | 12–18 | 1（先做，并抽出公共“配置生效管线”） |
 | 2 | 规则页 | `Native.mihomoRules()` 已有；`models::Rules` 已有 | 低：纯展示 + 过滤；大数据量列表需虚拟化 | 3–5 | 2（可与 5 并行） |
 | 3 | 连接页 | fork 的 `ws_connections` / `close_connection` / `close_all_connections`、`models::Connections`、`tests/fixtures/connections.json`；P2 的 `api/streams.rs` | **中高**：每秒全量帧解析、与现有连接数流共用 socket、差距值（速率）要自己算 | 8–12 | 4（可并行） |
-| 4 | 设置页 Clash 配置可编辑 | 与 #1 共用“配置生效管线”；`store/clash.rs` 目前**没有** `patch_config` / `save_config`；渲染器 `merge_default_config` 的键白名单 | 中：两处保存（`config.yaml` + `verge.yaml` 的 `enable_external_controller`）、键不同则热载/重启语义不同 | 5–8 | 3（等公共管线落地后） |
+| 4 | 设置页 Clash 配置可编辑（已完成 2026-12-14） | 与 #1 共用“配置生效管线”；`store/clash.rs` 目前**没有** `patch_config` / `save_config`；渲染器 `merge_default_config` 的键白名单 | 中：两处保存（`config.yaml` + `verge.yaml` 的 `enable_external_controller`）、键不同则热载/重启语义不同 | 5–8 | 3（等公共管线落地后） |
 | 5 | 结构化日志与级别过滤 | P2 `core/logs.rs`（stdout 逐行入 ring/文件）、真实 logrus 行（`.tmp/mihomo-fixtures/core.log`） | 低中：logrus 引号/转义解析、日志量、分类规则要对真实样例 | 5–8 | 2（可与 2 并行） |
 | 6 | 测试页：全部组测速 + 网站连通性 | `mihomoDelay` / `api::delay` 已有；`IVerge::test_list` 已有；新增 rustls/tokio-rustls/webpki-roots 直接依赖 | 中：TLS 握手计时、代理条件（系统代理在 #7 推后）、访问外网不可在 CI 稳定测 | 7–11 | 5（可并行） |
 | 7 | 系统代理开关（评估） | `sysproxy` 0.7.3（已在 Cargo.toml，含 `guard` feature）、`sysopt.rs` / `proxy_control.rs`、`sysproxy-rs/src/linux.rs` | 高：本机无桌面/无显示器，Linux 只验证 gsettings 状态而非真实用户可见效果；与 P4 的 service/TUN 生命周期耦合 | 8–12（若做） | **建议推到 P4**；不占 P3 关键路径 |
@@ -424,6 +424,18 @@ await Native.selectProfile(uid)                 // Promise<Generated>（或 void
 ---
 
 ## 4. 设置页 Clash 配置可编辑
+
+> **状态（2026-12-14，已完成）**：
+> - 实现：`store/clash.rs::IClashTemp::patch_config` 做键白名单与值校验（并像上游 `guard_server_ctrl`
+>   一样把 `:port` 地址归一化为 `127.0.0.1:port`）；`store/apply.rs::commit_clash` 负责写
+>   `config.yaml` → `render_current` → 热载或重启内核 → 失败回滚；module 函数为
+>   `Native.clashConfig()`、`await Native.patchClashConfig(json)`（wasm32 同签名替身）。
+> - 语义：端口类键（`mixed-port` / `socks-port` / `port` / `redir-port` / `tproxy-port`）、
+>   `external-controller`、`secret` 触发重启内核；其余白名单键触发热载。设置页
+>   `ClashConfigCard` 已替换原只读行，外部控制启用失败会回滚 `enable_external_controller`。
+> - 与计划的边界：UI 按最小版本只暴露混合端口，socks/http 端口及其 `verge_*_enabled`
+>   开关未做（后端白名单已接受这些键）；首页模式卡仍走原有运行时 PATCH，未并入本增量；
+>   TUN/service 按计划留给 P4。
 
 ### 上游依据
 

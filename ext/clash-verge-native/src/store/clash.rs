@@ -30,6 +30,53 @@ pub const DEFAULT_HTTP: u16 = 7899;
 const TUN_DEFAULT_STACK: &str = "mips";
 const TUN_DNS_HIJACK: &[&str] = &["any:53"];
 
+/// Which keys a patch touches decides how a running core takes it (`docs/p3-plan.md` §4).
+/// Ports, the controller address and the secret only change on a restart: a hot reload
+/// keeps the listeners and those values belong to the process that bound them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreEffect {
+    Reload,
+    Restart,
+}
+
+impl CoreEffect {
+    pub fn for_patch(patch: &Mapping) -> Self {
+        let restart = patch
+            .keys()
+            .filter_map(Value::as_str)
+            .any(|key| RESTART_KEYS.contains(&key));
+        if restart { Self::Restart } else { Self::Reload }
+    }
+}
+
+/// The keys the settings surface may change; anything else is refused rather than
+/// written into a mapping whose other keys are mihomo's own.
+const PATCH_KEYS: &[&str] = &[
+    "mixed-port",
+    "socks-port",
+    "port",
+    "redir-port",
+    "tproxy-port",
+    "log-level",
+    "allow-lan",
+    "ipv6",
+    "unified-delay",
+    "mode",
+    "external-controller",
+    "secret",
+];
+
+/// Keys mihomo applies when it binds or authenticates, not on `PUT /configs`.
+const RESTART_KEYS: &[&str] = &[
+    "secret",
+    "external-controller",
+    "mixed-port",
+    "socks-port",
+    "port",
+    "redir-port",
+    "tproxy-port",
+];
+
 #[derive(Default, Debug, Clone)]
 pub struct IClashTemp(pub Mapping);
 
@@ -48,6 +95,193 @@ impl IClashTemp {
             *secret = "set-your-secret".into();
         }
         Ok(Self(Self::guard(paths, map)))
+    }
+
+    /// Merges a settings patch into the layer, refusing keys the settings surface
+    /// does not own and values mihomo cannot use. Every entry is checked before
+    /// any is written, so a rejected patch leaves the mapping as it was.
+    pub fn patch_config(&mut self, patch: &Mapping) -> Result<(), String> {
+        for (key, value) in patch {
+            let key = key
+                .as_str()
+                .ok_or_else(|| "patchClashConfig: every key must be a string".to_owned())?;
+            if !PATCH_KEYS.contains(&key) {
+                return Err(format!(
+                    "patchClashConfig: \"{key}\" is not an editable Clash setting"
+                ));
+            }
+            Self::validate_value(key, value)?;
+        }
+        for (key, value) in patch {
+            let value = match (key.as_str(), value) {
+                (Some("external-controller"), Value::String(address)) => {
+                    let address = address.trim();
+                    if address.is_empty() {
+                        Value::from("")
+                    } else if address.starts_with(':') {
+                        Value::from(format!("127.0.0.1{address}"))
+                    } else {
+                        Value::from(address)
+                    }
+                }
+                _ => value.clone(),
+            };
+            self.0.insert(key.clone(), value);
+        }
+        Ok(())
+    }
+
+    /// Parses the JSON object a patch call sends into the YAML mapping the layer holds.
+    pub fn patch_from_json(json: &str) -> Result<Mapping, String> {
+        let value: serde_json::Value =
+            serde_json::from_str(json).map_err(|error| format!("patchClashConfig: {error}"))?;
+        let object = value
+            .as_object()
+            .ok_or_else(|| "patchClashConfig: expected a JSON object".to_owned())?;
+        let mut patch = Mapping::new();
+        for (key, value) in object {
+            patch.insert(key.clone().into(), Self::json_to_yaml(value));
+        }
+        Ok(patch)
+    }
+
+    /// The whole layer as JSON, so the settings page reads every key it shows
+    /// from one shape.
+    pub fn to_json_string(&self) -> String {
+        let mut object = serde_json::Map::new();
+        for (key, value) in &self.0 {
+            let key = match key {
+                Value::String(key) => key.clone(),
+                other => serde_yaml_ng::to_string(other)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned(),
+            };
+            object.insert(key, Self::yaml_to_json(value));
+        }
+        serde_json::Value::Object(object).to_string()
+    }
+
+    fn validate_value(key: &str, value: &Value) -> Result<(), String> {
+        match key {
+            "mixed-port" | "socks-port" | "port" | "redir-port" | "tproxy-port" => {
+                let port = value.as_u64().filter(|port| (1..=65535).contains(port));
+                match port {
+                    Some(_) => Ok(()),
+                    None => Err(format!(
+                        "patchClashConfig: \"{key}\" must be a port number from 1 to 65535"
+                    )),
+                }
+            }
+            "log-level" => match value.as_str() {
+                Some("debug" | "info" | "warning" | "error" | "silent") => Ok(()),
+                _ => Err(
+                    "patchClashConfig: \"log-level\" must be one of debug, info, warning, error, silent"
+                        .into(),
+                ),
+            },
+            "allow-lan" | "ipv6" | "unified-delay" => match value.as_bool() {
+                Some(_) => Ok(()),
+                None => Err(format!(
+                    "patchClashConfig: \"{key}\" must be true or false"
+                )),
+            },
+            "mode" => match value.as_str() {
+                Some("rule" | "global" | "direct") => Ok(()),
+                _ => Err("patchClashConfig: \"mode\" must be rule, global or direct".into()),
+            },
+            "external-controller" => {
+                let Some(address) = value.as_str() else {
+                    return Err(
+                        "patchClashConfig: \"external-controller\" must be a host:port string"
+                            .into(),
+                    );
+                };
+                let address = address.trim();
+                if address.is_empty() {
+                    return Ok(());
+                }
+                let candidate = match address.starts_with(':') {
+                    true => format!("127.0.0.1{address}"),
+                    false => address.to_owned(),
+                };
+                SocketAddr::from_str(&candidate).map(|_| ()).map_err(|_| {
+                    format!("patchClashConfig: \"{address}\" is not a host:port address")
+                })
+            }
+            "secret" => match value.as_str() {
+                Some(_) => Ok(()),
+                None => Err("patchClashConfig: \"secret\" must be a string".into()),
+            },
+            _ => Err(format!(
+                "patchClashConfig: \"{key}\" is not an editable Clash setting"
+            )),
+        }
+    }
+
+    fn json_to_yaml(value: &serde_json::Value) -> Value {
+        match value {
+            serde_json::Value::Null => Value::Null,
+            serde_json::Value::Bool(value) => (*value).into(),
+            serde_json::Value::Number(number) => {
+                if let Some(value) = number.as_u64() {
+                    value.into()
+                } else if let Some(value) = number.as_i64() {
+                    value.into()
+                } else {
+                    number.as_f64().unwrap_or_default().into()
+                }
+            }
+            serde_json::Value::String(value) => value.clone().into(),
+            serde_json::Value::Array(values) => {
+                Value::Sequence(values.iter().map(Self::json_to_yaml).collect())
+            }
+            serde_json::Value::Object(object) => {
+                let mut map = Mapping::new();
+                for (key, value) in object {
+                    map.insert(key.clone().into(), Self::json_to_yaml(value));
+                }
+                Value::Mapping(map)
+            }
+        }
+    }
+
+    fn yaml_to_json(value: &Value) -> serde_json::Value {
+        match value {
+            Value::Null => serde_json::Value::Null,
+            Value::Bool(value) => (*value).into(),
+            Value::Number(number) => {
+                if let Some(value) = number.as_u64() {
+                    value.into()
+                } else if let Some(value) = number.as_i64() {
+                    value.into()
+                } else {
+                    number
+                        .as_f64()
+                        .and_then(serde_json::Number::from_f64)
+                        .map_or(serde_json::Value::Null, Into::into)
+                }
+            }
+            Value::String(value) => value.clone().into(),
+            Value::Sequence(values) => {
+                serde_json::Value::Array(values.iter().map(Self::yaml_to_json).collect())
+            }
+            Value::Mapping(map) => {
+                let mut object = serde_json::Map::new();
+                for (key, value) in map {
+                    let key = match key {
+                        Value::String(key) => key.clone(),
+                        other => serde_yaml_ng::to_string(other)
+                            .unwrap_or_default()
+                            .trim()
+                            .to_owned(),
+                    };
+                    object.insert(key, Self::yaml_to_json(value));
+                }
+                serde_json::Value::Object(object)
+            }
+            _ => serde_json::Value::Null,
+        }
     }
 
     pub fn template(paths: &Paths) -> Self {
@@ -244,7 +478,7 @@ pub struct ClashInfo {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClashInfo, IClashTemp};
+    use super::{ClashInfo, CoreEffect, IClashTemp};
     use crate::store::dirs::Paths;
     use serde_yaml_ng::{Mapping, Value};
 
@@ -304,5 +538,105 @@ mod tests {
                 ..default.clone()
             }
         );
+    }
+
+    #[test]
+    fn a_patch_writes_only_whitelisted_keys_with_valid_values() {
+        let paths = Paths::at("/tmp/app");
+        let mut clash = IClashTemp::template(&paths);
+        let patch = IClashTemp::patch_from_json(
+            r#"{
+                "mixed-port": 7890,
+                "log-level": "debug",
+                "allow-lan": true,
+                "ipv6": false,
+                "unified-delay": false,
+                "mode": "global",
+                "external-controller": ":9099",
+                "secret": "new-secret"
+            }"#,
+        )
+        .expect("the patch parses");
+
+        clash.patch_config(&patch).expect("the patch is writable");
+
+        assert_eq!(clash.0.get("mixed-port"), Some(&7890u64.into()));
+        assert_eq!(clash.0.get("log-level"), Some(&Value::from("debug")));
+        assert_eq!(clash.0.get("allow-lan"), Some(&Value::Bool(true)));
+        assert_eq!(clash.0.get("ipv6"), Some(&Value::Bool(false)));
+        assert_eq!(clash.0.get("unified-delay"), Some(&Value::Bool(false)));
+        assert_eq!(clash.0.get("mode"), Some(&Value::from("global")));
+        assert_eq!(
+            clash.0.get("external-controller"),
+            Some(&Value::from("127.0.0.1:9099")),
+            "a port-only controller address is normalized like upstream"
+        );
+        assert_eq!(clash.0.get("secret"), Some(&Value::from("new-secret")));
+        let json: serde_json::Value =
+            serde_json::from_str(&clash.to_json_string()).expect("the layer is JSON");
+        assert_eq!(json["mixed-port"], 7890);
+        assert_eq!(json["log-level"], "debug");
+    }
+
+    #[test]
+    fn an_unknown_key_or_bad_value_is_refused_without_writing_anything() {
+        let paths = Paths::at("/tmp/app");
+        let before = IClashTemp::template(&paths);
+        let invalid = [
+            (r#"{"dns": {"enable": true}}"#, "not an editable"),
+            (r#"{"mixed-port": 0}"#, "port number"),
+            (r#"{"mixed-port": 70000}"#, "port number"),
+            (r#"{"mixed-port": "7890"}"#, "port number"),
+            (r#"{"log-level": "trace"}"#, "log-level"),
+            (r#"{"allow-lan": "true"}"#, "true or false"),
+            (r#"{"mode": "script"}"#, "mode"),
+            (r#"{"external-controller": "localhost"}"#, "host:port"),
+            (r#"{"secret": 42}"#, "secret"),
+            (r#"{"log-level": "debug", "tun": {}}"#, "not an editable"),
+        ];
+        for (json, expected) in invalid {
+            let mut clash = before.clone();
+            let patch = IClashTemp::patch_from_json(json).expect("valid JSON");
+            let error = clash
+                .patch_config(&patch)
+                .expect_err("the invalid patch is refused");
+            assert!(error.contains(expected), "{json} → {error}");
+            assert!(
+                clash.0 == before.0,
+                "a refused patch leaves the layer unchanged: {json}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_patch_that_is_not_a_json_object_is_refused() {
+        assert!(IClashTemp::patch_from_json("{").is_err());
+        assert!(IClashTemp::patch_from_json("[]").is_err());
+    }
+
+    #[test]
+    fn restart_and_reload_keys_are_classified_like_upstream() {
+        let effect = |json: &str| {
+            let patch = IClashTemp::patch_from_json(json).expect("a patch");
+            CoreEffect::for_patch(&patch)
+        };
+        assert_eq!(effect(r#"{"log-level":"debug"}"#), CoreEffect::Reload);
+        assert_eq!(effect(r#"{"allow-lan":true}"#), CoreEffect::Reload);
+        assert_eq!(effect(r#"{"ipv6":false}"#), CoreEffect::Reload);
+        assert_eq!(effect(r#"{"unified-delay":false}"#), CoreEffect::Reload);
+        assert_eq!(effect(r#"{"mixed-port":7890}"#), CoreEffect::Restart);
+        assert_eq!(effect(r#"{"socks-port":7898}"#), CoreEffect::Restart);
+        assert_eq!(effect(r#"{"port":7899}"#), CoreEffect::Restart);
+        assert_eq!(
+            effect(r#"{"external-controller":"127.0.0.1:9099"}"#),
+            CoreEffect::Restart
+        );
+        assert_eq!(effect(r#"{"secret":"x"}"#), CoreEffect::Restart);
+        assert_eq!(
+            effect(r#"{"log-level":"debug","mixed-port":7890}"#),
+            CoreEffect::Restart,
+            "a restart key wins over a reload key"
+        );
+        assert_eq!(effect("{}"), CoreEffect::Reload);
     }
 }
