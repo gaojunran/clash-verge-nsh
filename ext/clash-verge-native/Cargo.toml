@@ -68,11 +68,19 @@ clash_verge_service_ipc.workspace = true
 sysproxy.workspace = true
 # `decode_subscription` takes a `&url::Url`; the crate was only a transitive dep before P3.
 url = "2"
-# The store's cross-layer write lock, and the core as a child process (P2-C).
-tokio = { version = "1.54", features = ["sync", "process", "time", "io-util", "rt"] }
+# The store's cross-layer write lock, the core as a child process (P2-C), and the
+# tests page's own TCP/TLS probes.
+tokio = { version = "1.54", features = ["sync", "process", "time", "io-util", "rt", "net"] }
 # P2-C0: the downloader talks HTTPS to GitHub and unpacks what it serves; P2-D's
 # client speaks JSON to the core over its own socket.
 reqwest = { version = "0.13", features = ["json", "query"] }
+# The website connectivity test talks TLS to sites itself so it can dial the
+# core's mixed port and time the HTTP reply; the static webpki roots keep it
+# working on machines and chroots without a system CA store (same versions as
+# upstream `src-tauri/Cargo.toml`).
+tokio-rustls = "0.26.6"
+rustls = { version = "0.23.49", features = ["aws_lc_rs"] }
+webpki-roots = "1.0.12"
 flate2 = "1"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # `umask` around the core's spawn (`src-tauri/src/core/manager/state.rs:224`).

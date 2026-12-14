@@ -54,18 +54,24 @@ pub async fn configs() -> Result<ApiConfigs, String> {
 /// The rendered config (`store`'s runtime layer, which P2-B fills) is what gives
 /// the groups their order; without it the view uses the core's.
 pub async fn proxy_view() -> Result<String, String> {
+    let view = load_view().await?;
+    serde_json::to_string(&view)
+        .map_err(|error| format!("the proxy view does not serialize: {error}"))
+}
+
+/// The assembled view every proxy-reading page works from (the proxies page's
+/// JSON and the tests page's node list).
+pub(super) async fn load_view() -> Result<clash_verge_proxy_view::ProxyViewV1, String> {
     let client = core()?;
     let runtime = store::config().runtime();
     let rendered = runtime.latest_arc();
-    let view = super::view::load(
+    super::view::load(
         rendered.config.as_ref(),
         client.get_proxies(),
         client.get_proxy_providers(),
     )
     .await
-    .map_err(|error| error.to_string())?;
-    serde_json::to_string(&view)
-        .map_err(|error| format!("the proxy view does not serialize: {error}"))
+    .map_err(|error| error.to_string())
 }
 
 /// `GET /rules`: the rule list, for the rules page (P3). Its JSON is mihomo's
@@ -92,23 +98,42 @@ pub async fn rules() -> Result<String, String> {
 /// The URL and timeout are `verge.yaml`'s `default_latency_test` /
 /// `default_latency_timeout` when they are set, as the Tauri app uses them.
 pub async fn delay(name: String, provider: String) -> Result<u32, String> {
+    let (url, timeout) = latency_settings();
+    measure(core()?, &name, &provider, &url, timeout).await
+}
+
+/// `verge.yaml`'s latency test URL and timeout, or upstream's defaults.
+pub(super) fn latency_settings() -> (String, u32) {
     let verge = store::config().verge_snapshot();
     let url = verge
         .default_latency_test
         .as_deref()
         .map(str::trim)
         .filter(|url| !url.is_empty())
-        .unwrap_or(TEST_URL);
+        .unwrap_or(TEST_URL)
+        .to_owned();
     let timeout = verge
         .default_latency_timeout
         .filter(|timeout| *timeout > 0)
         .map_or(DELAY_TIMEOUT, |timeout| timeout as u32);
+    (url, timeout)
+}
 
+/// One delay measurement on the path upstream's `unifiedDelayCheck` picks: a
+/// provider's node on the provider's healthcheck endpoint, everything else on
+/// the proxy's own delay endpoint.
+pub(super) async fn measure(
+    client: &mihomo::Mihomo,
+    name: &str,
+    provider: &str,
+    url: &str,
+    timeout: u32,
+) -> Result<u32, String> {
     let measured = match provider.is_empty() {
-        true => core()?.delay_proxy_by_name(&name, url, timeout).await,
+        true => client.delay_proxy_by_name(name, url, timeout).await,
         false => {
-            core()?
-                .healthcheck_node_in_provider(&provider, &name, url, timeout)
+            client
+                .healthcheck_node_in_provider(provider, name, url, timeout)
                 .await
         }
     };
@@ -207,6 +232,15 @@ mod live {
     /// A page that answers `204`, which is what a delay test asks for and all it needs:
     /// nothing here goes near the network.
     async fn serve_a_page() -> u16 {
+        serve_page("204 No Content").await
+    }
+
+    /// A page that answers `200`, for the tests page's status-code check.
+    async fn serve_ok_page() -> u16 {
+        serve_page("200 OK").await
+    }
+
+    async fn serve_page(status: &'static str) -> u16 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("a port");
         let port = listener.local_addr().expect("an address").port();
         tokio::spawn(async move {
@@ -214,9 +248,8 @@ mod live {
                 tokio::spawn(async move {
                     let mut request = [0u8; 1024];
                     let _ = socket.read(&mut request).await;
-                    let _ = socket
-                        .write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
-                        .await;
+                    let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
+                    let _ = socket.write_all(reply.as_bytes()).await;
                 });
             }
         });
@@ -269,8 +302,6 @@ mod live {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).expect("a home");
         let paths = Paths::at(&home);
-        // The store the client and the delay test read: this home, not the app's.
-        crate::store::install_for_tests(paths.clone());
 
         let page = serve_a_page().await;
         let mixed = free_port().await;
@@ -281,6 +312,10 @@ mod live {
         .expect("verge.yaml");
         let socket = paths.core_ipc();
         std::fs::write(paths.clash(), core_config(&socket, mixed, page)).expect("config.yaml");
+        // The store the client and the delay test read: this home, not the app's.
+        // Installed after the files so its first read sees this test's mixed port
+        // and latency URL rather than the templates.
+        crate::store::install_for_tests(paths.clone());
 
         let mut child = std::process::Command::new(&core)
             .arg("-d")
@@ -342,6 +377,24 @@ mod live {
             .await
             .expect("a delay");
         assert!(measured > 0, "DIRECT reached the page in {measured}ms");
+
+        // The tests page: all nodes of a group measured concurrently, and one
+        // website HEAD through the mixed port answering with its real status code.
+        let group_delays = crate::api::delay_nodes("Select".into())
+            .await
+            .expect("group delays");
+        assert_eq!(group_delays.len(), 3, "{group_delays:?}");
+        assert!(
+            group_delays
+                .iter()
+                .any(|node| node.proxy_name == "DIRECT" && node.delay > 0),
+            "{group_delays:?}"
+        );
+        let ok_page = serve_ok_page().await;
+        let site = crate::api::test_delay(format!("http://127.0.0.1:{ok_page}/site")).await;
+        assert_eq!(site.status, 200, "{site:?}");
+        assert!(site.error.is_empty(), "{site:?}");
+        assert!(site.delay_ms >= 1 && site.delay_ms < 10_000, "{site:?}");
 
         // The two streams the home page follows: a frame each, from the real socket.
         let (sender, mut frames) = tokio::sync::mpsc::unbounded_channel::<String>();
