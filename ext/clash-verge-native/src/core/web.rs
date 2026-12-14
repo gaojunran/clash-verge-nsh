@@ -5,7 +5,7 @@
 //! (`docs/p2-runtime.md` R1). Every function here has the native one's signature, so TSX
 //! has a single call shape, and the ones that cannot work say why in one sentence.
 
-use super::CoreStatus;
+use super::{CoreStatus, LogEntry};
 
 const NO_CORE: &str = "the core needs a native target: the web build cannot run a process";
 
@@ -39,7 +39,7 @@ pub async fn reload() -> Result<(), String> {
     Err(NO_CORE.into())
 }
 
-pub fn logs() -> Vec<String> {
+pub fn logs() -> Vec<LogEntry> {
     Vec::new()
 }
 

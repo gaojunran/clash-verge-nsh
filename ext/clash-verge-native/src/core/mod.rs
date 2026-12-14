@@ -28,6 +28,20 @@ pub struct CoreStatus {
     pub last_error: String,
 }
 
+/// One structured line of the core's output (`coreLogs()`): the logrus fields
+/// `time`, `level`, `msg`, and the category `kind` the shell filters by.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct LogEntry {
+    /// The RFC 3339 time the core wrote, or "" for a line without one.
+    pub time: String,
+    /// `debug`, `info`, `warning`, `error`, `fatal`, `silent`, or `unknown`.
+    pub level: String,
+    /// The parsed `msg`, or the whole line when it is not a logrus line.
+    pub msg: String,
+    /// `connection`, `proxy`, `rule`, `dns`, `core` or `other`.
+    pub kind: String,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod apply;
 #[cfg(not(target_arch = "wasm32"))]

@@ -383,9 +383,9 @@ pub async fn reload() -> Result<(), String> {
     global().reload().await
 }
 
-/// The lines the core wrote, oldest first (`coreLogs()`).
-pub fn logs() -> Vec<String> {
-    ring::lines()
+/// The structured lines the core wrote, oldest first (`coreLogs()`).
+pub fn logs() -> Vec<super::LogEntry> {
+    ring::entries()
 }
 
 /// Where the app looks for the core: the one it resolves, or where the managed copy would

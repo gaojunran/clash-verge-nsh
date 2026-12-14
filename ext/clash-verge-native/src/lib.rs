@@ -4,7 +4,7 @@
 
 use nsh_core::prelude::*;
 
-pub use core::CoreStatus;
+pub use core::{CoreStatus, LogEntry};
 pub use store::AppInfo;
 
 // The web target builds the store's types but none of its I/O
@@ -132,8 +132,8 @@ impl Native {
         core::reload().await
     }
 
-    /// The core's own lines, oldest first (the last 100).
-    pub fn core_logs() -> Vec<String> {
+    /// The core's structured log entries, oldest first (the last 1000).
+    pub fn core_logs() -> Vec<LogEntry> {
         core::logs()
     }
 

@@ -35,7 +35,7 @@ sock=$(cd "$work" && pwd)/verge-mihomo.sock
 cat >"$work/config.yaml" <<YAML
 mixed-port: $port
 mode: rule
-log-level: silent
+log-level: debug
 external-controller-unix: $sock
 proxy-providers:
   fixture-provider:
@@ -129,6 +129,8 @@ transfer_pid= tunnel_pid=
 
 curl -fsS --unix-socket "$sock" http://localhost/proxies | jq . >"$out/proxies.json"
 curl -fsS --unix-socket "$sock" http://localhost/providers/proxies | jq . >"$out/providers.json"
+# The logrus lines the core wrote during the run (debug includes `[Rule]` and `[TCP]`).
+cp "$work/core.log" "$out/core.log"
 
 for file in "$out"/*.json; do
   printf '%s: %s bytes\n' "$file" "$(wc -c <"$file")"
