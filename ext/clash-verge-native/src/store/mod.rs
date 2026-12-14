@@ -134,13 +134,46 @@ mod web {
     pub async fn delete_profile(_uid: String) -> Result<crate::render::ProfileSummary, String> {
         Err(NO_FILES.into())
     }
+
+    pub async fn import_local_profile(
+        _path: String,
+    ) -> Result<crate::render::ProfileSummary, String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn pick_profile_file() -> Result<Option<String>, String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn update_all_profiles() -> Result<crate::render::ProfileUpdateAll, String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn reorder_profile(
+        _uid: String,
+        _over_uid: String,
+    ) -> Result<crate::render::ProfileSummary, String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn read_profile_file(_uid: String) -> Result<String, String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn save_profile_file(
+        _uid: String,
+        _content: String,
+    ) -> Result<crate::render::ProfileFileSaved, String> {
+        Err(NO_FILES.into())
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{
-    Config, IRuntime, app_info, clash_json, config, core_name, delete_profile, import_profile,
-    lock_write, patch_clash, patch_verge, paths, reload, select_profile, update_profile,
-    verge_json,
+    Config, IRuntime, app_info, clash_json, config, core_name, delete_profile,
+    import_local_profile, import_profile, lock_write, patch_clash, patch_verge, paths,
+    pick_profile_file, read_profile_file, reload, reorder_profile, save_profile_file,
+    select_profile, update_all_profiles, update_profile, verge_json,
 };
 /// The other layers' tests build a home with it; the store's own call it directly.
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -150,8 +183,9 @@ pub use native::{ensure_defaults, install_for_tests};
 // same store surface (`§1.6`).
 #[allow(unused_imports)]
 pub use web::{
-    app_info, clash_json, core_name, delete_profile, import_profile, patch_clash, patch_verge,
-    paths, reload, select_profile, update_profile, verge_json,
+    app_info, clash_json, core_name, delete_profile, import_local_profile, import_profile,
+    patch_clash, patch_verge, paths, pick_profile_file, read_profile_file, reload, reorder_profile,
+    save_profile_file, select_profile, update_all_profiles, update_profile, verge_json,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -381,7 +415,7 @@ mod native {
                 itype: Some("merge".into()),
                 file: Some(format!("{MERGE_UID}.yaml").into()),
                 updated: Some(now()),
-                file_data: Some(ITEM_MERGE.into()),
+                file_data: Some(profiles::ITEM_MERGE.into()),
                 ..PrfItem::default()
             };
             let script = PrfItem {
@@ -510,17 +544,41 @@ mod native {
         profiles::delete_uid(config(), uid).await
     }
 
+    pub async fn import_local_profile(
+        path: String,
+    ) -> Result<crate::render::ProfileSummary, String> {
+        profiles::import_local(config(), path).await
+    }
+
+    pub async fn pick_profile_file() -> Result<Option<String>, String> {
+        profiles::pick_local_file().await
+    }
+
+    pub async fn update_all_profiles() -> Result<crate::render::ProfileUpdateAll, String> {
+        profiles::update_all(config()).await
+    }
+
+    pub async fn reorder_profile(
+        uid: String,
+        over_uid: String,
+    ) -> Result<crate::render::ProfileSummary, String> {
+        profiles::reorder_uid(config(), uid, over_uid).await
+    }
+
+    pub async fn read_profile_file(uid: String) -> Result<String, String> {
+        profiles::read_file(config(), uid).await
+    }
+
+    pub async fn save_profile_file(
+        uid: String,
+        content: String,
+    ) -> Result<crate::render::ProfileFileSaved, String> {
+        profiles::save_file(config(), uid, content).await
+    }
+
     fn text(path: &std::path::Path) -> String {
         path.to_string_lossy().into_owned()
     }
-
-    /// Upstream's `ITEM_MERGE` (`src-tauri/src/utils/tmpl.rs:10`): what the fixed
-    /// `Merge` profile starts with.
-    const ITEM_MERGE: &str = "# Profile Enhancement Merge Template for Clash Verge
-
-profile:
-  store-selected: true
-";
 
     #[cfg(test)]
     mod tests {

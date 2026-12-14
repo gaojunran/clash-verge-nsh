@@ -69,6 +69,30 @@ pub struct ProfileUsage {
     pub expire: u64,
 }
 
+/// What `Native.updateAllProfiles()` resolves with: the refreshed summary and
+/// the remote profiles that could not be updated.
+#[derive(Debug, Clone, JsObject)]
+pub struct ProfileUpdateAll {
+    pub summary: ProfileSummary,
+    pub failures: Vec<ProfileUpdateFailure>,
+}
+
+/// One remote profile that failed during `Native.updateAllProfiles()`.
+#[derive(Debug, Clone, JsObject)]
+pub struct ProfileUpdateFailure {
+    pub uid: String,
+    pub name: String,
+    pub message: String,
+}
+
+/// What `Native.saveProfileFile()` resolves with: the updated summary and the
+/// rendered runtime config when the saved item takes part in it.
+#[derive(Debug, Clone, JsObject)]
+pub struct ProfileFileSaved {
+    pub summary: ProfileSummary,
+    pub generated: Option<Generated>,
+}
+
 /// The uids the renderer reads for the current profile, with upstream's
 /// fallbacks when it names none.
 #[derive(Debug, Clone, Default, JsObject)]
