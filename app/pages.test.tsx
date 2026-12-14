@@ -78,6 +78,7 @@ function modules(overrides: Record<string, unknown>): OpenOptions["modules"] {
       "Native.coreStatus": NOT_RUNNING,
       "Native.corePath": "/opt/verge-mihomo",
       "Native.coreVersion": async () => "",
+      "Native.serviceStatus": async () => ({ state: "notInstalled", version: "", protocol: "", detail: "" }),
       ...overrides,
     },
   };
@@ -1670,4 +1671,56 @@ test("a failed system switch shows the error and leaves the switch unchanged", a
   await app.waitFor("id:setting-system-error");
   expect(app.texts()).toContain("the system proxy did not change: no session bus");
   expect(app.accessibility("id:setting-system-proxy")?.checked).toBe("false");
+});
+
+test("the settings service row shows state and the install and uninstall buttons call the native service", async () => {
+  let status = { state: "notInstalled", version: "", protocol: "", detail: "" };
+  const calls: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.serviceStatus": async () => status,
+      "Native.installService": async () => {
+        calls.push("install");
+        status = { state: "installed", version: "0.1.0", protocol: "2.6", detail: "" };
+      },
+      "Native.uninstallService": async () => {
+        calls.push("uninstall");
+        status = { state: "notInstalled", version: "", protocol: "", detail: "" };
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:setting-service-status");
+  await app.waitFor("text:Not installed");
+  expect(app.enabled("id:setting-service-install")).toBe(true);
+  expect(app.enabled("id:setting-service-uninstall")).toBe(false);
+
+  await app.press("id:setting-service-install");
+  await app.waitFor("text:Installed · v0.1.0");
+  expect(calls).toEqual(["install"]);
+  expect(app.enabled("id:setting-service-uninstall")).toBe(true);
+
+  await app.press("id:setting-service-uninstall");
+  await app.waitFor("text:Not installed");
+  expect(calls).toEqual(["install", "uninstall"]);
+  expect(app.enabled("id:setting-service-uninstall")).toBe(false);
+});
+
+test("a failed service action shows its error in the system card", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.installService": async () => {
+        throw new Error("sudo could not run the service command (a terminal is required)");
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:setting-service-status");
+  await app.press("id:setting-service-install");
+  await app.waitFor("id:setting-service-error");
+  expect(app.texts()).toContain("sudo could not run the service command (a terminal is required)");
 });

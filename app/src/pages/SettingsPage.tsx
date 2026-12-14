@@ -108,12 +108,19 @@ function SettingSwitch(props: {
   );
 }
 
-function CoreButton(props: { label: string; primary?: boolean; disabled?: boolean; onPress: () => void }) {
+function CoreButton(props: {
+  label: string;
+  primary?: boolean;
+  disabled?: boolean;
+  testID?: string;
+  onPress: () => void;
+}) {
   const tone = props.primary
     ? "border-primary bg-primary hover:bg-primary/90"
     : "border-border hover:bg-foreground/4 active:bg-foreground/8";
   return (
     <Button
+      testID={props.testID}
       accessibilityLabel={props.label}
       disabled={props.disabled}
       onPress={props.onPress}
@@ -128,6 +135,13 @@ function CoreButton(props: { label: string; primary?: boolean; disabled?: boolea
 
 type AppInfo = ReturnType<typeof Native.appInfo>;
 
+type ServiceState = {
+  state: string;
+  version: string;
+  protocol: string;
+  detail: string;
+};
+
 function SystemCard(props: { verge: Record<string, unknown> }) {
   const storedStart = typeof props.verge.start_page === "string" ? props.verge.start_page : "/";
   const startPage = signal(routes.some((route) => startValue(route) === storedStart) ? storedStart : "/");
@@ -135,6 +149,56 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
   const autoLaunch = signal(props.verge.enable_auto_launch === true);
   const systemError = signal("");
   const systemBusy = signal(false);
+  const service = signal<ServiceState | null>(null);
+  const serviceError = signal("");
+  const serviceBusy = signal(false);
+
+  const refreshService = async () => {
+    try {
+      const next = await Native.serviceStatus();
+      service.set(next && typeof next === "object" ? (next as ServiceState) : null);
+    } catch (failure) {
+      serviceError.set(errorMessage(failure));
+    }
+  };
+  void refreshService();
+
+  const runService = async (action: () => Promise<unknown>) => {
+    if (serviceBusy()) return;
+    serviceBusy.set(true);
+    serviceError.set("");
+    try {
+      await action();
+    } catch (failure) {
+      serviceError.set(errorMessage(failure));
+    }
+    await refreshService();
+    serviceBusy.set(false);
+  };
+
+  const serviceValue = () => {
+    const current = service();
+    if (!current) return t("shell.settings.service.checking");
+    if (current.state === "installed") {
+      return current.version
+        ? `${t("shell.settings.service.installed")} · v${current.version}`
+        : t("shell.settings.service.installed");
+    }
+    if (current.state === "versionMismatch") {
+      return current.version
+        ? `${t("shell.settings.service.mismatch")} · v${current.version}`
+        : t("shell.settings.service.mismatch");
+    }
+    return t("shell.settings.service.notInstalled");
+  };
+  const serviceHint = () => {
+    const detail = service()?.detail ?? "";
+    return detail === "" ? undefined : detail;
+  };
+  const serviceInstalled = () => {
+    const state = service()?.state;
+    return state === "installed" || state === "versionMismatch";
+  };
 
   const toggleSystem = async (
     enabled: boolean,
@@ -234,10 +298,38 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
             }
           />
         </SettingItem>
+        <SettingItem
+          label={t("shell.settings.service.state")}
+          value={serviceValue()}
+          hint={serviceHint()}
+          testID="setting-service-status"
+        />
+        <SettingItem label={t("shell.settings.service.actions")} testID="setting-service-actions">
+          <View class="flex-row items-center gap-2">
+            <CoreButton
+              testID="setting-service-install"
+              label={t("shell.settings.service.install")}
+              primary
+              disabled={serviceBusy()}
+              onPress={() => void runService(Native.installService)}
+            />
+            <CoreButton
+              testID="setting-service-uninstall"
+              label={t("shell.settings.service.uninstall")}
+              disabled={serviceBusy() || !serviceInstalled()}
+              onPress={() => void runService(Native.uninstallService)}
+            />
+          </View>
+        </SettingItem>
       </SettingList>
       <If when={systemError() !== ""}>
         <Text testID="setting-system-error" class="mt-3 text-xs text-destructive" style={{ numberOfLines: 3 }}>
           {systemError()}
+        </Text>
+      </If>
+      <If when={serviceError() !== ""}>
+        <Text testID="setting-service-error" class="mt-3 text-xs text-destructive" style={{ numberOfLines: 3 }}>
+          {serviceError()}
         </Text>
       </If>
     </Card>

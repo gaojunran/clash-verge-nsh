@@ -137,7 +137,7 @@ pub(crate) use native::{render_current, summary_at};
 #[cfg(not(target_arch = "wasm32"))]
 mod chain;
 #[cfg(not(target_arch = "wasm32"))]
-mod write;
+pub(crate) mod write;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {

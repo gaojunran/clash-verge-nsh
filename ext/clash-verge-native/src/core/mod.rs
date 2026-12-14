@@ -49,13 +49,13 @@ mod binary;
 #[cfg(not(target_arch = "wasm32"))]
 mod download;
 #[cfg(not(target_arch = "wasm32"))]
-mod guard;
+pub(crate) mod guard;
 #[cfg(not(target_arch = "wasm32"))]
 mod logs;
 #[cfg(not(target_arch = "wasm32"))]
 mod manager;
 #[cfg(not(target_arch = "wasm32"))]
-mod ready;
+pub(crate) mod ready;
 #[cfg(not(target_arch = "wasm32"))]
 mod spawn;
 #[cfg(target_arch = "wasm32")]

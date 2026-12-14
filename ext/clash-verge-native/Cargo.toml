@@ -37,6 +37,17 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
+[[bin]]
+name = "clash-verge-nsh-service"
+path = "src/bin/nsh_service.rs"
+required-features = ["server"]
+
+[features]
+default = []
+# The privileged helper binary (Linux): install/uninstall CLI and the IPC server.
+# Kept out of the default build so the app and the web target never link it.
+server = ["kode-bridge/server", "tokio/fs", "tokio/signal", "tokio/rt-multi-thread"]
+
 [dependencies]
 nsh-core.workspace = true
 nsh-base.workspace = true
@@ -85,6 +96,11 @@ flate2 = "1"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # `umask` around the core's spawn (`src-tauri/src/core/manager/state.rs:224`).
 libc = "0.2"
+# Wire types and the execution guard for the privileged service; the client half
+# of kode-bridge is always linked, the server half only with `--features server`.
+kode-bridge = { version = "0.6", default-features = false, features = ["client"] }
+# Digests for approved cores, runtime assets and the installer manifest.
+sha2 = "0.11"
 # P2-D forks `tauri-plugin-mihomo`'s transport (`src/mihomo/`): these are the
 # versions its 0.7.1 Cargo.toml pins, so the forked code compiles unchanged.
 tokio-tungstenite = "0.28"

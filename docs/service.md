@@ -1,0 +1,249 @@
+# P4 第 1 批：最小特权服务 + IPC 客户端
+
+本文记录 `ext/clash-verge-native` 中 `server` feature、`clash-verge-nsh-service` 守护进程、
+应用侧 service 客户端与设置页「系统服务」行的实现、安全边界、验收脚本和清理命令。
+第 1 批**不启用 TUN**，只覆盖最小特权的内核启停与运行时暂存（`docs/p4-plan.md` 方案 B）。
+
+## 1. 唯一命名与路径（绝不触碰上游）
+
+上游 `clash-verge-service` 的任何路径都不读取、不写入、不删除、不探测为安装目标：
+
+| 用途 | 我们的路径 | 上游路径（禁止触碰） |
+|---|---|---|
+| systemd unit | `/etc/systemd/system/clash-verge-nsh-service.service` | `/etc/systemd/system/clash-verge-service.service` |
+| 持久状态根（root 0700） | `/var/lib/clash-verge-nsh-service` | `/var/lib/clash-verge-service` |
+| 运行时目录（root 0755） | `/run/clash-verge-nsh-service` | `/run/clash-verge-service` |
+| IPC socket（0666） | `/run/clash-verge-nsh-service/service.sock` | `/run/clash-verge-service/service.sock` |
+| 已批准内核目录 | `/var/lib/clash-verge-nsh-service/cores` | `/var/lib/clash-verge-service/...` |
+| 安装清单 | `/var/lib/clash-verge-nsh-service/install.json` | — |
+| 服务二进制 | `/var/lib/clash-verge-nsh-service/bin/clash-verge-nsh-service` | — |
+| 每用户运行时配置 | `/var/lib/clash-verge-nsh-service/users/<uid>/runtime/` | — |
+| 每用户核心 socket | `/run/clash-verge-nsh-service/users/<uid>/verge-mihomo.sock` | — |
+| 全局内核执行锁 | `/run/clash-verge-nsh-service/clash-verge-nsh-service.owner.lock` | — |
+
+`clash_verge_service_ipc` crate 的 `execution::CoreExecutionGuard` 使用共享的
+`/tmp/clash-verge-service.core-execution.lock`，这是与上游/Sidecar 的互斥协议本身（只含 flock，
+无凭据），不算触碰上游服务路径。`ServicePaths::is_upstream_path` 与测试断言我们的常量都不落在
+上游路径上。
+
+## 2. 组成与文件职责
+
+| 文件 | 职责 |
+|---|---|
+| `ext/clash-verge-native/Cargo.toml` | `server` feature（启用 `kode-bridge/server`、`tokio/{fs,signal,rt-multi-thread}`）与 `[[bin]] clash-verge-nsh-service` |
+| `src/service/paths.rs` | 唯一路径常量、`ServicePaths`（可注入测试根） |
+| `src/service/protocol.rs` | `Response<T>` 信封、magic/header 常量、协议 `2.6`（最低客户端 rev 5）与 session token 格式 |
+| `src/service/auth.rs` | peer 凭据（`SO_PEERCRED` uid/gid）、`app_data_dir` 规范路径+属主、token SHA-256 常量时间比较 |
+| `src/service/runtime.rs` | 运行时 bundle 校验、符号链接/穿越拒绝、approved core 所有权链+SHA-256、原子落盘 |
+| `src/service/core.rs` | 执行守卫、独立 session/进程组、私有 umask、就绪探测、日志环+日志文件、SIGTERM→SIGKILL |
+| `src/service/server.rs` | `kode-bridge` Unix HTTP 路由、session/generation 状态、启动/停止/暂存/日志/安装检查 |
+| `src/service/install.rs` | `install` / `uninstall` CLI（仅 root）：二进制与内核原子发布、manifest、unit 文件、systemctl |
+| `src/service/native.rs` | 应用侧客户端（kode-bridge client，走我们的 socket 与 wire 类型）、`serviceStatus`/`installService`/`uninstallService`/`coreStartViaService`/`coreStopViaService` |
+| `src/service/web.rs` | wasm32 同签名替身：`serviceStatus` 返回未安装，其余明确拒绝 |
+| `src/bin/nsh_service.rs` | `clash-verge-nsh-service <install\|uninstall\|run>` 入口 |
+
+### 为什么应用侧不直接使用 `clash_verge_service_ipc::client`
+
+该 crate 的 `client` 模块把上游 socket 路径 `/run/clash-verge-service/service.sock` 写死在内部，
+无法指向我们的 socket。因此客户端复用 crate 导出的 wire 类型、协议常量与
+`CoreExecutionGuard`，用 `kode-bridge` 直接按同一协议发请求。`Response<T>` 在 crate 中是私有的，
+所以在 `protocol.rs` 按同一 JSON 形状重建（`{code, message, data}`）。
+
+## 3. 协议子集（第 1 批）
+
+与上游协议语义一致：私有接口均带 `X-Clash-Service-Protocol: 2.6`（epoch 必须等于 2、
+revision ≥ 5）；`/magic` 与 `/version` 要求 `X-IPC-Magic` 等于上游 `IPC_AUTH_EXPECT`
+（`A thing of beauty is a joy for ever. Its loveliness increases; it will never pass into nothingness.`），
+`/magic` 应答文本 `Tunglies!`；不支持的路由（`/clash/runtime-file`、`/system-proxy`、`/writer`）
+返回 `501` + `{code:1,...}`，不做假实现。
+
+| 路由 | 认证 | 语义 |
+|---|---|---|
+| `GET /magic` | `X-IPC-Magic`（上游 magic 句） | 返回 `Tunglies!`（401 表示未认证） |
+| `GET /version` | magic | `ProtocolInfo { build_version, protocol, min_client_revision }` |
+| `POST /installation` | magic + 协议头；请求体 `[CoreRequirement]`（≤2） | 检查 approved core（`Ready`/`Missing`/`DigestMismatch`/`Rejected`）、`core_busy`；`X-Service-Digest: true` 时返回服务二进制 SHA-256 |
+| `GET /status` | 协议头 + `OwnerCredentials` | 当前连接用户的 active/generation/pid/启动时间/退出原因/重启次数；未 active 时不泄漏其他用户状态 |
+| `POST /clash/start` | 协议头 + `OwnerCredentials`，体 `StartClashRequest` | 校验 proposed token（64 位小写 hex）、bundle、已批准内核；停止旧内核→暂存 runtime→加执行守卫启动→等待 `/version` 就绪→生成 generation 并写入 active-owner 状态与内存；返回 `{session:{generation}, proxyOutcome}` |
+| `DELETE /clash/stop` | 协议头 + `OwnerCredentials` + `OwnerSessionProof{generation, token}` | 校验 active session 的 owner/generation/token 哈希；SIGTERM 进程组→宽限 3s→SIGKILL;确认进程退出后释放 `CoreExecutionGuard` 并清理 socket/active 状态 |
+| `PUT /clash/stage-runtime` | 协议头 + `OwnerCredentials` + session proof，体 `RuntimeBundle` | 运行中/内核路径未变时原地原子更新 runtime（config 最后提交）；否则返回 `RestartRequired`（`CoreNotRunning`/`CorePathChanged`/`RuntimeUnwritable`） |
+| `GET /clash/logs` | 协议头 + `OwnerCredentials` | active owner 的内存日志环（最多 1000 行，单行上限 64 KiB） |
+| `GET /clash/log-snapshot` | 协议头 + `OwnerCredentials` | `<owner>/logs/core_latest.log` 尾部最多 4 MiB 的十六进制内容 |
+
+响应为 `{code, message, data}`，错误码沿用 `clash_verge_service_ipc::ServiceErrorCode`：
+
+| 错误码 | 含义 | HTTP |
+|---|---|---|
+| `1001 UnauthorizedOwner` | peer 凭据与声明身份不一致、进程无凭据、app data root 不存在 | 401 |
+| `1002 NotActive` | 请求者未 active（`/clash/logs` 等） | 409 |
+| `1003 InvalidInstallLocation` | 非批准内核名、manifest 缺失/损坏、所有权链不满足、SHA-256 不符 | 422 |
+| `1004 InvalidRuntimeAsset` | 路径穿越、保留名、symlink、越出 app data root、非普通文件、重复/冲突目的路径、落盘失败 | 422 |
+| `1006 OwnerSwitchFailed` | 启动/停止失败（含内核提前退出或 15s 未就绪） | 422 |
+| `1007 ProtocolMismatch` | 缺少或过旧的协议头 | 422 |
+| `1008 StaleOwnerSession` | 无 active owner、generation 不符或 token 哈希不符 | 422 |
+| `1010 InvalidProxyConfig` | 第 1 批不处理 macOS proxy（明确拒绝） | 422 |
+| `1012 AppDataRootNotOwned` | `app_data_dir` 不是声明 uid 拥有的目录 | 401 |
+| `400` | JSON 非法或 proposed token 格式错误 | 400 |
+| `1` | 服务内部/系统错误（如停止失败、日志不可读） | 503 |
+
+## 4. 安全边界
+
+1. **socket 权限 ≠ 认证**：socket 为 `0666` 以便不同桌面用户都能连接，但每个私有路由都核对
+   内核报告的 `SO_PEERCRED` uid/gid 与请求声明的 `OwnerIdentity::Unix`，二者必须完全相等；
+   伪造 uid/gid 或缺失 peer 凭据返回 `1001`。
+2. **app data root**：`OwnerCredentials.app_data_dir` 必须 canonicalize、是目录且属主等于声明的
+   uid，否则 `1012`；未规范化的路径不用于后续资产校验。
+3. **会话 token**：客户端生成 64 位小写 hex token（两个 UUID v4 拼接）；服务只保存 SHA-256，
+   `stop`/`stage-runtime` 需同时匹配 active owner 的 generation 与 token 哈希（常量时间比较）。
+   错误 token 返回 `1008`，不会停止内核。
+4. **运行时资产（`stage-runtime`/`start` bundle）**：
+   - 源路径必须绝对路径、是普通文件（拒绝 symlink 本身）、canonical 后等于原路径，并且位于
+     已认证 `app_data_dir` 之内；
+   - 落盘时从 `/` 逐级 `openat(..., O_NOFOLLOW | O_DIRECTORY)` 打开，最后一级 `O_NOFOLLOW | O_NONBLOCK`，
+     防校验后替换 symlink；非 owner 的路径组件要求 0555 风格公开可穿越且无 POSIX ACL；
+   - 目的路径必须是相对路径，词法与组件都不允许 `..`/`.`/空段/反斜杠；拒绝 `.runtime-manifest.json`、
+     `config.yaml`（保留给 generation）、staging 临时名（`.*.staging-<pid>-<seq>`）和 Windows 别名
+     （`CON`、`NUL`、尾随点/空格、冒号等）；
+   - 资产与远程 provider 目的路径不得重复或冲突；不声明在本次 bundle 里的旧文件被清理；
+   - `config.yaml` 先写 ".staging" 临时文件 + fsync + rename，最后提交，失败不破坏已提交配置。
+5. **approved core 信任链**：
+   - 只接受 `verge-mihomo` 与 `verge-mihomo-alpha` 两个名字，且必须来自
+     `<state>/cores/<name>`（客户端提供的 `core_path` 只用于取文件名和校验，不直接执行）；
+   - 该路径及其所有父目录（到 `/`）必须属主为 root 且 group/other 无写位（生产 `trusted_owner_uid=Some(0)`）；
+   - 内核文件 SHA-256 必须与 root-only `install.json` 中记录的批准摘要一致；
+   - 所有权链或摘要不符返回 `1003`，不会启动内核。
+6. **执行守卫与进程生命周期**：启动前 `CoreExecutionGuard::acquire`；内核在独立 session/进程组中运行，
+   启动时 `umask 077`；`stop` 先 SIGTERM 进程组、宽限 3s 后 SIGKILL 进程组，子进程确认退出后才释放守卫；
+   服务启动失败（内核提前退出/未就绪）同样释放守卫且不留下 active owner。Sidecar 在服务运行时
+   `reserve` 会失败，反之亦然。
+7. **第 1 批不做的恢复**（D5）：服务重启后丢弃 stale `active-owner.json`，不自动重启内核；
+   `/status` 的 desired-state 字段固定为无期望状态。TUN 高级字段暂不开放（D6）。
+8. **安装提权**（D3）：应用侧 `installService()`/`uninstallService()` 先尝试 `pkexec`，
+   pkexec 无法完成（不存在、无 polkit agent、对话框被取消、无 tty 时 EOF）时回退 `sudo -n`，
+   失败时给出可在终端执行的 `sudo ...` 命令；UI 不收集密码。`install` 只接受 `--core <path> --sha256 <hex> [--gid <gid>]`，
+   源内核先校验普通文件+名称+摘要，再经 `.next-<pid>` 临时文件 fsync/校验/0550/rename 发布；
+   manifest 0600、unit 0644、unit 内容 `User=root`、`Group=<解析出的组>`（`--gid` 或
+   `SUDO_UID`/`PKEXEC_UID` 对应用户组，无法确定时失败而非静默用 root 组）、`RuntimeDirectory=clash-verge-nsh-service`、
+   `Restart=always`、`RestartSec=5`。安装后轮询 `/magic` 直到服务就绪。
+9. **卸载**：`uninstall` 仅 root；`systemctl stop/disable`（best effort）→删除 unit 文件→
+   `daemon-reload`→删除 `/var/lib/clash-verge-nsh-service` 与 `/run/clash-verge-nsh-service`。
+   任何时候都不触碰上游三个路径。
+
+## 5. 应用侧模块函数与设置页
+
+`ext/clash-verge-native/src/lib.rs` 的 `Native` 模块新增（wasm32 同签名替身见 `service/web.rs`）：
+
+- `serviceStatus()`：`ServiceStatus { state: "notInstalled"|"installed"|"versionMismatch", version, protocol, detail }`；
+  未安装（unit 与 socket 都不存在）→ `notInstalled`；有 unit 无 socket、服务无响应、协议不兼容、
+  版本与 app 不一致、approved core 缺失/摘要不符/被拒→ `versionMismatch` 并带 `detail`；
+  否则 `installed`；
+- `installService()`：把当前应用的内核（`core::path()` 解析到的文件）哈希后调用提权后的
+  `clash-verge-nsh-service install --core ... --sha256 ... --gid ...`；
+- `uninstallService()`：先忽略失败地停止本进程缓存的会话，再提权调用 `uninstall`；
+- `coreStartViaService()`：从 `<home>/clash-verge.yaml` 用上游 `clash_verge_runtime_bundle::collect_runtime_bundle`
+  收集 bundle，序列化后带 owner 凭据与随机 session token 调用 `/clash/start`，随后在服务给当前用户
+  创建的 `/run/clash-verge-nsh-service/users/<uid>/verge-mihomo.sock` 上等待内核 `/version` 就绪，
+  并缓存 session proof；
+- `coreStopViaService()`：用缓存会话调用 `/clash/stop`，清理本地缓存。
+
+设置页 `SettingsPage.tsx` 的「系统」卡新增两行（无 TUN 开关）：服务状态行（未安装 / 已安装 · v版本 /
+需重新安装 · v版本，mismatch 时显示 `detail` 作为 hint；加载中显示「检测中…」）和「安装服务」「卸载」
+按钮。卸载按钮仅在已安装或需重装时可用；安装按钮始终可点（用于重装），操作中禁用并显示错误文本。
+i18n 新键 `shell.settings.service.*` 已补齐 `locales/shell.yml` 的 15 种语言。
+
+## 6. 测试与验收
+
+### 单元/集成测试（无需 root）
+
+```bash
+# server feature 的完整 Rust 测试（含负向安全测试和临时 socket 上的真实 HTTP 路由测试）
+CARGO_NET_GIT_FETCH_WITH_CLI=true cargo test \
+  --manifest-path ext/clash-verge-native/Cargo.toml --features server
+
+# UI 测试（nsh test）
+mise exec -- nsh test
+```
+
+`service` 模块覆盖的负向/边界用例：
+
+- `auth::tests`：伪造/缺失 peer 凭据、gid 不符、非 Unix 身份、目录属主不符、token 非 hex/大写/长度不符、
+  常量时间比较；
+- `runtime::tests`：目的路径穿越/`.`/保留名/Windows 别名/staging 临时名、源 symlink/越出 app root/目录、
+  重复与冲突目的路径、内核摘要不符与未批准内核名、所有权链外属主/group-writable/上方目录可写、
+  `config.yaml` 最后提交与失败不覆盖旧配置；
+- `install::tests`：unit 模板内容与唯一命名、CLI 参数校验、组解析、非 root 拒绝、内核源普通文件+摘要校验、
+  摘要不符不覆盖目标、上游路径常量互斥；
+- `core::tests`：TERM 忽略进程的 SIGTERM→SIGKILL 升级、协作进程宽限内退出、进程组清理、日志快照；
+- `server::tests`：真实 `kode-bridge` Unix socket 上启动测试服务，验证 `/magic`/`/version` 缺头 401、
+  协议不匹配 `1007`、伪造 uid `1001`、非属主 app root `1012`、路径穿越/symlink/越界资产 `1004`、
+  非法 token `400`、摘要不符 `1003`、失败启动释放执行守卫且不留下 active owner、无 session 的
+  stage-runtime 返回 `1008`、`/installation` 摘要开关与内核检查；
+- `native::tests`：`serviceStatus` 未安装/有 unit 无 socket/协议不匹配分支、token 生成、owner 凭据规范化；
+- `app/pages.test.tsx`：服务状态行、安装/卸载按钮调用与状态刷新、卸载按钮禁用态、错误展示。
+
+### 真机端到端脚本 `scripts/service-e2e.sh`
+
+前置：本机 `systemd` 可启动自定义 unit（当前为 degraded 也可）、`sudo` 可用（脚本支持
+`NSH_SUDO_PASSWORD` 环境变量或先 `sudo -v` 保留 timestamp，密码不会被写入文件/日志）、
+有真实 `verge-mihomo`（优先 `$NSH_CLASH_CORE`、`.tmp/core/verge-mihomo`、
+`$HOME/.local/share/io.github.clash-verge-rev.clash-verge-nsh/core/verge-mihomo`，都没有则从
+MetaCubeX/mihomo release 下载到 `.tmp/core/`）。
+
+```bash
+# 方式一：先在终端 sudo -v，再运行
+scripts/service-e2e.sh
+
+# 方式二：只通过环境变量传密码（不落盘）
+NSH_SUDO_PASSWORD=... scripts/service-e2e.sh
+```
+
+脚本流程（带 `trap cleanup EXIT INT TERM`，任何一步失败都会尝试卸载、停止 unit、清理
+`/etc/systemd/system/clash-verge-nsh-service.service`、`/var/lib/clash-verge-nsh-service`、
+`/run/clash-verge-nsh-service` 与临时目录 `.tmp/service-e2e`）：
+
+1. 记录上游三个路径的存在性/stat 指纹；
+2. 准备临时 app home：`home/core/verge-mihomo` 与非 TUN `clash-verge.yaml`（`mode: rule`、
+   `mixed-port: 17890`、无 TUN）；
+3. 构建 `--features server --bin clash-verge-nsh-service`；
+4. 先运行 ignored 测试 `service::native::tests::live_tests::app_installer_round_trip`：脚本在
+   伪终端（`script -qec`）里用 `NSH_SUDO_PASSWORD` 执行 `sudo -S -v` 缓存该终端的时间戳，随后测试
+   调用应用侧 `installService()`（`pkexec` 在当前环境无可用认证，回退 `sudo -n`）安装，
+   经我们的 socket 验证 `/version`，再调用 `uninstallService()` 卸载并断言 unit 与 socket 都被移除；
+   交互终端里直接沿用用户已执行的 `sudo -v` 时间戳；
+5. 以 root 运行 `clash-verge-nsh-service install --core ... --sha256 ... --gid ...`，
+   断言 unit active、unit 文件存在、socket 模式 `666`、`install.json` 存在，并用 curl 通过 Unix socket
+   请求 `/version` 验证协议版本（`build_version` 与 `revision:6`）；
+6. 运行 ignored 测试 `service::native::tests::live_tests::app_client_starts_and_stops_core_through_service`：
+   用应用侧客户端检查 `serviceStatus() == installed`、通过服务启动真实内核、在服务 socket 上读取内核
+   `/version`、断言执行守卫被服务持有且 Sidecar `reserve` 被拒、读取 `/status`（active/pid/generation）
+   与 `/clash/logs`、`/clash/log-snapshot`、调用 `/clash/stage-runtime` 验证新配置原子落盘、验证错误
+   token 被 `1008` 拒绝、正常 stop 后守卫释放且核心 socket 被清理；
+7. 以 root 运行已安装的 `clash-verge-nsh-service uninstall`；
+8. 断言 `systemctl cat clash-verge-nsh-service.service` 无此 unit、unit 不 active、unit 文件/状态目录/
+   运行时目录均不存在、无残留进程；
+9. 重新取上游路径指纹并与步骤 1 完全相等（脚本输出每个上游路径 `absent`），打印 PASS。
+
+### 手工清理命令（脚本失败时也可直接执行）
+
+```bash
+sudo systemctl stop clash-verge-nsh-service.service 2>/dev/null || true
+sudo systemctl disable clash-verge-nsh-service.service 2>/dev/null || true
+sudo rm -f /etc/systemd/system/clash-verge-nsh-service.service
+sudo systemctl daemon-reload
+sudo rm -rf /var/lib/clash-verge-nsh-service /run/clash-verge-nsh-service
+# 确认（应无输出/均为 absent）
+systemctl status clash-verge-nsh-service.service 2>&1 | head
+ls -ld /etc/systemd/system/clash-verge-nsh-service.service /var/lib/clash-verge-nsh-service /run/clash-verge-nsh-service 2>&1
+```
+
+注意清理命令只删除 `clash-verge-nsh-service` 专属路径；**不要**在清理中碰
+`/etc/systemd/system/clash-verge-service.service`、`/var/lib/clash-verge-service`、
+`/run/clash-verge-service`。
+
+## 7. 限制与后续
+
+- 第 1 批不启用 TUN，不提供 `/system-proxy`、`/writer`、`/clash/runtime-file`（返回 501）；
+- 不做 desired-state 恢复（D5），服务重启后需由应用重新 `coreStartViaService()`；
+- 设置页只提供服务状态/安装/卸载，不暴露 `coreStartViaService`/`coreStopViaService` 的 TUN 相关开关，
+  现有内核启停路径保持不变，后续批次再切换；
+- 客户端 `stage_runtime` 已可调用并把新 `config.yaml` 落盘，但应用侧尚未接入自动热载调用，待第 2 批
+  TUN/生命周期整合时一起接线。

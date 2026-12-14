@@ -17,6 +17,9 @@ mod core;
 // P3 system integration: the system proxy switch and Linux login autostart.
 mod system;
 
+// P4 privileged service client and (with `server`) the service daemon.
+pub mod service;
+
 // The rendering chain behind `generateConfig()`: it needs the store's files, so
 // the web build answers with an empty summary instead (`render`'s `web` module).
 mod render;
@@ -98,6 +101,33 @@ impl Native {
     /// `enable_auto_launch` in `verge.yaml`.
     pub async fn enable_auto_launch(enabled: bool) -> Result<(), String> {
         system::enable_auto_launch(enabled).await
+    }
+
+    /// The privileged service's install state: `notInstalled`, `installed` or
+    /// `versionMismatch`, with the version and protocol it answered with.
+    pub async fn service_status() -> service::ServiceStatus {
+        service::service_status().await
+    }
+
+    /// Installs or reinstalls the privileged service with the current core,
+    /// elevating through pkexec and falling back to sudo.
+    pub async fn install_service() -> Result<(), String> {
+        service::install_service().await
+    }
+
+    /// Stops the service, removes its unit, binary, approved cores and state.
+    pub async fn uninstall_service() -> Result<(), String> {
+        service::uninstall_service().await
+    }
+
+    /// Starts the core through the privileged service with the rendered config.
+    pub async fn core_start_via_service() -> Result<(), String> {
+        service::core_start_via_service().await
+    }
+
+    /// Stops the core owned by the privileged service using the cached session.
+    pub async fn core_stop_via_service() -> Result<(), String> {
+        service::core_stop_via_service().await
     }
 
     /// The whole `config.yaml` layer as JSON, so the Clash settings card reads
