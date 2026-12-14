@@ -174,6 +174,17 @@ export CARGO_NET_GIT_FETCH_WITH_CLI=true
 echo "cargo: fetching the extension's dependencies"
 cargo fetch --quiet --manifest-path ext/clash-verge-native/Cargo.toml
 
+# nsh's generated workspaces are one virtual workspace (`.nsh/rust`) with no lock of
+# their own, and an upstream crate pins a git dependency by branch: resolving that
+# needs GitHub, and the prefix has no git. Resolve here, where git works, so the
+# build inside the prefix reads the lock and never resolves anything again.
+if [ -f .nsh/rust/Cargo.toml ]; then
+  echo "cargo: resolving the generated workspaces on the host"
+  cargo metadata --quiet --format-version 1 --manifest-path .nsh/rust/Cargo.toml >/dev/null
+else
+  echo "native-shot: .nsh/rust is missing; run \`mise run check\` once first" >&2
+fi
+
 mkdir -p "$OUT" "$(dirname "$LOG")"
 
 DISPLAY_NUM=${NSH_SHOT_DISPLAY:-$(pick_display)}

@@ -4,17 +4,25 @@
 import { cleanup, effect, signal, View } from "nsh";
 import { Application, Tray, currentWindow, isAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
+import { Native } from "clash-verge-native";
 import tray from "../assets/icons/tray.svg";
 import { RoutePage } from "./pages/RoutePage";
 import { routes, type RouteId } from "./routes";
 import { Sidebar } from "./sidebar/Sidebar";
 import { TitleBar } from "./titlebar/TitleBar";
 
+// The page `verge.yaml` opens at: upstream stores it as a route path (`"/"`, then
+// `"/profiles"`), and anything this build has no route for is the home page.
+function startRoute(): RouteId {
+  const stored = String(JSON.parse(Native.verge())?.start_page ?? "/").replace(/^\//, "");
+  return routes.find((route) => route.id === stored)?.id ?? "home";
+}
+
 export function Shell() {
   // The browser is the app's one surface, with no window of its own
   // (`nsh/desktop`'s `isAvailable`); the tray keeps the app running there too.
   const win = isAvailable ? currentWindow() : null;
-  const route = signal<RouteId>("home");
+  const route = signal<RouteId>(startRoute());
   const collapsed = signal(false);
 
   // The close button hides the window; the app keeps running in the tray.

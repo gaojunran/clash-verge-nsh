@@ -14,6 +14,10 @@ mod store;
 
 mod core;
 
+// The rendering chain behind `generateConfig()`: it needs the store's files, so
+// the web build answers with an empty summary instead (`render`'s `web` module).
+mod render;
+
 /// This crate's manifest, read at compile time: it names the upstream commit
 /// every `clash-verge-*` crate comes from, so the shell can show it without a
 /// second copy of the rev.
@@ -128,6 +132,21 @@ impl Native {
     /// version that landed.
     pub async fn core_download() -> Result<String, String> {
         core::download().await
+    }
+
+    /// Renders the current profile into `<home>/clash-verge.yaml`, the file the
+    /// core reads, and resolves with its path, the keys the pipeline produced and
+    /// the chain items' messages. Rejects with the step that failed: reading the
+    /// store, rendering the profile, or writing the file.
+    pub async fn generate_config() -> Result<render::Generated, String> {
+        render::generate().await
+    }
+
+    /// What `profiles.yaml` holds — the current profile, its entries and the chain
+    /// it renders through — read from the store's memory, so the page can draw
+    /// before anything is generated.
+    pub fn profile_summary() -> render::ProfileSummary {
+        render::summary()
     }
 }
 
