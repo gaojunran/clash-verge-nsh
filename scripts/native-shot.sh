@@ -20,13 +20,20 @@ SHOT=$OUT/clash-verge-native.png
 # Everything the host needs at run time plus what it needs to compile itself.
 # `nsh run` builds the GTK development host from source in this tree, so the
 # -dev packages and pkg-config are as necessary as the runtime libraries.
-# fonts-dejavu-core is the only font set the UI gets; gcc/libc6-dev/binutils
-# link the crates, dash and coreutils are the shell that build scripts expect.
+# Two font sets for the UI: fonts-dejavu-core for Latin, fonts-noto-cjk for
+# Chinese (61 MB to download, 91 MB unpacked). The host's own CJK fonts cannot
+# be relied on: fontconfig's <dir prefix="xdg">fonts</dir> follows
+# XDG_DATA_HOME, which the screenshot run points at the project's .tmp/home, so
+# ~/.local/share/fonts is not even scanned. gcc/libc6-dev/binutils link the
+# crates, dash and coreutils are the shell that build scripts expect, and git is
+# there because cargo is told to fetch git dependencies through the CLI - the
+# workspace nsh generates re-resolves them on every build, and libgit2 fails
+# against GitHub here with "unexpected authentication failure".
 PACKAGES=(
   libgtk-4-1 libwebkitgtk-6.0-4 libsoup-3.0-0 libjavascriptcoregtk-6.0-1
   libglib2.0-dev libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev
-  libjavascriptcoregtk-6.0-dev pkg-config fonts-dejavu-core
-  gcc libc6-dev binutils dash coreutils
+  libjavascriptcoregtk-6.0-dev pkg-config fonts-dejavu-core fonts-noto-cjk
+  gcc libc6-dev binutils dash coreutils git
 )
 # noble's archive; the GPG keys are the host's own ubuntu-archive-keyring, so a
 # package only lands in the prefix after apt has verified its signature.
@@ -90,6 +97,14 @@ EOF
   mkdir -p "$ROOTFS/var/lib/dbus"
   [ -s "$ROOTFS/var/lib/dbus/machine-id" ] || printf '0123456789abcdef0123456789abcdef\n' >"$ROOTFS/var/lib/dbus/machine-id"
 
+  # dpkg-deb only unpacks, so nothing ran the fontconfig trigger the packages
+  # would normally fire. Build the system-wide cache now, in the prefix, so a
+  # render does not have to scan /usr/share/fonts itself: without it the first
+  # frame can be drawn before the CJK faces are known. -s stays in
+  # /var/cache/fontconfig and leaves the host's ~/.cache/fontconfig alone.
+  echo "prefix: building the fontconfig cache"
+  unshare -r --mount --fork "$0" --enter-prefix /usr/bin/fc-cache -f -s
+
   echo "$SUITE ${PACKAGES[*]}" >"$ROOTFS/.nsh-shot-ready"
   echo "prefix: ready ($(du -sh "$ROOTFS" | cut -f1), $(ls "$apt"/cache/archives/*.deb | wc -l) debs)"
 }
@@ -108,6 +123,22 @@ enter_prefix() {
   [ -f "$ROOTFS/etc/group" ] || cp /etc/group "$ROOTFS/etc/group"
   [ -f "$ROOTFS/etc/hosts" ] || cp /etc/hosts "$ROOTFS/etc/hosts"
   [ -f "$ROOTFS/etc/nsswitch.conf" ] || cp /etc/nsswitch.conf "$ROOTFS/etc/nsswitch.conf"
+  # The prefix has noble's own /etc, so the host's resolver never reaches it.
+  # mise's shims run inside and resolve their tool versions over the network;
+  # without DNS each one fails and the shim reports the tool as uninstalled.
+  if [ -f /etc/resolv.conf ]; then
+    [ -e "$ROOTFS/etc/resolv.conf" ] || : >"$ROOTFS/etc/resolv.conf"
+    mountpoint -q "$ROOTFS/etc/resolv.conf" ||
+      mount --bind "$(readlink -f /etc/resolv.conf)" "$ROOTFS/etc/resolv.conf"
+  fi
+  # Same for HTTPS: ca-certificates only ships the sources, its postinst is what
+  # builds /etc/ssl/certs/ca-certificates.crt, and nothing ran it here. The
+  # host's bundle is plain PEM and serves both git and cargo.
+  if [ -d /etc/ssl/certs ]; then
+    mkdir -p "$ROOTFS/etc/ssl/certs"
+    mountpoint -q "$ROOTFS/etc/ssl/certs" ||
+      mount --bind /etc/ssl/certs "$ROOTFS/etc/ssl/certs"
+  fi
   exec /usr/sbin/chroot "$ROOTFS" "$@"
 }
 if [ "${1:-}" = "--enter-prefix" ]; then
@@ -164,6 +195,9 @@ mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 export GSK_RENDERER=cairo GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1
 export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 nsh_bin=$(mise where github:longbridge/nsh 2>/dev/null || true)
+# Guard against an empty or garbled answer, which would leave PATH without nsh.
+[ -x "${nsh_bin:-/nonexistent}/bin/nsh" ] ||
+  nsh_bin=$(ls -d "$HOME"/.local/share/mise/installs/github-longbridge-nsh/* 2>/dev/null | tail -1)
 export PATH="$(dirname "$(command -v cargo)"):${nsh_bin:+$nsh_bin/bin:}/usr/local/bin:/usr/bin:/bin"
 
 echo "nsh: running the GTK host (log: $LOG)"
