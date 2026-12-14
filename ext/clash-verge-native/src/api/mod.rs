@@ -73,6 +73,37 @@ impl From<crate::mihomo::models::Memory> for Memory {
     }
 }
 
+/// One live connection as the connections page draws it: the display strings
+/// follow upstream's `createConnectionRowView`, and the speeds are the byte
+/// difference between two consecutive `/connections` frames.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ConnectionRow {
+    pub id: String,
+    pub host: String,
+    pub process: String,
+    pub network: String,
+    /// `metadata.type`, the inbound protocol (e.g. `HTTPS`).
+    pub kind: String,
+    pub source: String,
+    pub destination: String,
+    pub chains: String,
+    pub rule: String,
+    pub start: String,
+    pub upload: u64,
+    pub download: u64,
+    pub upload_speed: u64,
+    pub download_speed: u64,
+}
+
+/// One frame of `ws /connections`: the core's totals and every connection it
+/// holds now.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ConnectionsSnapshot {
+    pub upload_total: u64,
+    pub download_total: u64,
+    pub active: Vec<ConnectionRow>,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod endpoints;
 #[cfg(not(target_arch = "wasm32"))]
@@ -83,11 +114,14 @@ mod view;
 mod web;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use endpoints::{configs, delay, patch_config, proxy_view, rules, select, version};
+pub use endpoints::{
+    close_all_connections, close_connection, configs, delay, patch_config, proxy_view, rules,
+    select, version,
+};
 #[cfg(not(target_arch = "wasm32"))]
-pub use streams::{connections_count, memory, traffic};
+pub use streams::{connections, connections_count, memory, traffic};
 #[cfg(target_arch = "wasm32")]
 pub use web::{
-    configs, connections_count, delay, memory, patch_config, proxy_view, rules, select, traffic,
-    version,
+    close_all_connections, close_connection, configs, connections, connections_count, delay,
+    memory, patch_config, proxy_view, rules, select, traffic, version,
 };

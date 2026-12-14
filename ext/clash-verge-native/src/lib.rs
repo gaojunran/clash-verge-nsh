@@ -249,6 +249,23 @@ impl Native {
         api::connections_count().await
     }
 
+    /// Every live connection, pushed about once a second as a snapshot with each
+    /// row's display fields and byte rates computed from consecutive frames.
+    pub async fn connections() -> Signal<api::ConnectionsSnapshot> {
+        api::connections().await
+    }
+
+    /// `DELETE /connections/{id}`: closes one live connection; the next frame
+    /// drops it from the page.
+    pub async fn close_connection(id: String) -> Result<(), String> {
+        api::close_connection(id).await
+    }
+
+    /// `DELETE /connections`: closes every live connection.
+    pub async fn close_all_connections() -> Result<(), String> {
+        api::close_all_connections().await
+    }
+
     /// The memory the core holds, in bytes, as it pushes it (`ws /memory`).
     pub async fn memory() -> Signal<api::Memory> {
         api::memory().await

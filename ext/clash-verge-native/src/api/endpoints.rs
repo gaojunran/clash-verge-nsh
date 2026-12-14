@@ -137,6 +137,23 @@ pub async fn patch_config(patch: String) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// `DELETE /connections/{id}`: closes one live connection. The next
+/// `/connections` frame drops it.
+pub async fn close_connection(id: String) -> Result<(), String> {
+    core()?
+        .close_connection(&id)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// `DELETE /connections`: closes every live connection.
+pub async fn close_all_connections() -> Result<(), String> {
+    core()?
+        .close_all_connections()
+        .await
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::patch_config;
@@ -158,8 +175,9 @@ mod live {
     //!   cargo test --manifest-path ext/clash-verge-native/Cargo.toml -- --ignored live
     //!
     //! It needs the core `.tmp/core/verge-mihomo` (P2-C0's downloader puts it there)
-    //! or `NSH_CLASH_CORE`, and it runs in `.tmp/api-live`, its own home, which is
-    //! also the socket the client dials (`store::install_for_tests`).
+    //! or `NSH_CLASH_CORE`, and it runs in `.tmp/api-live` (or a short temp home
+    //! when a worktree path exceeds Unix's 108-byte socket limit), its own home,
+    //! which is also the socket the client dials (`store::install_for_tests`).
 
     use std::{
         path::{Path, PathBuf},
@@ -207,6 +225,17 @@ mod live {
 
     /// The core's own config: two nodes of its own, one group over them, and a rule that
     /// sends traffic out directly so nothing depends on a server.
+    /// The live test's home: `.tmp/api-live` when its socket path fits Unix's
+    /// 108-byte limit, else a short temp directory (a long worktree path does not).
+    fn live_home() -> PathBuf {
+        let local = project().join(".tmp/api-live");
+        if local.join("verge-mihomo.sock").as_os_str().len() < 100 {
+            local
+        } else {
+            std::env::temp_dir().join("clash-verge-nsh-api-live")
+        }
+    }
+
     fn core_config(socket: &Path, mixed: u16, page: u16) -> String {
         format!(
             "mixed-port: {mixed}\n\
@@ -236,7 +265,7 @@ mod live {
             core.display()
         );
 
-        let home = project().join(".tmp/api-live");
+        let home = live_home();
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).expect("a home");
         let paths = Paths::at(&home);
@@ -352,8 +381,132 @@ mod live {
         };
         assert!(memory.inuse > 0, "{memory:?}");
 
+        // The connections page's stream and the two close actions. mihomo only
+        // tracks traffic that enters a tunnel (`CONNECT`), so the target is a
+        // local listener that accepts and holds the tunnelled socket.
+        let tunnel = TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("a tunnel target");
+        let tunnel_port = tunnel.local_addr().expect("an address").port();
+        let hold = tokio::spawn(async move {
+            let mut sockets = Vec::new();
+            while let Ok((socket, _)) = tunnel.accept().await {
+                sockets.push(socket);
+            }
+        });
+        let _tunnel = open_tunnel(mixed, tunnel_port).await;
+        let (sender, mut frames) = tokio::sync::mpsc::unbounded_channel::<String>();
+        crate::mihomo::app()
+            .expect("a client")
+            .ws_connections(move |text| {
+                let _ = sender.send(text.to_owned());
+            })
+            .await
+            .expect("the connections stream opens");
+        let connection = loop {
+            let open = next_connections(&mut frames).await;
+            if let Some(connection) = open
+                .into_iter()
+                .find(|c| c.metadata.inbound_name == "DEFAULT-MIXED")
+            {
+                break connection;
+            }
+        };
+        assert!(!connection.id.is_empty());
+        assert!(!connection.metadata.destination_ip.is_empty());
+        assert!(!connection.rule.is_empty());
+        assert!(!connection.chains.is_empty());
+        assert!(!connection.start.is_empty());
+
+        // Closing one connection: gone from `/connections` and the next pushed frame.
+        close_connection(connection.id.clone())
+            .await
+            .expect("close one");
+        let remaining = crate::mihomo::app()
+            .expect("a client")
+            .get_connections()
+            .await
+            .expect("connections after close");
+        assert!(
+            remaining
+                .connections
+                .unwrap_or_default()
+                .iter()
+                .all(|c| c.id != connection.id),
+            "the closed connection is still listed"
+        );
+        loop {
+            if next_connections(&mut frames)
+                .await
+                .iter()
+                .all(|c| c.id != connection.id)
+            {
+                break;
+            }
+        }
+
+        // Closing all: two fresh tunnels, then neither survives.
+        let _second = open_tunnel(mixed, tunnel_port).await;
+        let _third = open_tunnel(mixed, tunnel_port).await;
+        loop {
+            if next_connections(&mut frames).await.len() >= 2 {
+                break;
+            }
+        }
+        close_all_connections().await.expect("close all");
+        let after = crate::mihomo::app()
+            .expect("a client")
+            .get_connections()
+            .await
+            .expect("connections after close all");
+        assert!(
+            after.connections.as_deref().unwrap_or_default().is_empty(),
+            "connections remain after close all: {after:?}"
+        );
+        hold.abort();
+
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    /// A `CONNECT` tunnel through the mixed port, held open by the caller;
+    /// mihomo registers it in `/connections` once it enters the tunnel.
+    async fn open_tunnel(mixed: u16, target: u16) -> tokio::net::TcpStream {
+        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", mixed))
+            .await
+            .expect("the mixed port accepts");
+        let request =
+            format!("CONNECT 127.0.0.1:{target} HTTP/1.1\r\nHost: 127.0.0.1:{target}\r\n\r\n");
+        client
+            .write_all(request.as_bytes())
+            .await
+            .expect("the CONNECT request is written");
+        let mut response = Vec::new();
+        let mut buffer = [0u8; 512];
+        while !response.windows(4).any(|window| window == b"\r\n\r\n") {
+            let read = client.read(&mut buffer).await.expect("the CONNECT reply");
+            assert!(read > 0, "the mixed port closed before replying");
+            response.extend_from_slice(&buffer[..read]);
+        }
+        let text = String::from_utf8_lossy(&response);
+        assert!(text.starts_with("HTTP/1.1 200"), "{text}");
+        client
+    }
+
+    /// The next pushed connection list that parses, skipping frames this test
+    /// does not care about (for example an error text).
+    async fn next_connections(
+        frames: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+    ) -> Vec<crate::mihomo::models::Connection> {
+        loop {
+            let frame = tokio::time::timeout(Duration::from_secs(5), frames.recv())
+                .await
+                .expect("a connections frame within 5s")
+                .expect("a frame");
+            if let Ok(parsed) = serde_json::from_str::<crate::mihomo::models::Connections>(&frame) {
+                return parsed.connections.unwrap_or_default();
+            }
+        }
     }
 
     /// The press, through the function the page calls, then a fresh read of the view.

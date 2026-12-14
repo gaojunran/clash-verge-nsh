@@ -286,13 +286,133 @@ test("unbuilt pages explain what they will do rather than showing development no
     modules: modules({}),
   });
 
-  await app.press("id:route-connections");
-  await app.waitFor("text:This page is still in development");
-  expect(app.texts()).toContain("See every live connection and where it is routed.");
-  expect(app.texts().join(" ")).not.toMatch(/placeholder in/i);
-
   await app.press("id:route-unlock");
   await app.waitFor("text:Check and configure streaming service unlocking.");
+  expect(app.texts().join(" ")).not.toMatch(/placeholder in/i);
+});
+
+/** Two live connections in the shape the Rust snapshot accessor yields. */
+const CONNECTIONS = {
+  uploadTotal: 4096,
+  downloadTotal: 8192,
+  active: [
+    {
+      id: "c-1",
+      host: "example.com:443",
+      process: "curl",
+      network: "tcp",
+      kind: "HTTPS",
+      source: "127.0.0.1:50000",
+      destination: "93.184.216.34:443",
+      chains: "DIRECT",
+      rule: "Rule(DOMAIN-SUFFIX,example.com)",
+      start: "2026-12-14T10:00:00Z",
+      upload: 1024,
+      download: 2048,
+      uploadSpeed: 512,
+      downloadSpeed: 1024,
+    },
+    {
+      id: "c-2",
+      host: "199.232.68.133:80",
+      process: "",
+      network: "udp",
+      kind: "Tun",
+      source: "127.0.0.1:50001",
+      destination: "199.232.68.133:80",
+      chains: "Select / node-a",
+      rule: "Match",
+      start: "2026-12-14T10:00:05Z",
+      upload: 100,
+      download: 200,
+      uploadSpeed: 0,
+      downloadSpeed: 0,
+    },
+  ],
+};
+
+const RUNNING = { mode: "sidecar", pid: 4242, since: 1797240000, version: "v1.19.35", lastError: "" };
+
+test("the connections page draws live rows and filters them by host, rule or chains", async () => {
+  const closed: string[] = [];
+  let closeAllCalls = 0;
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.coreStatus": RUNNING,
+      "Native.connections": async () => CONNECTIONS,
+      "Native.closeConnection": async (id: string) => {
+        closed.push(id);
+      },
+      "Native.closeAllConnections": async () => {
+        closeAllCalls += 1;
+      },
+    }),
+  });
+
+  await app.press("id:route-connections");
+  await app.waitFor("id:connection-c-1");
+  await app.waitFor("id:connection-c-2");
+  expect(app.texts()).toContain("example.com:443");
+  expect(app.texts()).toContain("Rule(DOMAIN-SUFFIX,example.com)");
+  expect(app.texts()).toContain("Select / node-a");
+  expect(app.texts()).toContain("↑ 1.0 KB · 512 B/s");
+  expect(app.texts()).toContain("↓ 2.0 KB · 1.0 KB/s");
+  expect(app.texts()).toContain("HTTPS(tcp)");
+  expect(app.texts()).toContain("curl");
+  expect(app.texts().some((text) => /^\d\d-\d\d \d\d:\d\d:\d\d$/.test(text))).toBe(true);
+
+  await app.press("id:connection-close-c-1");
+  await app.waitUntil(() => closed.length === 1);
+  expect(closed).toEqual(["c-1"]);
+
+  await app.type("id:connections-search", "example.com");
+  await app.waitUntil(() => !app.shows("id:connection-c-2"));
+  expect(app.shows("id:connection-c-1")).toBe(true);
+
+  await app.clear("id:connections-search");
+  await app.type("id:connections-search", "SELECT");
+  await app.waitUntil(() => !app.shows("id:connection-c-1"));
+  expect(app.shows("id:connection-c-2")).toBe(true);
+
+  await app.clear("id:connections-search");
+  await app.type("id:connections-search", "match");
+  await app.waitUntil(() => !app.shows("id:connection-c-1"));
+  expect(app.shows("id:connection-c-2")).toBe(true);
+
+  await app.press("id:connections-close-all");
+  await app.waitUntil(() => closeAllCalls === 1);
+  expect(closeAllCalls).toBe(1);
+});
+
+test("the connections page shows the empty state when the core is not running", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.connections": async () => ({ uploadTotal: 0, downloadTotal: 0, active: [] }),
+    }),
+  });
+
+  await app.press("id:route-connections");
+  await app.waitFor("text:The core is not running");
+  expect(app.texts()).toContain("Start the core to see live connections.");
+});
+
+test("the connections page shows an error state when the stream cannot be read", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.coreStatus": RUNNING,
+      "Native.connections": async () => {
+        throw new Error("connections unavailable");
+      },
+    }),
+  });
+
+  await app.press("id:route-connections");
+  await app.waitFor("text:connections unavailable");
+  expect(app.texts()).toContain("The operation failed");
+  expect(app.shows("text:Retry")).toBe(true);
 });
 
 test("the settings page writes the appearance, start page and language it changes", async () => {
