@@ -36,8 +36,9 @@ if ((build)); then
   # `nsh package --target web` builds the app's Rust crate for wasm32: the C
   # code among the dependencies needs a clang that targets WebAssembly, and
   # cargo takes the git dependencies with git itself (libgit2's fetch fails here).
+  # cargo 1.100 rejects the `1` older releases took for these truthy flags.
   export CC_wasm32_unknown_unknown=clang AR_wasm32_unknown_unknown=llvm-ar
-  export CARGO_NET_GIT_FETCH_WITH_CLI=1
+  export CARGO_NET_GIT_FETCH_WITH_CLI=true
   clang_dir=$(mise where conda:clang 2>/dev/null || true)
   tools_dir=$(mise where conda:llvm-tools 2>/dev/null || true)
   if [[ -d $clang_dir/bin ]]; then
