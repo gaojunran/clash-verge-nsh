@@ -1,0 +1,424 @@
+{
+  "providers": {
+    "Auto": {
+      "name": "Auto",
+      "type": "Proxy",
+      "vehicleType": "Compatible",
+      "proxies": [
+        {
+          "alive": false,
+          "dialer-proxy": "",
+          "extra": {
+            "http://127.0.0.1:18080/": {
+              "alive": false,
+              "history": [
+                {
+                  "time": "2026-12-14T17:56:34.032779087+08:00",
+                  "delay": 0
+                }
+              ]
+            }
+          },
+          "history": [
+            {
+              "time": "2026-12-14T17:56:34.032779087+08:00",
+              "delay": 0
+            }
+          ],
+          "id": "1a63602b-59a1-461f-bd60-377714fdffa7",
+          "interface": "",
+          "mptcp": false,
+          "name": "node-a",
+          "provider-name": "",
+          "routing-mark": 0,
+          "smux": false,
+          "tfo": false,
+          "type": "Http",
+          "udp": false,
+          "uot": false,
+          "xudp": false
+        },
+        {
+          "alive": false,
+          "dialer-proxy": "",
+          "extra": {
+            "http://127.0.0.1:18080/": {
+              "alive": false,
+              "history": [
+                {
+                  "time": "2026-12-14T17:56:34.03213687+08:00",
+                  "delay": 0
+                }
+              ]
+            }
+          },
+          "history": [
+            {
+              "time": "2026-12-14T17:56:34.03213687+08:00",
+              "delay": 0
+            }
+          ],
+          "id": "a6330706-ede3-4109-b41f-022adf1f0ea4",
+          "interface": "",
+          "mptcp": false,
+          "name": "node-b",
+          "provider-name": "",
+          "routing-mark": 0,
+          "smux": false,
+          "tfo": false,
+          "type": "Socks5",
+          "udp": true,
+          "uot": false,
+          "xudp": false
+        }
+      ],
+      "testUrl": "http://127.0.0.1:18080/",
+      "expectedStatus": "*",
+      "updatedAt": "0001-01-01T00:00:00Z"
+    },
+    "Select": {
+      "name": "Select",
+      "type": "Proxy",
+      "vehicleType": "Compatible",
+      "proxies": [
+        {
+          "alive": false,
+          "dialer-proxy": "",
+          "extra": {
+            "http://127.0.0.1:18080/": {
+              "alive": false,
+              "history": [
+                {
+                  "time": "2026-12-14T17:56:34.032779087+08:00",
+                  "delay": 0
+                }
+              ]
+            }
+          },
+          "history": [
+            {
+              "time": "2026-12-14T17:56:34.032779087+08:00",
+              "delay": 0
+            }
+          ],
+          "id": "1a63602b-59a1-461f-bd60-377714fdffa7",
+          "interface": "",
+          "mptcp": false,
+          "name": "node-a",
+          "provider-name": "",
+          "routing-mark": 0,
+          "smux": false,
+          "tfo": false,
+          "type": "Http",
+          "udp": false,
+          "uot": false,
+          "xudp": false
+        },
+        {
+          "alive": false,
+          "dialer-proxy": "",
+          "extra": {
+            "http://127.0.0.1:18080/": {
+              "alive": false,
+              "history": [
+                {
+                  "time": "2026-12-14T17:56:34.03213687+08:00",
+                  "delay": 0
+                }
+              ]
+            }
+          },
+          "history": [
+            {
+              "time": "2026-12-14T17:56:34.03213687+08:00",
+              "delay": 0
+            }
+          ],
+          "id": "a6330706-ede3-4109-b41f-022adf1f0ea4",
+          "interface": "",
+          "mptcp": false,
+          "name": "node-b",
+          "provider-name": "",
+          "routing-mark": 0,
+          "smux": false,
+          "tfo": false,
+          "type": "Socks5",
+          "udp": true,
+          "uot": false,
+          "xudp": false
+        },
+        {
+          "alive": true,
+          "dialer-proxy": "",
+          "extra": {
+            "http://127.0.0.1:18080/": {
+              "alive": true,
+              "history": [
+                {
+                  "time": "2026-12-14T17:56:34.130439344+08:00",
+                  "delay": 1
+                }
+              ]
+            }
+          },
+          "history": [
+            {
+              "time": "2026-12-14T17:56:34.130439344+08:00",
+              "delay": 1
+            }
+          ],
+          "id": "a09f340e-2b3e-4422-ba0e-896a4a4787a2",
+          "interface": "",
+          "mptcp": false,
+          "name": "DIRECT",
+          "provider-name": "",
+          "routing-mark": 0,
+          "smux": false,
+          "tfo": false,
+          "type": "Direct",
+          "udp": true,
+          "uot": false,
+          "xudp": false
+        }
+      ],
+      "testUrl": "https://www.gstatic.com/generate_204",
+      "expectedStatus": "*",
+      "updatedAt": "0001-01-01T00:00:00Z"
+    },
+    "default": {
+      "name": "default",
+      "type": "Proxy",
+      "vehicleType": "Compatible",
+      "proxies": [
+        {
+          "alive": true,
+          "dialer-proxy": "",
+          "extra": {
+            "http://127.0.0.1:18080/": {
+              "alive": true,
+              "history": [
+                {
+                  "time": "2026-12-14T17:56:34.130439344+08:00",
+                  "delay": 1
+                }
+              ]
+            }
+          },
+          "history": [
+            {
+              "time": "2026-12-14T17:56:34.130439344+08:00",
+              "delay": 1
+            }
+          ],
+          "id": "a09f340e-2b3e-4422-ba0e-896a4a4787a2",
+          "interface": "",
+          "mptcp": false,
+          "name": "DIRECT",
+          "provider-name": "",
+          "routing-mark": 0,
+          "smux": false,
+          "tfo": false,
+          "type": "Direct",
+          "udp": true,
+          "uot": false,
+          "xudp": false
+        },
+        {
+          "alive": true,
+          "dialer-proxy": "",
+          "extra": {},
+          "history": [],
+          "id": "ec8edd94-e40e-4083-a745-2a48dab49798",
+          "interface": "",
+          "mptcp": false,
+          "name": "REJECT",
+          "provider-name": "",
+          "routing-mark": 0,
+          "smux": false,
+          "tfo": false,
+          "type": "Reject",
+          "udp": true,
+          "uot": false,
+          "xudp": false
+        },
+        {
+          "alive": false,
+          "dialer-proxy": "",
+          "extra": {
+            "http://127.0.0.1:18080/": {
+              "alive": false,
+              "history": [
+                {
+                  "time": "2026-12-14T17:56:34.032779087+08:00",
+                  "delay": 0
+                }
+              ]
+            }
+          },
+          "history": [
+            {
+              "time": "2026-12-14T17:56:34.032779087+08:00",
+              "delay": 0
+            }
+          ],
+          "id": "1a63602b-59a1-461f-bd60-377714fdffa7",
+          "interface": "",
+          "mptcp": false,
+          "name": "node-a",
+          "provider-name": "",
+          "routing-mark": 0,
+          "smux": false,
+          "tfo": false,
+          "type": "Http",
+          "udp": false,
+          "uot": false,
+          "xudp": false
+        },
+        {
+          "alive": false,
+          "dialer-proxy": "",
+          "extra": {
+            "http://127.0.0.1:18080/": {
+              "alive": false,
+              "history": [
+                {
+                  "time": "2026-12-14T17:56:34.03213687+08:00",
+                  "delay": 0
+                }
+              ]
+            }
+          },
+          "history": [
+            {
+              "time": "2026-12-14T17:56:34.03213687+08:00",
+              "delay": 0
+            }
+          ],
+          "id": "a6330706-ede3-4109-b41f-022adf1f0ea4",
+          "interface": "",
+          "mptcp": false,
+          "name": "node-b",
+          "provider-name": "",
+          "routing-mark": 0,
+          "smux": false,
+          "tfo": false,
+          "type": "Socks5",
+          "udp": true,
+          "uot": false,
+          "xudp": false
+        },
+        {
+          "alive": true,
+          "all": [
+            "node-a",
+            "node-b",
+            "DIRECT"
+          ],
+          "dialer-proxy": "",
+          "emptyFallback": "COMPATIBLE",
+          "extra": {},
+          "hidden": false,
+          "history": [],
+          "icon": "",
+          "interface": "",
+          "mptcp": false,
+          "name": "Select",
+          "now": "node-a",
+          "provider-name": "",
+          "routing-mark": 0,
+          "smux": false,
+          "testUrl": "",
+          "tfo": false,
+          "type": "Selector",
+          "udp": false,
+          "uot": false,
+          "xudp": false
+        },
+        {
+          "alive": true,
+          "all": [
+            "node-a",
+            "node-b"
+          ],
+          "dialer-proxy": "",
+          "emptyFallback": "COMPATIBLE",
+          "expectedStatus": "*",
+          "extra": {},
+          "fixed": "",
+          "hidden": false,
+          "history": [],
+          "icon": "",
+          "interface": "",
+          "mptcp": false,
+          "name": "Auto",
+          "now": "node-a",
+          "provider-name": "",
+          "routing-mark": 0,
+          "smux": false,
+          "testUrl": "http://127.0.0.1:18080/",
+          "tfo": false,
+          "type": "URLTest",
+          "udp": false,
+          "uot": false,
+          "xudp": false
+        },
+        {
+          "alive": true,
+          "all": [
+            "provider-node"
+          ],
+          "dialer-proxy": "",
+          "emptyFallback": "COMPATIBLE",
+          "extra": {},
+          "hidden": false,
+          "history": [],
+          "icon": "",
+          "interface": "",
+          "mptcp": false,
+          "name": "FromProvider",
+          "now": "provider-node",
+          "provider-name": "",
+          "routing-mark": 0,
+          "smux": false,
+          "testUrl": "http://127.0.0.1:18080/",
+          "tfo": false,
+          "type": "Selector",
+          "udp": false,
+          "uot": false,
+          "xudp": false
+        }
+      ],
+      "testUrl": "",
+      "expectedStatus": "*",
+      "updatedAt": "0001-01-01T00:00:00Z"
+    },
+    "fixture-provider": {
+      "name": "fixture-provider",
+      "type": "Proxy",
+      "vehicleType": "File",
+      "proxies": [
+        {
+          "alive": true,
+          "dialer-proxy": "",
+          "extra": {},
+          "history": [],
+          "id": "9dcefa38-9439-41f8-8b84-372b584ee334",
+          "interface": "",
+          "mptcp": false,
+          "name": "provider-node",
+          "provider-name": "fixture-provider",
+          "routing-mark": 0,
+          "smux": false,
+          "tfo": false,
+          "type": "Http",
+          "udp": false,
+          "uot": false,
+          "xudp": false
+        }
+      ],
+      "testUrl": "http://127.0.0.1:18080/",
+      "expectedStatus": "*",
+      "updatedAt": "2026-12-14T17:56:23.406688635+08:00"
+    }
+  }
+}

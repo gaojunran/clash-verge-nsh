@@ -46,8 +46,6 @@ pub struct AppInfo {
     pub logs_dir: String,
     /// `<home>/clash-verge.yaml`: the file the core will read (P2-B renders it).
     pub runtime_config: String,
-    /// `<home>/core/<clash core>`: where P2-C0 looks for the binary.
-    pub core_path: String,
     /// The mixed port from `config.yaml`, normalized.
     pub mixed_port: u16,
     /// `external-controller`, normalized to an address a client can dial.
@@ -79,7 +77,6 @@ mod web {
             profiles_dir: String::new(),
             logs_dir: String::new(),
             runtime_config: String::new(),
-            core_path: String::new(),
             mixed_port: client.mixed_port,
             external_controller: client.server,
             secret: client.secret,
@@ -109,14 +106,14 @@ mod web {
     }
 }
 
-/// The other layers' tests build a home with it; the store's own call it directly.
-#[cfg(all(test, not(target_arch = "wasm32")))]
-pub use native::ensure_defaults;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{
     Config, IRuntime, app_info, config, core_name, lock_write, patch_verge, paths, reload,
     verge_json,
 };
+/// The other layers' tests build a home with it; the store's own call it directly.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub use native::{ensure_defaults, install_for_tests};
 #[cfg(target_arch = "wasm32")]
 // The web core answers without them (`docs/p2-runtime.md` R1); the two targets keep the
 // same store surface (`§1.6`).
@@ -279,6 +276,15 @@ mod native {
         }
     }
 
+    /// Points the process-wide store at `paths`: a test's temporary home, so a test
+    /// that needs the global — the core client, the shell's readers — touches nothing
+    /// of the real one. The first call wins, so a test that uses it runs alone
+    /// (`cargo test -- --ignored`).
+    #[cfg(test)]
+    pub fn install_for_tests(paths: Paths) {
+        let _ = CONFIG.set(Config::at(paths));
+    }
+
     /// The process's store: loaded from the app's data directory on first use,
     /// with the files created if this is the first launch.
     pub fn config() -> &'static Config {
@@ -371,7 +377,6 @@ mod native {
             profiles_dir: text(&paths.profiles),
             logs_dir: text(&paths.logs),
             runtime_config: text(&paths.runtime_config),
-            core_path: text(&paths.core_binary(&verge.get_valid_clash_core())),
             mixed_port: client.mixed_port,
             external_controller: client.server,
             secret: client.secret,

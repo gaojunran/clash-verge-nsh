@@ -18,6 +18,7 @@ export function Sidebar(props: {
       <Each of={routes}>
         {(route) => (
           <View
+            testID={`route-${route().id}`}
             onPress={() => props.onSelect(route().id)}
             class="flex-row items-center gap-2 rounded-md px-2 py-1.5 hover:bg-sidebar-accent/70"
             classList={{ "bg-sidebar-accent": active(route().id) }}

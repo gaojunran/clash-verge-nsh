@@ -18,6 +18,12 @@ mod core;
 // the web build answers with an empty summary instead (`render`'s `web` module).
 mod render;
 
+// The core's API (P2-D): the transport is a fork of `tauri-plugin-mihomo` and needs
+// a socket, so the web build answers with empty data (`api`'s `web` module).
+mod api;
+#[cfg(not(target_arch = "wasm32"))]
+mod mihomo;
+
 /// This crate's manifest, read at compile time: it names the upstream commit
 /// every `clash-verge-*` crate comes from, so the shell can show it without a
 /// second copy of the rev.
@@ -147,6 +153,62 @@ impl Native {
     /// before anything is generated.
     pub fn profile_summary() -> render::ProfileSummary {
         render::summary()
+    }
+
+    /// `GET /version`: the version of the core the app runs, which is what the home
+    /// page's clash-info card shows. Rejects when the core is not running.
+    pub async fn mihomo_version() -> Result<api::ApiVersion, String> {
+        api::version().await
+    }
+
+    /// `GET /configs`: the mode the core is running in, its mixed port and its log
+    /// level. Rejects when the core is not running.
+    pub async fn mihomo_configs() -> Result<api::ApiConfigs, String> {
+        api::configs().await
+    }
+
+    /// The proxies page's data: `GET /proxies` and `GET /providers/proxies`
+    /// rearranged into upstream's `ProxyViewV1`, as JSON (its shape is
+    /// `clash_verge_proxy_view`'s, not this module's).
+    pub async fn proxy_view() -> Result<String, String> {
+        api::proxy_view().await
+    }
+
+    /// `GET /rules`: the rule list as JSON, for the rules page (P3).
+    pub async fn mihomo_rules() -> Result<String, String> {
+        api::rules().await
+    }
+
+    /// Measures one node of the proxies page and resolves with its delay in
+    /// milliseconds (`0`: it timed out), using `verge.yaml`'s test URL and timeout.
+    /// `provider` is the provider `ProxyViewV1` names for that node, or empty for a
+    /// node the core holds itself: the core measures the two on different paths.
+    pub async fn mihomo_delay(name: String, provider: String) -> Result<u32, String> {
+        api::delay(name, provider).await
+    }
+
+    /// `PUT /proxies/{group}`: makes `group` use `node`. Rejects with the core's own
+    /// sentence, which a group that cannot be chosen from refuses with.
+    pub async fn mihomo_select(group: String, node: String) -> Result<(), String> {
+        api::select(group, node).await
+    }
+
+    /// `PATCH /configs`: part of the core's settings as a JSON object — `{"mode":
+    /// "global"}` when the home page's mode card is switched.
+    pub async fn mihomo_patch_config(patch: String) -> Result<(), String> {
+        api::patch_config(patch).await
+    }
+
+    /// Traffic as the core pushes it: bytes per second, and the totals. Resolves with
+    /// an accessor TSX reads inside its bindings, so the number updates where it is
+    /// shown and nowhere else.
+    pub async fn traffic() -> Signal<api::Traffic> {
+        api::traffic().await
+    }
+
+    /// How many connections the core holds, from the same pushed stream.
+    pub async fn connections_count() -> Signal<u32> {
+        api::connections_count().await
     }
 }
 

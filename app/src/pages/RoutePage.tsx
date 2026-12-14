@@ -9,7 +9,9 @@ import { Field } from "../components/Field";
 import type { Route } from "../routes";
 import { CoreLogs } from "./CoreLogs";
 import { CorePanel } from "./CorePanel";
+import { HomePage } from "./Home";
 import { ProfilesPage } from "./ProfilesPage";
+import { ProxiesPage } from "./Proxies";
 
 type NativeInfo = ReturnType<typeof Native.appInfo>;
 
@@ -23,7 +25,6 @@ function NativePanel(props: { info: NativeInfo }) {
       <Field label={t("shell.native.systemLanguage")} value={Native.systemLanguage()} />
       <Field label={t("shell.native.upstream")} value={Native.upstream()} />
       <Field label={t("shell.native.dataDir")} value={props.info.dataDir || "—"} />
-      <Field label={t("shell.native.corePath")} value={props.info.corePath || "—"} />
     </View>
   );
 }
@@ -63,14 +64,14 @@ function SettingsSection() {
 }
 
 export function RoutePage(props: { route: () => Route }) {
-  // P2-B builds the profiles page; every other route still shows what it will hold.
-  const planned = () => props.route().id !== "profiles";
+  // The routes with a page of their own; the rest still show what they will hold.
+  const built = () => ["home", "proxies", "profiles"].includes(props.route().id);
   return (
     <Scroll class="flex-1">
       <View class="gap-4 p-6">
         <View class="gap-1">
           <Text class="text-xl font-semibold text-foreground">{t(props.route().label)}</Text>
-          <If when={planned()}>
+          <If when={!built()}>
             <Text class="text-sm text-muted-foreground">{t("shell.placeholder.title")}</Text>
           </If>
         </View>
@@ -86,14 +87,23 @@ export function RoutePage(props: { route: () => Route }) {
           <CoreLogs />
         </If>
 
-        <If when={planned()}>
+        <If when={!built()}>
           <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
             <Text class="text-sm text-card-foreground">{t(props.route().planned)}</Text>
             <Text class="text-xs text-muted-foreground">{t("shell.placeholder.body")}</Text>
           </View>
         </If>
 
-        <If when={!planned()}>
+        {/* P2-D: the core's own data, on the two pages that read it. */}
+        <If when={props.route().id === "home"}>
+          <HomePage />
+        </If>
+
+        <If when={props.route().id === "proxies"}>
+          <ProxiesPage />
+        </If>
+
+        <If when={props.route().id === "profiles"}>
           <ProfilesPage />
         </If>
 

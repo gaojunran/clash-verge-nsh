@@ -1,0 +1,74 @@
+//! The core's API as the shell asks for it (`docs/p2-runtime.md` §1.5, §2 P2-D):
+//! the endpoints the home and proxies pages read, and the two streams that feed
+//! numbers instead of answers.
+//!
+//! Everything here is mihomo's own contract, reached through `mihomo`'s fork of
+//! `tauri-plugin-mihomo`; the one place where a shape is ours is the proxy page,
+//! which is upstream's `clash_verge_proxy_view::ProxyViewV1` — the same
+//! rearrangement the Tauri app draws — and crosses to TSX as its JSON.
+//!
+//! The web target has no socket to talk to (`docs/p2-runtime.md` R1), so `web`
+//! answers the same calls with empty data and one sentence of why.
+
+use nsh_core::prelude::JsObject;
+
+/// `GET /version`: what the core says it is.
+#[derive(Debug, Clone, Default, JsObject)]
+pub struct ApiVersion {
+    /// `"v1.19.35"`, as the binary prints it.
+    pub version: String,
+    /// Whether this is a Meta (`clash.meta`-derived) core, which every core since
+    /// 2023 is.
+    pub meta: bool,
+}
+
+/// What the home page reads from `GET /configs`: the few fields a card shows.
+#[derive(Debug, Clone, Default, JsObject)]
+pub struct ApiConfigs {
+    /// `rule`, `global` or `direct` — the mode the core is running.
+    pub mode: String,
+    /// The port the core accepts mixed traffic on.
+    pub mixed_port: u16,
+    /// `config.yaml`'s `log-level`, as the core reports it.
+    pub log_level: String,
+}
+
+/// One sample of `ws /traffic` (`clash_verge_native::mihomo::models::Traffic`):
+/// bytes per second so far, and the totals since the core started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, JsObject)]
+pub struct Traffic {
+    pub up: u64,
+    pub down: u64,
+    pub up_total: u64,
+    pub down_total: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl From<crate::mihomo::models::Traffic> for Traffic {
+    fn from(sample: crate::mihomo::models::Traffic) -> Self {
+        Self {
+            up: sample.up,
+            down: sample.down,
+            up_total: sample.up_total,
+            down_total: sample.down_total,
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod endpoints;
+#[cfg(not(target_arch = "wasm32"))]
+mod streams;
+#[cfg(not(target_arch = "wasm32"))]
+mod view;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use endpoints::{configs, delay, patch_config, proxy_view, rules, select, version};
+#[cfg(not(target_arch = "wasm32"))]
+pub use streams::{connections_count, traffic};
+#[cfg(target_arch = "wasm32")]
+pub use web::{
+    configs, connections_count, delay, patch_config, proxy_view, rules, select, traffic, version,
+};

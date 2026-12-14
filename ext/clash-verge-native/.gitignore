@@ -1,0 +1,4 @@
+# `models.rs` keeps upstream's `#[ts(export)]` attributes so the fork stays
+# comparable with the plugin it came from; ts-rs writes their bindings here
+# whenever `cargo test` runs, and nothing reads them.
+bindings/

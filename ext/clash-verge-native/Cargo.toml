@@ -68,12 +68,33 @@ clash_verge_service_ipc.workspace = true
 sysproxy.workspace = true
 # The store's cross-layer write lock, and the core as a child process (P2-C).
 tokio = { version = "1.54", features = ["sync", "process", "time", "io-util", "rt"] }
-# P2-C0: the downloader talks HTTPS to GitHub and unpacks what it serves.
-reqwest = "0.13"
+# P2-C0: the downloader talks HTTPS to GitHub and unpacks what it serves; P2-D's
+# client speaks JSON to the core over its own socket.
+reqwest = { version = "0.13", features = ["json", "query"] }
 flate2 = "1"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # `umask` around the core's spawn (`src-tauri/src/core/manager/state.rs:224`).
 libc = "0.2"
+# P2-D forks `tauri-plugin-mihomo`'s transport (`src/mihomo/`): these are the
+# versions its 0.7.1 Cargo.toml pins, so the forked code compiles unchanged.
+tokio-tungstenite = "0.28"
+futures-util = "0.3"
+http = "1.3"
+percent-encoding = "2.3"
+arc-swap = "1.9"
+clashmap = "1.3"
+uuid = { version = "1", features = ["v4", "serde"] }
+pin-project = "1.1"
+thiserror = "2"
+log = "0.4"
+# `models.rs` keeps upstream's `TS` derives so the fork stays line-for-line
+# comparable with the plugin it came from; their bindings land in `bindings/`
+# (ignored), and nothing exports TS from it.
+ts-rs = { version = "12", features = ["serde-json-impl"] }
+# The proxy page's view (`clash-verge-proxy-view`) keys its maps by this crate's
+# string type, so assembling the view has to name it. The same rev the upstream
+# crate resolves to, or the two would be different types.
+tristr = { git = "https://github.com/Tunglies/tristr", rev = "d849e5cff47a570849c2e1bada0a2b6481cf3378", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

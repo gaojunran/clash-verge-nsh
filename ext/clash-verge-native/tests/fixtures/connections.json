@@ -1,0 +1,48 @@
+{
+  "downloadTotal": 0,
+  "uploadTotal": 79,
+  "connections": [
+    {
+      "id": "100d6309-628e-43e2-8828-cda1e15f01af",
+      "metadata": {
+        "network": "tcp",
+        "type": "HTTPS",
+        "sourceIP": "127.0.0.1",
+        "destinationIP": "127.0.0.1",
+        "sourceGeoIP": null,
+        "destinationGeoIP": null,
+        "sourceIPASN": "",
+        "destinationIPASN": "",
+        "sourcePort": "57180",
+        "destinationPort": "18081",
+        "inboundIP": "127.0.0.1",
+        "inboundPort": "18797",
+        "inboundName": "DEFAULT-MIXED",
+        "inboundUser": "",
+        "rematchName": "",
+        "host": "",
+        "dnsMode": "normal",
+        "uid": 0,
+        "process": "",
+        "processPath": "",
+        "specialProxy": "",
+        "specialRules": "",
+        "remoteDestination": "127.0.0.1",
+        "dscp": 0,
+        "sniffHost": ""
+      },
+      "upload": 79,
+      "download": 0,
+      "start": "2026-12-14T17:56:34.135729016+08:00",
+      "chains": [
+        "DIRECT"
+      ],
+      "providerChains": [
+        ""
+      ],
+      "rule": "Match",
+      "rulePayload": ""
+    }
+  ],
+  "memory": 0
+}
