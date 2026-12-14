@@ -4,9 +4,11 @@
 运行时是 NSH 的 Rust 扩展（nshm），上游 `clash-verge-rev/crates/*` 通过 **Cargo git 依赖 + 固定 rev** 复用，
 不依赖 Tauri。
 
-当前进度：**P1 骨架 + P2-A 配置存储**。外壳（自绘标题栏、8 个路由的侧边栏、主题 token、i18n）、
-托盘雏形与 `quitMode: explicit` 已打通；`ext/clash-verge-native/src/store/` 读写了 `verge.yaml` /
+当前进度：**P1 骨架 + P2-A 配置存储 + C0/P2-C 内核进程**。外壳（自绘标题栏、8 个路由的侧边栏、主题 token、
+i18n）、托盘雏形与 `quitMode: explicit` 已打通；`ext/clash-verge-native/src/store/` 读写了 `verge.yaml` /
 `config.yaml` / `profiles.yaml`，首启生成默认文件，设置页显示它们的真实值（`docs/store.md`）；
+`ext/clash-verge-native/src/core/` 解析内核二进制（环境变量 → `<home>/core` → `PATH`）、可下载 mihomo release、
+并以系统级互斥锁起停这一个内核进程（`docs/core.md`），首页/设置页的内核卡片显示路径、版本与状态；
 页面内容本身仍是占位。
 
 ## 目录
@@ -24,11 +26,14 @@ app/
     titlebar/TitleBar.tsx   自绘标题栏：拖动区域 + 语言菜单
     sidebar/Sidebar.tsx     侧边栏，可折叠
     pages/RoutePage.tsx     占位页；设置页还显示 nshm 的回报与配置存储的真实值
+    pages/CorePanel.tsx     内核卡片：状态、二进制路径、版本、启动/重启/停止/下载
   assets/icons/             8 个导航图标（来自上游）+ 托盘图标
 ext/clash-verge-native/      Rust 扩展（nshm）：上游 crate 的 rev 只在这里声明一次
-  src/lib.rs                module 函数：版本、系统语言、上游 rev、appInfo/verge/patchVerge/reloadConfig
+  src/lib.rs                module 函数：版本、系统语言、上游 rev、appInfo/verge/patchVerge/reloadConfig、core*
   src/store/                P2-A 配置存储：Paths、YAML 原子读写、IVerge/IClashTemp、Config 单例
+  src/core/                 C0 + P2-C 内核：二进制定位/下载、guard、spawn、就绪探测、热载、日志
 locales/                    rust-i18n 的 `_version: 2` 文件；shell.yml 手写，其余由脚本生成
+docs/                       阶段文档：store.md（P2-A）、core.md（C0/P2-C）、其余是运行时计划与截图方法
 scripts/locales.mjs         上游 src/locales/*.json → locales/*.yml
 scripts/upstream-bump.sh    把 rev 推进到 upstream/dev 的 HEAD 并重新解析
 ```
@@ -81,7 +86,16 @@ clash-verge-profile = { git = "https://github.com/clash-verge-rev/clash-verge-re
 “从 Tauri 版导入”在 P6。
 
 和 Tauri 版一样有三处系统级互斥，两个客户端不能同时跑内核：app home 的单例锁、service 的
-`core-execution.lock`、service 只允许一个 active owner。P2 起在启动内核前先拿 `CoreExecutionGuard`。
+`core-execution.lock`、service 只允许一个 active owner。内核启动前先拿 `CoreExecutionGuard`
+（`clash_verge_service_ipc::execution::reserve_sidecar()`），拿不到就把“另一个客户端或 service 正在用内核”
+报给界面，而不是静默失败（`docs/core.md`）。
+
+## 内核二进制
+
+NSH 没有 Tauri 的 `bundle.externalBin`，所以内核由应用自己找，顺序是：`NSH_CLASH_CORE` 环境变量 →
+`<数据目录>/core/verge-mihomo` → `PATH`。没有的话在首页的内核卡片上点“下载内核”（下载 MetaCubeX/mihomo
+release 到 `<数据目录>/core/`，校验版本后才替换；Linux amd64/arm64、macOS、Windows 的资产映射与上游
+`feat/core_upgrade.rs` 一致）。
 
 ## Windows
 

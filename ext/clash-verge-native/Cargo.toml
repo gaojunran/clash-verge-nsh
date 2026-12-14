@@ -66,12 +66,18 @@ clash-verge-subscription.workspace = true
 clash-verge-task.workspace = true
 clash_verge_service_ipc.workspace = true
 sysproxy.workspace = true
-# Only for the cross-layer write lock; the store itself is synchronous.
-tokio = { version = "1.54", features = ["sync"] }
+# The store's cross-layer write lock, and the core as a child process (P2-C).
+tokio = { version = "1.54", features = ["sync", "process", "time", "io-util", "rt"] }
+# P2-C0: the downloader talks HTTPS to GitHub and unpacks what it serves.
+reqwest = "0.13"
+flate2 = "1"
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+# `umask` around the core's spawn (`src-tauri/src/core/manager/state.rs:224`).
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1.54", features = ["sync", "rt", "macros"] }
+tokio = { version = "1.54", features = ["sync", "rt", "macros", "process", "time", "io-util"] }
 
 # P1 links the whole upstream crate set so the git rev is proven to resolve in
 # one place; only `clash-verge-i18n` answers a call until P2's runtime uses the

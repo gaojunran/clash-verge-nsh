@@ -4,12 +4,15 @@
 
 use nsh_core::prelude::*;
 
+pub use core::CoreStatus;
 pub use store::AppInfo;
 
 // The web target builds the store's types but none of its I/O
 // (`docs/p2-runtime.md` §1.6), so most of what is below is unreachable there.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code, unused_variables))]
 mod store;
+
+mod core;
 
 /// This crate's manifest, read at compile time: it names the upstream commit
 /// every `clash-verge-*` crate comes from, so the shell can show it without a
@@ -76,6 +79,55 @@ impl Native {
     /// good values.
     pub async fn reload_config() -> Result<(), String> {
         store::reload().await
+    }
+
+    /// What the core is doing, from memory: `sidecar` or `notRunning`, the process,
+    /// and the version it answered with.
+    pub fn core_status() -> CoreStatus {
+        core::status()
+    }
+
+    /// Starts the core and resolves once it answers on its socket. Rejects with one
+    /// sentence a user can act on, not with the Rust error underneath.
+    pub async fn core_start() -> Result<(), String> {
+        core::start().await
+    }
+
+    /// Stops the core and resolves once its process is gone.
+    pub async fn core_stop() -> Result<(), String> {
+        core::stop().await
+    }
+
+    /// Stops the core and starts it again, which costs every connection it held.
+    pub async fn core_restart() -> Result<(), String> {
+        core::restart().await
+    }
+
+    /// Hands the core its config file again without dropping connections; a core that
+    /// refuses it is restarted.
+    pub async fn core_reload() -> Result<(), String> {
+        core::reload().await
+    }
+
+    /// The core's own lines, oldest first (the last 100).
+    pub fn core_logs() -> Vec<String> {
+        core::logs()
+    }
+
+    /// Where the app looks for the core binary.
+    pub fn core_path() -> String {
+        core::path()
+    }
+
+    /// The version the binary on disk reports (`<core> -v`).
+    pub async fn core_version() -> Result<String, String> {
+        core::version().await
+    }
+
+    /// Installs the latest mihomo release under `<home>/core` and resolves with the
+    /// version that landed.
+    pub async fn core_download() -> Result<String, String> {
+        core::download().await
     }
 }
 

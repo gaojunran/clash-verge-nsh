@@ -88,6 +88,14 @@ mod web {
         serde_json::to_string(&IVerge::template()).unwrap_or_else(|_| "{}".into())
     }
 
+    pub fn paths() -> Paths {
+        Paths::production()
+    }
+
+    pub fn core_name() -> String {
+        IVerge::template().get_valid_clash_core()
+    }
+
     pub async fn patch_verge(_patch: String) -> Result<String, String> {
         Err(NO_FILES.into())
     }
@@ -98,10 +106,13 @@ mod web {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use web::{app_info, patch_verge, reload, verge_json};
+// The web core answers without them (`docs/p2-runtime.md` R1); the two targets keep the
+// same store surface (`§1.6`).
+#[allow(unused_imports)]
+pub use web::{app_info, core_name, patch_verge, paths, reload, verge_json};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{app_info, patch_verge, reload, verge_json};
+pub use native::{app_info, core_name, patch_verge, paths, reload, verge_json};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
@@ -342,6 +353,17 @@ mod native {
 
     pub fn verge_json() -> String {
         serde_json::to_string(&config().verge_snapshot()).unwrap_or_else(|_| "{}".into())
+    }
+
+    /// Where this app keeps its files. The core's own files live in the same home, so
+    /// it asks the store rather than resolving a second, possibly different, directory.
+    pub fn paths() -> Paths {
+        config().paths().clone()
+    }
+
+    /// The core binary `verge.yaml` names (`verge-mihomo` or `verge-mihomo-alpha`).
+    pub fn core_name() -> String {
+        config().verge_snapshot().get_valid_clash_core()
     }
 
     /// Applies a JSON object of `IVerge` fields and resolves with the layer after

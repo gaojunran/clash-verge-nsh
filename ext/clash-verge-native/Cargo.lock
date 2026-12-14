@@ -617,14 +617,18 @@ dependencies = [
  "clash-verge-subscription",
  "clash-verge-task",
  "clash_verge_service_ipc",
+ "flate2",
+ "libc",
  "nsh-base",
  "nsh-core",
+ "reqwest",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "sysproxy 0.7.3",
  "tempfile",
  "tokio",
+ "zip",
 ]
 
 [[package]]

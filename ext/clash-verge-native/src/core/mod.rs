@@ -1,0 +1,53 @@
+//! The mihomo core: which binary the app runs (`docs/p2-runtime.md` §2 C0) and the
+//! single process it runs it in (P2-C).
+//!
+//! C0 resolves a binary — `NSH_CLASH_CORE`, then `<home>/core/<clash core>`, then
+//! `PATH` — and can install a release into that directory. P2-C owns the process:
+//! the system-wide execution lock, the spawn, the readiness probe on the core's own
+//! socket, the log ring, and the config reload that falls back to a restart.
+//!
+//! The web target has no processes, sockets or files (`docs/p2-runtime.md` R1), so
+//! everything but the status type lives behind `cfg`, with `web` answering the same
+//! calls the way a target without a core can.
+
+use nsh_core::prelude::JsObject;
+
+/// What the shell shows about the core (`coreStatus()`).
+#[derive(Debug, Clone, JsObject)]
+pub struct CoreStatus {
+    /// `"sidecar"` while the core runs, `"notRunning"` otherwise.
+    pub mode: String,
+    /// The core process; 0 while nothing runs.
+    pub pid: u32,
+    /// Unix seconds at which this core started; 0 while nothing runs.
+    pub since: u64,
+    /// The version the core answered on its socket; "" until it answered once.
+    pub version: String,
+    /// Why the last start attempt failed, as a sentence the shell can show; "" when it
+    /// worked. Kept after a stop so the panel can still say what went wrong.
+    pub last_error: String,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod apply;
+#[cfg(not(target_arch = "wasm32"))]
+mod binary;
+#[cfg(not(target_arch = "wasm32"))]
+mod download;
+#[cfg(not(target_arch = "wasm32"))]
+mod guard;
+#[cfg(not(target_arch = "wasm32"))]
+mod logs;
+#[cfg(not(target_arch = "wasm32"))]
+mod manager;
+#[cfg(not(target_arch = "wasm32"))]
+mod ready;
+#[cfg(not(target_arch = "wasm32"))]
+mod spawn;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use manager::{download, logs, path, reload, restart, start, status, stop, version};
+#[cfg(target_arch = "wasm32")]
+pub use web::{download, logs, path, reload, restart, start, status, stop, version};

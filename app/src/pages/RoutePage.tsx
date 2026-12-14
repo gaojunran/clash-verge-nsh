@@ -6,6 +6,7 @@ import { Scroll, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import type { Route } from "../routes";
+import { CorePanel } from "./CorePanel";
 
 type NativeInfo = ReturnType<typeof Native.appInfo>;
 
@@ -77,6 +78,11 @@ export function RoutePage(props: { route: () => Route }) {
           <Text class="text-xl font-semibold text-foreground">{t(props.route().label)}</Text>
           <Text class="text-sm text-muted-foreground">{t("shell.placeholder.title")}</Text>
         </View>
+
+        {/* The core's process is the app's state: it shows on both pages that can act on it. */}
+        <If when={props.route().id === "home" || props.route().id === "settings"}>
+          <CorePanel />
+        </If>
 
         <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
           <Text class="text-sm text-card-foreground">{t(props.route().planned)}</Text>

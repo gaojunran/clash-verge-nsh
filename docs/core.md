@@ -1,0 +1,233 @@
+# C0 + P2-C：内核二进制定位与进程管理
+
+`docs/p2-runtime.md` §2 的 C0 与 P2-C 的实现说明。代码在 `ext/clash-verge-native/src/core/`。
+
+内核 mihomo 是一个**子进程**，客户端和它的全部往来都走它自己开的 socket（`<home>/verge-mihomo.sock`）。
+这一层只负责：拿到二进制定位、把进程起在正确的位置、确认它真的能应答、把它停下并**保证系统级互斥锁不泄漏**。
+
+## 文件职责
+
+| 文件 | 职责 |
+|---|---|
+| `core/mod.rs` | 门面：`CoreStatus`（TSX 看到的形状）、`cfg` 分支与同名导出 |
+| `core/binary.rs` | C0：二进制定位顺序 + `<core> -v` 版本解析 |
+| `core/download.rs` | C0：从 MetaCubeX/mihomo releases 下载、解包、校验、发布 |
+| `core/guard.rs` | 系统级互斥：`reserve_sidecar()`、`release_after_exit()` |
+| `core/manager.rs` | `CoreManager` 单例：状态机、生命周期锁、退出监视、`start/stop/restart/reload` |
+| `core/spawn.rs` | 起进程：参数、`umask`、**立刻排空 stdout/stderr** |
+| `core/ready.rs` | 就绪探测：UDS 上的 `GET /version`（30×100ms，单次 400ms） |
+| `core/apply.rs` | 热载：`PUT /configs?force=true` |
+| `core/logs.rs` | 日志：`clash_verge_logging::LogRing` + `logs/sidecar/sidecar_latest.log` |
+| `core/web.rs` | wasm32 替身：同签名的 9 个函数，明确拒绝 |
+
+## C0：内核从哪来
+
+`binary::resolve()` 的顺序（`docs/p2-runtime.md` R2）：
+
+1. **`NSH_CLASH_CORE`** 环境变量。指向一个不存在/不可执行的文件时**直接报错**，不再往下找：
+   用户点名了这个文件，静默换成别的内核只会更难查。
+2. **`<home>/core/<clash_core>`**：`clash_core` 来自 `verge.yaml`（`verge-mihomo` 或
+   `verge-mihomo-alpha`），与上游 `IVerge::get_valid_clash_core()` 同一个取值。
+3. **`PATH`**：同名的可执行文件（Windows 带 `.exe`）。
+
+`binary::version()` 跑 `<core> -v` 取第 3 个空白分隔词（`Mihomo Meta v1.19.35 linux amd64 …`），
+与上游 `read_core_version()` 一致；Windows 上带 `CREATE_NO_WINDOW`，不闪控制台。
+
+### 下载器
+
+`coreDownload()` → `download::fetch(<home>/core, <clash_core>)`，照抄上游
+`src-tauri/src/feat/core_upgrade.rs` 的形状：
+
+1. `…/releases/latest/download/version.txt`（alpha 用 `Prerelease-Alpha/version.txt`）拿版本；
+   版本串要过 `is_usable_version()`（字母数字开头、≤64 字符、只含 `. - _`），防止错误页变成 URL 的一部分；
+2. `asset_base_name()` 按 `os`/`arch` 映射资产名（`mihomo-linux-amd64-v2` 等，与
+   `scripts/prebuild.mjs` 同一张表）；
+3. 下载 `.gz`（unix）或 `.zip`（Windows），上限 64 MB；
+4. 解包到同目录的 `.<name>.<pid>.tmp`，`0755`，`sync_all`；
+5. **跑一次 `<staged> -v`，版本必须等于 release 报的版本**，否则删掉临时文件、不碰正式文件；
+6. `rename` 到 `<home>/core/<clash_core>`（同目录 rename，原子替换）。
+
+失败路径不留下半成品：临时文件在 `stage()` 出错时删除。
+
+## P2-C：进程与互斥
+
+### 状态机
+
+`Mode { NotRunning, Sidecar }`。**没有 `Starting`**（上游也没有）：`start()` 返回之前就是没就绪，
+它自己不会以"启动中"的形态出现在 `coreStatus()` 里 —— `coreStatus()` 是同步调用，读的是内存里的
+`Status`，不会等任何锁或 I/O。
+
+`CoreStatus`（TSX）：`{ mode: "sidecar"|"notRunning", pid, since, version, lastError }`。
+`pid`/`since` 在未运行时是 0；`version` 是内核在 `/version` 上自己报的版本（探测成功时写入）；
+`lastError` 保留到下一次 start 开始。
+
+### 锁与顺序
+
+| 锁 | 类型 | 保护什么 |
+|---|---|---|
+| `lifecycle` | `tokio::sync::Mutex<()>` | `start`/`stop`/`restart`/`reload` 互斥（同一时刻只有一个生命周期操作） |
+| `status` | `std::sync::Mutex<Status>` | 状态与两个句柄（`stop` 标志、`exited` 通知）；只在极短的临界区里持有，从不跨 `await` |
+| 系统级 core-execution | `flock`（service-ipc crate） | 全机唯一的内核执行权，与 Tauri 版、service 共用 |
+
+固定锁序：`lifecycle` → `status`。`supervise` 任务只拿 `status`，不碰 `lifecycle`，所以不会被生命周期
+操作长期挡住。
+
+### guard 的生命周期（最容易写错的地方）
+
+```
+reserve_sidecar()  ──►  spawn  ──►  release_after_exit(guard, pid, rx)  ──►  进程真退出 ──► unlock
+        │                 │
+        └─ 失败(局部变量) ─┘  drop 即 unlock
+```
+
+- 成功路径：guard 在 spawn 成功后**立刻**交给 `release_after_exit`；那个任务每 50ms 问一次
+  `kill(pid, 0)`，只有 OS 说进程没了才 drop guard。stop 时我们在设置 `stop` 标志之后**等这个任务结束**
+  再返回，所以 `stop()` 返回时 `is_held() == false` 已经成立（测试断言的就是这一条）。
+- 失败路径：所有在 spawn 之前/之中失败的分支（找不到二进制、spawn 失败、建 client 失败）里，guard
+  还是 `start_locked()` 的**局部变量**，函数返回即 drop，于是锁立刻释放——不需要任何手工清理。
+- 就绪失败路径：进程已经起来了，所以先 `stop.store(true)` 让它被杀，等 `exited` 通知，再等 release
+  任务（进程真死了）才返回错误。
+
+### 起进程（参数与上游一致）
+
+```
+<core> -d <home> -f <config> -ext-ctl-unix <home>/verge-mihomo.sock   # Windows: -ext-ctl-pipe
+```
+
+- spawn 前后临时 `umask(0o077)`（上游 `state.rs:224`）：内核自己写出来的 `cache.db` 等文件只属于当前用户；
+- `stdin` 关、`stdout`/`stderr` 都 piped，并且**spawn 之后马上各起一个 reader 逐行读**（上游
+  `state.rs:286` 注释里的坑：管道满时内核会卡在建 socket 之前）；
+- 重启前先删掉旧 socket 文件：被 SIGKILL 的内核不会清理它，留下来的文件会让"探测"连到一个没人监听的 inode；
+- Windows 分支保留 `-ext-ctl-pipe` 与 zip 解包，但**没有** `LISTEN_NAMEDPIPE_SDDL` 与 Job Object
+  （见"偏离"）。
+
+### 就绪
+
+`ready::wait()`：UDS 上 `GET http://localhost/version`，30 次、间隔 100ms、单次 400ms 超时，
+与上游 `state.rs:320` 同参数。成功时把 `{"meta":true,"version":"v1.19.35"}` 里的 `version` 写进状态，
+所以 `coreStatus().version` 与 `curl --unix-socket … /version` 是同一个答案。失败则连同最后一条内核
+日志一起作为错误返回。
+
+client 是 `reqwest` + `unix_socket(path)`（Windows `windows_named_pipe`）+ `no_proxy()`：
+不走 TCP 端口、不走系统代理、不带 secret（`docs/p2-runtime.md` §1.5 的 LocalSocket 语义）。
+
+### 退出监视
+
+`tokio::process::Child` 只能有一个 `wait()` 的等待者，而管理器必须**保留** `Child` 才能 kill
+（`start_kill()` 是 `&mut self`）。所以 `supervise` 任务每 100ms `try_wait()` 一次：
+
+- `Ok(Some(status))` → 通知 readiness 等待者、`exited.notify_one()`、若 `status.pid == pid` 就把状态
+  归零；不是我们主动 stop 的，就把 `last_error` 写成 `the core exited (exit status: …)`；
+- `Err(_)` → 这个进程已经无法观察，`start_kill()` 后按退出处理（guard 也会随之释放）。
+
+### 热载
+
+`coreReload()` → `PUT /configs?force=true {"path": "<config>"}`。失败（内核拒绝这份配置）才
+`stop + start`，代价是用户所有连接（上游 `config.rs:444 reload_or_restart` 的语义）。测试里对真内核
+改一次 `log-level`，断言 **pid 不变**，即真的热载而不是重启。
+
+### 日志
+
+- `LogRing`（`clash_verge_logging`）是 `coreLogs()` 的来源；容量是 crate 写死的 **100 行**。
+- 同时逐行写 `logs/sidecar/sidecar_latest.log`，**每次 start 清空**（这个文件是"这一次运行"的日志，
+  历史靠 app 自己的日志轮转，P2-D 之后再接）。
+- 空行不写。
+
+## module 函数（TSX 侧）
+
+```ts
+Native.coreStatus()             // 同步：{ mode, pid, since, version, lastError }
+await Native.coreStart()        // 起内核并等到 /version 应答；失败 reject（一句话）
+await Native.coreStop()         // 停内核，等到进程真的没了
+await Native.coreRestart()
+await Native.coreReload()       // 热载配置，内核拒绝才重启
+Native.coreLogs()               // 同步：string[]（最近 100 行）
+Native.corePath()               // 同步：解析出的内二进制路径（找不到时是"将要放的位置"）
+await Native.coreVersion()      // <core> -v；内核没跑时也能回答
+await Native.coreDownload()     // 下载最新 mihomo 到 <home>/core，resolve 版本
+```
+
+UI 在 `app/src/pages/CorePanel.tsx`：首页与设置页各一块（状态徽标、内核路径、版本、pid、错误、
+启动/重启/停止/下载）。状态每秒重新读一次，因为内核也可能自己退出。
+
+错误文案：**"被占用"用上游 i18n 的 `core.alreadyRunning`**（跟随系统语言，与 Tauri 版同一句话），
+其余是英文短句（找不到二进制时给出三个位置、配置缺失时给出路径、就绪失败带最后一条内核日志）。
+不把 Rust 的 `anyhow` 链直接抛给 TSX。
+
+## 与 `docs/p2-runtime.md` 的偏离
+
+1. **`CoreManager` 在 `core/manager.rs`，不在 `core/mod.rs`。** `mod.rs` 只做门面与类型；`Manager`
+   与 `supervise`、测试放在一起才读得下去。
+2. **`coreLogs()` 是 100 行，不是 200。** `clash_verge_logging::LogRing` 的容量写死为
+   `LOGS_QUEUE_LEN = 100`，文档 §3 的复用表也把它列为复用项；自己再写一个 200 行的环没有别的用处。
+3. **配置文件会回退到 `config.yaml`。** P2-B 才生成 `clash-verge.yaml`；在那之前文档要求的
+   `-f <home>/clash-verge.yaml` 会让内核起不来（文件不存在）。所以 `CoreManager::config()` 的规则是：
+   `clash-verge.yaml` 存在就用它，否则用 `config.yaml`（它本身是一份完整的 mihomo 配置）。
+   P2-B 落地后这条回退只在文件被删时才生效，不影响上游语义。
+4. **多两个 module 函数**：`coreReload()`（热载，§2 P2-C 第 5 点的入口）与 `coreDownload()`（C0 的
+   下载器）。文档给的 7 个都在。
+5. **`Paths` 由 store 提供**（`store::paths()`），内核不自己解析数据目录：一个进程只应该有一个
+   app home，否则 store 写 `verge.yaml` 的地方和内核读配置的地方可能不是同一个。
+6. **Windows 的命名管道 ACL 与 Job Object 没做**：上游用 `LISTEN_NAMEDPIPE_SDDL` 收紧管道权限、
+   用 Job Object 保证内核随宿主一起死（`state.rs:634`）。这两个都在 Windows 上才生效，本机无法验证，
+   没有照抄。Windows 的启动参数（`-ext-ctl-pipe`）与 zip 解包分支已经写好。
+7. **`explain_core_occupancy()` 的判定更宽**：除了上游那句 `process …; refusing a second core`，
+   service-ipc 的 `another Service or Sidecar owns core execution` 也翻成同一句话——对用户是同一件事。
+8. **`release_after_exit` 之外还等一次 release 任务**：上游 stop 后不等 guard（它用共享 future 记账），
+   我们等，因为 `stop()` 的契约是"回来时锁已释放"，测试直接断言 `is_held()`。
+
+## 验收
+
+```sh
+mise run check                                                    # tsc + cargo check --all-targets
+cargo test --manifest-path ext/clash-verge-native/Cargo.toml       # 17 条（不含真内核）
+cargo test --manifest-path ext/clash-verge-native/Cargo.toml -- --ignored --nocapture   # 真内核
+mise run screenshot:native                                        # 首页看到内核路径与状态
+mise run screenshot                                               # web 快速预览仍可出图
+```
+
+### 不需要内核的三条（`cargo test`）
+
+1. `a_binary_that_is_not_there_fails_the_start_and_frees_the_lock`：`with_core(<不存在>)` →
+   `Err` 里带这个路径、`mode == notRunning`、`lastError` 就是这句话、**`guard::is_held() == false`**。
+2. `a_core_that_never_answers_its_socket_is_stopped_and_frees_the_lock`：一个 `exit 1` 的假内核 →
+   3 秒后就绪失败、状态归零、锁已释放（这条覆盖"进程起来了但没就绪"的清理路径）。
+3. `core::logs`：行同时进环与文件、空行丢弃、下一次 start 清空。
+
+### 真内核（`-- --ignored`，需要一次网络）
+
+`a_real_core_holds_the_system_against_a_second_client_until_it_stops` 按文档 §2 P2-C「验收」的四条
+顺序跑，并把每一步打印出来：
+
+```
+<core> -v → v1.19.35
+start → mode=sidecar pid=302459 version="v1.19.35" last_error=""
+second reserve_sidecar → refused: process verge-mihomo remains after IPC failure; refusing a second core
+curl --unix-socket <home>/verge-mihomo.sock http://localhost/version → {"meta":true,"version":"v1.19.35"}
+reload → pid=302459 (was 302459), mode=sidecar
+stop → mode=notRunning pid=0 is_held=false process_alive=false
+start again → mode=sidecar
+```
+
+内核从哪来：`NSH_CLASH_CORE` 指向的文件；没有的话用 `<repo>/.tmp/core/verge-mihomo`；再没有就现下
+一份（`.tmp/` 已在 `.gitignore`，二进制**不进仓库**）。测试的 app home 是 `tempfile::tempdir()`。
+
+测试串行：这些用例共用 `/tmp/clash-verge-service.core-execution.lock`，所以 `manager` 的测试用一个
+进程内 `static Mutex` 排队（等于 `serial_test` 的 `#[serial]`，不额外引依赖）。
+
+## 留给 P2-D 的坑
+
+- **孤儿内核**：guard 的 `flock` 随持有进程死亡而释放，但 mihomo 可能还活着（宿主被 SIGKILL）。
+  下一次 `start()` 会被 `check_sidecar_available()` 的 `ps` 扫描挡住，报"被占用"——这是**正确行为**
+  （否则两个内核抢 7897）。P2-D 应该在设置页给一个"残留进程"提示与入口，复查方式：
+  `ps -axo comm= | grep verge-mihomo`、`curl --unix-socket <home>/verge-mihomo.sock http://localhost/version`、
+  `lsof /tmp/clash-verge-service.core-execution.lock`。**不要**默认 `pkill verge-mihomo`（会误杀
+  Tauri 版或 service 的内核，`docs/p2-runtime.md` R3）。
+- **guard 泄漏复查**：`CoreExecutionGuard::is_held()`（测试用）；命令行 `lsof /tmp/clash-verge-service.core-execution.lock`。
+  本实现的失败路径都把 guard 作为局部变量 drop 掉，只有"进程真的还在"时锁才会仍然被持有。
+- **socket 路径同步**：`start()` 会删旧 socket。P2-D 的 mihomo client 必须在内核重启后重新读
+  `paths.core_ipc()`（上游 `MihomoContext::update_socket_path`），不能缓存连接。
+- **日志量**：现在每行一次 `write` 到文件。P2-D 把日志页接上、内核开 `debug` 时如果发现写盘成为
+  热点，再照上游加缓冲（flexi_logger 的 500ms flusher）。
+- **端口**：`config.yaml` 的默认 7897/7898/7899/9097 与 Tauri 版共用。guard 兜住了"两个内核"，
+  但没兜住"别的程序占了 7897"，那时内核会以 `bind: address already in use` 退出，`lastError` 里能看到。
