@@ -13,6 +13,7 @@ import themeSystem from "../../assets/icons/ui/theme-system.svg";
 import up from "../../assets/icons/ui/up.svg";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
+import { memoryUsage } from "../preferences";
 import { trafficParts } from "../proxy-view";
 import { setThemeMode, themeMode, type ThemeMode } from "../theme";
 
@@ -47,7 +48,6 @@ export function TrafficFooter() {
   });
   // A domain from zero keeps an idle link on the floor rather than in the middle.
   const peak = () => Math.max(1024, ...samples().flatMap((sample) => [sample.up, sample.down]));
-  const showMemory = JSON.parse(Native.verge())?.enable_memory_usage ?? true;
 
   return (
     // Upstream's gaps are 6 (`layout-traffic.tsx:117-127`); 4 here keeps the eighth route
@@ -73,7 +73,7 @@ export function TrafficFooter() {
         suffix="/s"
         label={t("home.components.traffic.metrics.downloadSpeed")}
       />
-      <If when={showMemory}>
+      <If when={memoryUsage()}>
         <Metric
           icon={memoryIcon}
           iconClass="tint-foreground/26"

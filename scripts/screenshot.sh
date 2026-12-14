@@ -2,7 +2,7 @@
 # Renders the app's real UI and writes PNGs to .tmp/shots/:
 #
 #   scripts/screenshot.sh [--no-build] [--out PATH] [--size 1100x720]
-#                         [--scheme light|dark] [--wait EXPRESSION] [--click SELECTOR]
+#                         [--scheme light|dark] [--wait EXPRESSION] [--click SELECTOR]...
 #                         [--scroll PX]
 #
 # This machine has no GTK 4 (see docs/screenshots.md), so the app is rendered by

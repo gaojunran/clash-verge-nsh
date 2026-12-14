@@ -9,7 +9,8 @@
 // Options: --browser PATH ($CHROME, else the first Chromium found), --size
 // 1100x720, --scheme light|dark (the page's prefers-color-scheme), --wait
 // EXPRESSION, --settle MS after it holds, --timeout SECONDS, --scroll PX
-// (scrolls the largest scrollable view, e.g. the page content, before the shot).
+// (scrolls the largest scrollable view, e.g. the page content, before the shot),
+// --click SELECTOR (repeatable, presses each in turn).
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -19,7 +20,12 @@ const [url, out, ...rest] = process.argv.slice(2);
 if (!url || !out) throw new Error("usage: shoot.mjs <url> <out.png> [options]");
 
 const options = {};
-for (let i = 0; i < rest.length; i += 2) options[rest[i].replace(/^--/, "")] = rest[i + 1];
+const clicks = [];
+for (let i = 0; i < rest.length; i += 2) {
+  const key = rest[i].replace(/^--/, "");
+  if (key === "click") clicks.push(rest[i + 1]);
+  else options[key] = rest[i + 1];
+}
 const [width, height] = (options.size ?? "1100x720").split("x").map(Number);
 const timeout = Number(options.timeout ?? 60) * 1000;
 const wait = options.wait ?? "document.querySelectorAll('.nsh-run').length > 0";
@@ -158,19 +164,20 @@ await new Promise((r) => setTimeout(r, settle));
 
 // `--click SELECTOR` presses the middle of the first element it matches, as a
 // mouse does: the app hears a real press, not a script's `click()`. `--click @N`
-// presses the Nth pressable view instead (`@10` is the settings route: the
-// collapse button, the language menu, then the eight sidebar routes).
-if (options.click) {
-  const target = options.click.startsWith("@")
-    ? `document.querySelectorAll('.nsh-press')[${Number(options.click.slice(1)) - 1}]`
-    : `document.querySelector(${JSON.stringify(options.click)})`;
+// presses the Nth pressable view instead (`@9` is the settings route: the
+// collapse button, then the eight sidebar routes). Repeat `--click` to press
+// several controls in order.
+for (const click of clicks) {
+  const target = click.startsWith("@")
+    ? `document.querySelectorAll('.nsh-press')[${Number(click.slice(1)) - 1}]`
+    : `document.querySelector(${JSON.stringify(click)})`;
   const at = await evaluate(`(() => {
     const el = ${target};
     if (!el) return null;
     const r = el.getBoundingClientRect();
     return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
   })()`);
-  if (!at) throw new Error(`nothing matched ${options.click}`);
+  if (!at) throw new Error(`nothing matched ${click}`);
   const press = { x: at.x, y: at.y, button: "left", clickCount: 1 };
   await send("Input.dispatchMouseEvent", { type: "mousePressed", ...press });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...press });

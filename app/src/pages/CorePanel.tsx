@@ -1,6 +1,6 @@
 // The core as the native side sees it (P2-C, `docs/p2-runtime.md` §2): whether it runs,
 // which binary it would run, and what can be done about it. The home card sits beside
-// the mode card; the settings page keeps the same panel until its own cards arrive.
+// the mode card; the settings page draws the same controls as setting rows.
 import { cleanup, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "nsh/i18n";

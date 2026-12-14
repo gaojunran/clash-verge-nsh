@@ -1,6 +1,7 @@
 // The app's language: the six pieces the shell needs from `nsh/i18n`, plus the
 // upstream app's tag for the language the system prefers (the Rust extension
 // answers with it, through the same `clash-verge-i18n` crate the Tauri app uses).
+import { signal } from "nsh";
 import { availableLocales, setLocale } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 
@@ -32,8 +33,14 @@ export const languages = () =>
     .map((tag) => ({ tag, name: names[tag] ?? tag }))
     .sort((a, b) => (a.tag === "en" ? -1 : b.tag === "en" ? 1 : a.tag.localeCompare(b.tag)));
 
+/** The language currently shown, so the settings page can display it. */
+export const language = signal("en");
+
 /** Shows the app in `tag`; the whole window follows at once. */
-export const setLanguage = (tag: string) => setLocale(tag);
+export const setLanguage = (tag: string) => {
+  language.set(tag);
+  setLocale(tag);
+};
 
 /** The language to start in: the system's, when the app has it (upstream falls back to Chinese too). */
 export const startupLanguage = () => {

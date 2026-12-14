@@ -14,6 +14,7 @@ import speed from "../../assets/icons/ui/speed.svg";
 import up from "../../assets/icons/ui/up.svg";
 import { Card } from "../components/Card";
 import { StatTile } from "../components/StatTile";
+import { memoryUsage, trafficGraph } from "../preferences";
 import { trafficParts } from "../proxy-view";
 
 const traffic = await Native.traffic();
@@ -82,17 +83,11 @@ export function TrafficStatsCard() {
   });
 
   const peak = () => Math.max(1024, ...samples().flatMap((sample) => [sample.up, sample.down]));
-  const settings = JSON.parse(Native.verge()) as {
-    traffic_graph?: boolean;
-    enable_memory_usage?: boolean;
-  };
-  const showGraph = settings.traffic_graph ?? true;
-  const showMemory = settings.enable_memory_usage ?? true;
 
   return (
     <Card title={t("home.page.cards.trafficStats")} icon={speed} tone="secondary">
       <View class="gap-2">
-        <If when={showGraph}>
+        <If when={trafficGraph()}>
           <View class="h-[130px] overflow-hidden rounded-2xl border border-border bg-accent">
             <Plot
               data={samples()}
@@ -163,7 +158,7 @@ export function TrafficStatsCard() {
               bytes={traffic().downTotal}
             />
           </View>
-          <If when={showMemory}>
+          <If when={memoryUsage()}>
             <View class="col-span-4">
               <TotalTile
                 testID="traffic-memory"

@@ -26,14 +26,14 @@ run = "nsh run"
 description = "Type check TSX and `cargo check` the Rust extension"
 run = ["nsh check", "cargo check --manifest-path ext/clash-verge-native/Cargo.toml --all-targets"]
 
-# `@N` presses the Nth pressable view: the language menu, the sidebar collapse button,
-# then the eight sidebar routes, so `@10` is the settings page and `@5` the profiles one.
+# `@N` presses the Nth pressable view: the sidebar collapse button, then the
+# eight sidebar routes, so `@9` is the settings page and `@4` the profiles one.
 [tasks.screenshot]
 description = "Render the shell to .tmp/shots/*.png through the web target (docs/screenshots.md)"
 run = """
 scripts/screenshot.sh --out .tmp/shots/shell.png
-scripts/screenshot.sh --no-build --out .tmp/shots/settings.png --click '@10'
-scripts/screenshot.sh --no-build --out .tmp/shots/profiles.png --click '@5'
+scripts/screenshot.sh --no-build --out .tmp/shots/settings.png --click '@9'
+scripts/screenshot.sh --no-build --out .tmp/shots/profiles.png --click '@4'
 """
 
 [tasks."screenshot:native"]

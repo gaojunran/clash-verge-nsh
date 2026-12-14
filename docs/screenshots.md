@@ -11,10 +11,11 @@ scripts/screenshot.sh --no-build --out .tmp/shots/x-scrolled.png --scroll 520
 
 `scripts/screenshot.sh` 负责打包（`nsh package --target web`）、起静态服务器（`scripts/serve-web.mjs`，
 端口由系统分配）、调 `scripts/shoot.mjs` 用 DevTools 协议在应用画出第一帧后截图，退出时关掉服务器；
-服务器另有 600 秒上限兜底。`--click '@N'` 按下第 N 个可点击控件（`@10` 是设置页：语言菜单、侧栏折叠按钮、
-8 个路由之后；再往后是侧栏底部的亮/暗/跟随系统三个主题按钮），用来截非首页。`--click '[aria-label="深色"]'`
-按下主题按钮本身，截的是真实切换后的深色，而不是 `--scheme dark` 的模拟。
-`--scroll PX` 在截图前把最大的可滚动视图（页面内容）滚到 `PX` 像素，用来截长页面的下半部分。
+服务器另有 600 秒上限兜底。`--click '@N'` 按下第 N 个可点击控件（`@1` 是侧栏折叠按钮，`@2`–`@9` 是 8 个路由，
+`@9` 是设置页；再往后是侧栏底部的亮/暗/跟随系统三个主题按钮 `@10`–`@12`），用来截非首页。
+`--click` 可以重复，按顺序逐次点击，例如先点 `@9` 进设置页再点 `@11` 切到深色——截的是真实切换后的深色，
+而不是 `--scheme dark` 的模拟。`--scroll PX` 在截图前把最大的可滚动视图（页面内容）滚到 `PX` 像素，
+用来截长页面的下半部分。
 
 截图要一个 Chromium：`$CHROME` 指定，否则用 `~/.cache/ms-playwright` 里现成的
 （`npx playwright install chromium` 会装到那里），再否则找 `PATH` 上的 `chrome-headless-shell`、
@@ -78,4 +79,4 @@ error: could not compile `nsh-testing` (lib) due to 1 previous error
 
 - 有 GTK 4.14+ 的机器（或 CI 容器）上跑 `nsh run`，补一张原生宿主的截图做对照。
 - nsh 修掉 `nsh-testing` 的 wasm 构建后，可以改回 `nsh run --target web`（热更新、不用打包）。
-- 页面形状还在 P1，截图脚本已支持 `--size`、`--scheme`、`--click`，后续多路由、深色、窄窗口的截图都能直接用。
+- 截图脚本已支持 `--size`、`--scheme`、`--click`（可重复）、`--scroll`，后续多路由、深色、窄窗口的截图都能直接用。

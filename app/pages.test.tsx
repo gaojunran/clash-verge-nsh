@@ -279,6 +279,85 @@ const FILTERED_VIEW = {
   },
 };
 
+test("unbuilt pages explain what they will do rather than showing development notes", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({}),
+  });
+
+  await app.press("id:route-connections");
+  await app.waitFor("text:This page is still in development");
+  expect(app.texts()).toContain("See every live connection and where it is routed.");
+  expect(app.texts().join(" ")).not.toMatch(/placeholder in/i);
+
+  await app.press("id:route-rules");
+  await app.waitFor("text:See the routing rules the core is currently applying.");
+
+  await app.press("id:route-unlock");
+  await app.waitFor("text:Check and configure streaming service unlocking.");
+});
+
+test("the settings page writes the appearance and start page it changes and keeps the language local", async () => {
+  const patches: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    colorScheme: "light",
+    modules: modules({
+      "Native.verge": JSON.stringify({
+        start_page: "/",
+        theme_mode: "light",
+        enable_memory_usage: true,
+        traffic_graph: true,
+      }),
+      "Native.appInfo": {
+        dataDir: "/tmp/verge-data",
+        profilesDir: "/tmp/verge-data/profiles",
+        logsDir: "/tmp/verge-data/logs",
+        runtimeConfig: "/tmp/verge-data/clash-verge.yaml",
+        mixedPort: 7890,
+        externalController: "127.0.0.1:9090",
+        secret: "s3cret",
+        clashCore: "verge-mihomo",
+        logLevel: "info",
+      },
+      "Native.patchVerge": async (patch: string) => {
+        patches.push(patch);
+        return "{}";
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:settings-system");
+  expect(app.texts()).toContain("Clash Setting");
+  expect(app.texts()).toContain("7890");
+  expect(app.texts()).toContain("127.0.0.1:9090");
+  expect(app.texts()).toContain("s3cret");
+
+  await app.press("id:setting-theme");
+  await app.press("text:Dark");
+  expect(patches).toEqual(['{"theme_mode":"dark"}']);
+  expect(app.accessibility("id:theme-dark")?.selected).toBe(true);
+
+  await app.press("id:setting-memory");
+  expect(patches).toContain('{"enable_memory_usage":false}');
+  expect(app.accessibility("id:setting-memory")?.checked).toBe("false");
+  expect(app.shows("label:Core Usage")).toBe(false);
+
+  await app.press("id:setting-traffic-graph");
+  expect(patches).toContain('{"traffic_graph":false}');
+  expect(app.accessibility("id:setting-traffic-graph")?.checked).toBe("false");
+
+  await app.press("id:setting-start-page");
+  await app.press("text:Proxies >> nth=1");
+  expect(patches).toContain('{"start_page":"/proxies"}');
+
+  await app.press("id:setting-language");
+  await app.press("text:简体中文");
+  await app.waitFor("text:外观与启动");
+  expect(patches.some((patch) => patch.includes("language"))).toBe(false);
+});
+
 test("the proxies page drops hidden entries, shows GLOBAL only in global mode, and is empty in direct mode", async () => {
   let mode = "rule";
   const app = await open("./App.tsx", {
