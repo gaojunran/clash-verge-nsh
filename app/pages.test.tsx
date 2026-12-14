@@ -291,9 +291,6 @@ test("unbuilt pages explain what they will do rather than showing development no
   expect(app.texts()).toContain("See every live connection and where it is routed.");
   expect(app.texts().join(" ")).not.toMatch(/placeholder in/i);
 
-  await app.press("id:route-rules");
-  await app.waitFor("text:See the routing rules the core is currently applying.");
-
   await app.press("id:route-unlock");
   await app.waitFor("text:Check and configure streaming service unlocking.");
 });
@@ -495,4 +492,72 @@ test("the proxies page drops hidden entries, shows GLOBAL only in global mode, a
   await app.press("id:proxies-mode-direct");
   await app.waitFor("text:Direct Mode");
   expect(app.shows("id:group-Select")).toBe(false);
+});
+
+test("the rules page lists the core's rules and filters them by payload", async () => {
+  const RULES = {
+    rules: [
+      { type: "DomainSuffix", index: 0, payload: "github.com", proxy: "Proxy", size: 0 },
+      { type: "Domain", index: 1, payload: "example.org", proxy: "DIRECT", size: 0 },
+      { type: "IpCidr", index: 2, payload: "10.0.0.0/8", proxy: "REJECT", size: 0 },
+    ],
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.mihomoRules": async () => JSON.stringify(RULES),
+    }),
+  });
+
+  await app.press("id:route-rules");
+  await app.waitFor("id:rules-page");
+  await app.waitFor("text:github.com");
+  expect(app.texts()).toContain("DomainSuffix");
+  expect(app.texts()).toContain("example.org");
+  expect(app.texts()).toContain("DIRECT");
+  expect(app.texts()).toContain("10.0.0.0/8");
+  expect(app.texts()).toContain("REJECT");
+  expect(app.texts()).toContain("Proxy");
+  expect(app.shows("id:rule-1")).toBe(true);
+  expect(app.shows("id:rule-2")).toBe(true);
+  expect(app.shows("id:rule-3")).toBe(true);
+  expect(["1", "2", "3"].every((lineNo) => app.texts().includes(lineNo))).toBe(true);
+
+  await app.type("id:rules-search", "GITHUB");
+  await app.waitUntil(() => !app.texts().includes("example.org"));
+  expect(app.shows("id:rule-1")).toBe(true);
+  expect(app.shows("id:rule-2")).toBe(false);
+  expect(app.shows("id:rule-3")).toBe(false);
+
+  await app.clear("id:rules-search");
+  await app.waitFor("text:example.org");
+  expect(app.texts()).toContain("10.0.0.0/8");
+
+  await app.type("id:rules-search", "no-such-rule");
+  await app.waitFor("text:No matching rules");
+  expect(app.shows("id:rule-1")).toBe(false);
+});
+
+test("the rules page shows empty and failed states, and retry reloads the rules", async () => {
+  let attempts = 0;
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.mihomoRules": async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("the core is not running");
+        return JSON.stringify({ rules: [] });
+      },
+    }),
+  });
+
+  await app.press("id:route-rules");
+  await app.waitFor("text:the core is not running");
+  expect(app.texts()).toContain("Core temporarily unavailable");
+  expect(app.shows("text:Retry")).toBe(true);
+
+  await app.press("text:Retry");
+  await app.waitFor("text:No rules yet");
+  expect(attempts).toBe(2);
+  expect(app.shows("text:the core is not running")).toBe(false);
 });

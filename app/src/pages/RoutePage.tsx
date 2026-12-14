@@ -10,11 +10,11 @@ import { CoreLogs } from "./CoreLogs";
 import { HomePage } from "./Home";
 import { ProfilesPage } from "./ProfilesPage";
 import { ProxiesPage } from "./Proxies";
+import { RulesPage } from "./RulesPage";
 import { SettingsPage } from "./SettingsPage";
 
 function comingSoonKey(id: RouteId) {
   if (id === "connections") return "shell.comingSoon.connections";
-  if (id === "rules") return "shell.comingSoon.rules";
   if (id === "unlock") return "shell.comingSoon.unlock";
   return null;
 }
@@ -35,7 +35,7 @@ function ComingSoon(props: { route: () => Route }) {
 export function RoutePage(props: { route: () => Route; onNavigate: (id: RouteId) => void }) {
   const id = () => props.route().id;
   const builtHere = () => id() === "home" || id() === "settings";
-  const ownHeader = () => id() === "profiles" || id() === "logs";
+  const ownHeader = () => id() === "profiles" || id() === "logs" || id() === "rules";
   return (
     <If
       when={id() === "proxies"}
@@ -61,7 +61,11 @@ export function RoutePage(props: { route: () => Route; onNavigate: (id: RouteId)
             </View>
           }
         >
-          <If when={id() === "profiles"} else={<CoreLogs />}>
+          <If when={id() === "profiles"} else={
+            <If when={id() === "rules"} else={<CoreLogs />}>
+              <RulesPage />
+            </If>
+          }>
             <ProfilesPage />
           </If>
         </If>
