@@ -1,15 +1,18 @@
 // The proxies page at design batch 2b (`docs/design-spec.md` §4.2): the groups the
 // running config declares as collapsible sticky headers over a virtualized list,
 // each member a 40-point row with its delay colored by threshold, and the mode
-// switch in the page header. Hidden groups and nodes stay out of the list; GLOBAL
-// appears only in global mode, where it is flat, as upstream draws it.
-import { cleanup, effect, List, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
+// switch in the page header. A toolbar filters groups and nodes by name, sorts
+// members and reveals hidden groups; GLOBAL is flat in global mode and follows
+// the same search and sort. Hidden groups and nodes stay out of the list unless
+// asked for; group icons follow upstream's `enable_group_icon` rules.
+import { cleanup, effect, Image, List, signal, Text, View } from "nsh";
+import { Button, Input, Select, Switch, type SelectItem } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import checkCircle from "../../assets/icons/ui/check-circle.svg";
 import chevron from "../../assets/icons/ui/chevron.svg";
 import delayTest from "../../assets/icons/ui/delay-test.svg";
+import dropdown from "../../assets/icons/ui/dropdown.svg";
 import { Chip } from "../components/Chip";
 import { Empty } from "../components/Empty";
 import { ErrorState } from "../components/ErrorState";
@@ -31,6 +34,17 @@ const MODES = [
   { mode: "global", label: "proxies.page.modes.global" },
   { mode: "direct", label: "proxies.page.modes.direct" },
 ] as const satisfies readonly { mode: string; label: TranslationKey }[];
+
+type SortMode = "default" | "delay" | "name";
+
+const SORTS = [
+  { mode: "default", label: "proxies.page.tooltips.sortDefault" },
+  { mode: "delay", label: "proxies.page.tooltips.sortDelay" },
+  { mode: "name", label: "proxies.page.tooltips.sortName" },
+] as const satisfies readonly { mode: SortMode; label: TranslationKey }[];
+
+/** Upstream's `DEFAULT_DELAY_TIMEOUT`, used to rank timeout values when sorting. */
+const DELAY_TIMEOUT = 10000;
 
 const DELAY_CLASS = {
   neutral: "text-muted-foreground",
@@ -66,6 +80,59 @@ interface NodeItem {
 }
 
 type ListItem = HeaderItem | NodeItem;
+
+/** `verge.yaml`'s `enable_group_icon`, defaulting to true as upstream does. */
+function groupIconsEnabled(): boolean {
+  try {
+    const verge = JSON.parse(Native.verge()) as { enable_group_icon?: unknown };
+    return verge.enable_group_icon !== false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The image URL for a group icon: http(s) and data URLs pass through, raw
+ * `<svg` text becomes a data URL, and anything else is not drawn (upstream's
+ * `proxy-render.tsx:77-96`).
+ */
+function groupIconSrc(icon: string | undefined): string {
+  const raw = icon ?? "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("http") || trimmed.startsWith("data")) return raw;
+  if (trimmed.startsWith("<svg")) {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(raw)}`;
+  }
+  return "";
+}
+
+/** Upstream's `delayRankMap`: measured first, then timeout, error, testing, untested. */
+function delayRank(delay: number): number {
+  if (!Number.isFinite(delay)) return 4;
+  if (delay === -2) return 3;
+  if (delay < 0) return 4;
+  if (delay > 1e5) return 2;
+  if (delay === 0 || delay >= DELAY_TIMEOUT) return 1;
+  return 0;
+}
+
+function compareDelay(a: number, b: number): number {
+  const rank = delayRank(a) - delayRank(b);
+  if (rank !== 0) return rank;
+  return delayRank(a) === 0 ? a - b : 0;
+}
+
+function sortRows(rows: MemberRow[], mode: SortMode): MemberRow[] {
+  if (mode === "default") return rows;
+  const sorted = rows.slice();
+  if (mode === "name") {
+    sorted.sort((a, b) => a.name.localeCompare(b.name));
+  } else {
+    sorted.sort((a, b) => compareDelay(a.delay, b.delay));
+  }
+  return sorted;
+}
 
 /** The members of `group` the list draws: hidden nodes and hidden nested groups drop out. */
 function visibleRows(view: ProxyView, group: ProxyGroup): MemberRow[] {
@@ -108,6 +175,19 @@ function visibleRows(view: ProxyView, group: ProxyGroup): MemberRow[] {
   });
 }
 
+/** Filters a group's rows by its name: a group-name match keeps every row. */
+function filterGroupRows(
+  rows: MemberRow[],
+  groupName: string,
+  needle: string,
+): { include: boolean; rows: MemberRow[] } {
+  if (!needle || groupName.toLowerCase().includes(needle)) {
+    return { include: true, rows };
+  }
+  const matched = rows.filter((row) => row.name.toLowerCase().includes(needle));
+  return { include: matched.length > 0, rows: matched };
+}
+
 function ModeSwitch(props: {
   mode: string;
   busy: boolean;
@@ -146,13 +226,44 @@ function ModeSwitch(props: {
   );
 }
 
+function SortSelect(props: { value: SortMode; onChange: (mode: SortMode) => void }) {
+  const items = (): SelectItem[] =>
+    SORTS.map((entry) => ({ value: entry.mode, title: t(entry.label) }));
+  const display = () =>
+    t(SORTS.find((entry) => entry.mode === props.value)?.label ?? SORTS[0].label);
+  return (
+    <Select
+      testID="proxies-sort"
+      accessibilityLabel={t("shell.proxies.sort")}
+      items={items()}
+      value={props.value}
+      onChange={(event) => {
+        const next = SORTS.find((entry) => entry.mode === event.value)?.mode;
+        if (next) props.onChange(next);
+      }}
+      popupClass="max-h-[320px] rounded-lg bg-popover py-1 shadow-lg"
+      itemClass="px-3 py-1.5 text-sm text-popover-foreground focus:bg-foreground/6 selected:bg-primary/12"
+      trigger={
+        <View class="h-8 w-[144px] flex-row items-center rounded-lg border border-foreground/23 bg-card pl-2.5 pr-1.5 hover:border-foreground focus-visible:border-2 focus-visible:border-primary">
+          <Text class="flex-1 text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
+            {display()}
+          </Text>
+          <Icon src={dropdown} size={16} class="ml-1.5 tint-muted-foreground" />
+        </View>
+      }
+    />
+  );
+}
+
 function GroupHeaderRow(props: {
   item: () => ListItem;
   busy: boolean;
+  groupIcons: boolean;
   onToggle: (name: string) => void;
   onMeasure: (group: ProxyGroup) => void;
 }) {
   const header = () => props.item() as HeaderItem;
+  const icon = () => (props.groupIcons ? groupIconSrc(header().group.icon) : "");
   return (
     <View class="bg-background pb-2">
       <View
@@ -161,6 +272,13 @@ function GroupHeaderRow(props: {
         onPress={() => props.onToggle(header().group.name)}
         class="flex-row items-center gap-2 rounded-lg bg-card px-2 py-2"
       >
+        <If when={icon() !== ""}>
+          <Image
+            testID={`group-icon-${header().group.name}`}
+            src={icon()}
+            style={{ width: 32, height: 32, marginRight: 12, borderRadius: 6, objectFit: "cover" }}
+          />
+        </If>
         <View class="min-w-0 flex-1 gap-0.5">
           <Text class="text-base font-bold text-card-foreground" style={{ numberOfLines: 1 }}>
             {header().group.name}
@@ -176,13 +294,16 @@ function GroupHeaderRow(props: {
           </View>
         </View>
         <Chip label={String(header().rows.length)} tone="primary" soft />
-        <IconButton
+        <Button
           testID={`delay-${header().group.name}`}
-          icon={delayTest}
-          label={t("proxies.page.tooltips.delayCheck")}
+          accessibilityLabel={t("shell.proxies.testAll")}
           disabled={props.busy}
           onPress={() => props.onMeasure(header().group)}
-        />
+          class="h-7 flex-row items-center gap-1 rounded-lg border border-foreground/23 px-2 hover:bg-foreground/6 disabled:opacity-40"
+        >
+          <Icon src={delayTest} size={16} class="tint-foreground" />
+          <Text class="text-xs text-foreground">{t("shell.proxies.testAll")}</Text>
+        </Button>
         <View
           class="transition-transform duration-200"
           classList={{ "rotate-180": header().open }}
@@ -228,9 +349,17 @@ function NodeRow(props: {
         {row().name}
       </Text>
       <If when={row().selectable} else={
-        <Text class="text-xs text-muted-foreground">{formatDelay(row().delay)}</Text>
+        <Text
+          testID={`node-delay-${node().group}-${row().name}`}
+          class="text-xs text-muted-foreground"
+        >
+          {formatDelay(row().delay)}
+        </Text>
       }>
-        <Text class={`text-xs group-hover:hidden ${delayClass()}`}>
+        <Text
+          testID={`node-delay-${node().group}-${row().name}`}
+          class={`text-xs group-hover:hidden ${delayClass()}`}
+        >
           {formatDelay(row().delay)}
         </Text>
         <View
@@ -254,8 +383,12 @@ export function ProxiesPage() {
   const mode = signal("");
   const failure = signal("");
   const busy = signal(false);
+  const query = signal("");
+  const sort = signal<SortMode>("default");
+  const showHidden = signal(false);
   // All groups start folded (upstream's `use-head-state.ts:28` `open: false`).
   const expanded = signal<string[]>([]);
+  const groupIcons = groupIconsEnabled();
 
   let last = "";
   const load = async () => {
@@ -322,23 +455,9 @@ export function ProxiesPage() {
   };
 
   const measureGroup = async (group: ProxyGroup) => {
-    const drawn = view();
-    if (!drawn) return;
-    const records = group.members.flatMap((member) => {
-      if (member.kind !== "node") return [];
-      const record = drawn.records[member.recordId];
-      return record && !record.hidden ? [record] : [];
-    });
     busy.set(true);
     try {
-      await Promise.all(
-        records.map((record) =>
-          Native.mihomoDelay(
-            record.source.proxyName,
-            record.source.kind === "provider" ? record.source.providerName : "",
-          ),
-        ),
-      );
+      await Native.delayNodes(group.name);
       last = "";
       await load();
     } catch (error) {
@@ -357,11 +476,16 @@ export function ProxiesPage() {
   const listItems = (): ListItem[] => {
     const drawn = view();
     if (!drawn || mode() === "direct") return [];
+    const needle = query().trim().toLowerCase();
+    const order = sort();
     const open = new Set(expanded());
     const items: ListItem[] = [];
     const appendGroup = (group: ProxyGroup) => {
-      const rows = visibleRows(drawn, group);
-      const isOpen = open.has(group.name);
+      const filtered = filterGroupRows(visibleRows(drawn, group), group.name, needle);
+      if (!filtered.include) return;
+      const rows = sortRows(filtered.rows, order);
+      // A search opens matching groups so node hits are visible without a press.
+      const isOpen = needle !== "" || open.has(group.name);
       items.push({ kind: "header", key: `header:${group.name}`, group, open: isOpen, rows });
       if (!isOpen) return;
       rows.forEach((row, index) =>
@@ -376,10 +500,11 @@ export function ProxiesPage() {
 
     if (mode() === "global") {
       const global = drawn.global;
-      if (!global || global.hidden) return [];
+      if (!global || (global.hidden && !showHidden())) return [];
+      const flat = filterGroupRows(visibleRows(drawn, global), global.name, needle);
       // GLOBAL is flat in global mode (upstream `use-render-list.ts:271`): all its
       // members directly, with no collapsible header.
-      visibleRows(drawn, global).forEach((row, index) =>
+      sortRows(flat.rows, order).forEach((row, index) =>
         items.push({
           kind: "node",
           key: `node:${global.name}:${index}:${row.name}`,
@@ -388,14 +513,16 @@ export function ProxiesPage() {
         }),
       );
       const current = global.now
-        ? drawn.groups.find((group) => group.name === global.now && !group.hidden)
+        ? drawn.groups.find(
+            (group) => group.name === global.now && (!group.hidden || showHidden()),
+          )
         : undefined;
       if (current) appendGroup(current);
       return items;
     }
 
     for (const group of drawn.groups) {
-      if (!group.hidden) appendGroup(group);
+      if (!group.hidden || showHidden()) appendGroup(group);
     }
     return items;
   };
@@ -408,6 +535,31 @@ export function ProxiesPage() {
       <PageHeader title={t("layout.components.navigation.tabs.proxies")}>
         <ModeSwitch mode={mode()} busy={busy()} onSwitch={(next) => void switchMode(next)} />
       </PageHeader>
+
+      <If when={failure() === "" && mode() !== "direct"}>
+        <View class="flex-row flex-wrap items-center gap-2 px-2.5 pb-2 pt-2.5">
+          <Input
+            testID="proxies-search"
+            value={query()}
+            onChange={({ value }) => query.set(value)}
+            placeholder={t("shell.proxies.search")}
+            autoCorrect={false}
+            class="h-8 min-w-[160px] flex-1 rounded-lg border border-foreground/23 bg-card px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary"
+          />
+          <SortSelect value={sort()} onChange={(next) => sort.set(next)} />
+          <View class="flex-row items-center gap-1.5">
+            <Text class="text-sm text-card-foreground">{t("shell.proxies.showHidden")}</Text>
+            <Switch
+              testID="proxies-show-hidden"
+              accessibilityLabel={t("shell.proxies.showHidden")}
+              checked={showHidden()}
+              onChange={(event) => showHidden.set(event.checked)}
+              trackClass="w-9 rounded-full bg-foreground/20 p-0.5 transition-colors checked:bg-primary"
+              thumbClass="size-4 rounded-full bg-white transition-transform checked:translate-x-4"
+            />
+          </View>
+        </View>
+      </If>
 
       <If when={failure() !== ""}>
         <View class="px-2.5 pt-2.5">
@@ -426,14 +578,22 @@ export function ProxiesPage() {
       </If>
 
       <If when={failure() === "" && mode() !== "direct"}>
-        <View class="flex-1 px-2.5 pb-2.5 pt-2.5">
+        <View class="flex-1 px-2.5 pb-2.5">
           <List
             each={listItems()}
             keyExtractor={(item) => item.key}
             stickyHeaderIndices={headerIndices()}
             estimatedItemSize={64}
             style={{ flex: 1 }}
-            empty={<Empty text={t("proxies.page.empty.noProxies")} />}
+            empty={
+              <Empty
+                text={
+                  query().trim()
+                    ? t("shell.proxies.noMatch")
+                    : t("proxies.page.empty.noProxies")
+                }
+              />
+            }
           >
             {(item) => (
               <If
@@ -450,6 +610,7 @@ export function ProxiesPage() {
                 <GroupHeaderRow
                   item={item}
                   busy={busy()}
+                  groupIcons={groupIcons}
                   onToggle={toggle}
                   onMeasure={(group) => void measureGroup(group)}
                 />
