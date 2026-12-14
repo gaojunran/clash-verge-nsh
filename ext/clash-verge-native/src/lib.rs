@@ -1,12 +1,15 @@
 //! The native side of the shell: the Rust the TSX imports as
-//! `clash-verge-native`. P1 answers what the shell shows on its settings page;
-//! the runtime (config store, core manager, mihomo client) arrives in P2.
+//! `clash-verge-native`. P1 answered what the shell shows on its settings page;
+//! P2-A adds the config store (`store`), whose paths and values that page shows.
 
 use nsh_core::prelude::*;
 
-/// The app's identifier, from `nsh.json`: the data directory NSH keeps the
-/// app's files in (`project-structure.md`, `dataDir`).
-const APP_ID: &str = "io.github.clash-verge-rev.clash-verge-nsh";
+pub use store::AppInfo;
+
+// The web target builds the store's types but none of its I/O
+// (`docs/p2-runtime.md` §1.6), so most of what is below is unreachable there.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, unused_variables))]
+mod store;
 
 /// This crate's manifest, read at compile time: it names the upstream commit
 /// every `clash-verge-*` crate comes from, so the shell can show it without a
@@ -30,20 +33,6 @@ impl Native {
         clash_verge_i18n::system_language().into_owned()
     }
 
-    /// Where the app keeps its data, which the Tauri app never writes: it is
-    /// this app's identifier in the system's directory for apps' data.
-    pub fn data_dir() -> String {
-        let var = |name: &str| std::env::var_os(name).map(std::path::PathBuf::from);
-        let dir = if cfg!(target_os = "windows") {
-            var("APPDATA")
-        } else if cfg!(target_os = "macos") {
-            var("HOME").map(|home| home.join("Library/Application Support"))
-        } else {
-            var("XDG_DATA_HOME").or_else(|| var("HOME").map(|home| home.join(".local/share")))
-        };
-        dir.unwrap_or_default().join(APP_ID).to_string_lossy().into_owned()
-    }
-
     /// The commit the upstream crates are taken from, and how many there are.
     pub fn upstream() -> String {
         let deps = MANIFEST
@@ -56,8 +45,37 @@ impl Native {
             .nth(1)
             .and_then(|rest| rest.split('"').next())
             .unwrap_or("unknown");
-        let crates = deps.lines().filter(|line| line.starts_with("clash")).count();
+        let crates = deps
+            .lines()
+            .filter(|line| line.starts_with("clash"))
+            .count();
         format!("{crates} crates @ {}", &rev[..rev.len().min(9)])
+    }
+
+    /// Where the app keeps its files, and what `config.yaml` and `verge.yaml`
+    /// say about reaching the core. Reads the store's memory, loading it on the
+    /// first call.
+    pub fn app_info() -> AppInfo {
+        store::app_info()
+    }
+
+    /// The whole `verge.yaml` layer as JSON, so the shell sees every field the
+    /// store keeps rather than a hand-picked few.
+    pub fn verge() -> String {
+        store::verge_json()
+    }
+
+    /// Merges `patch` — a JSON object of `verge.yaml` fields — into the store,
+    /// writes `verge.yaml`, and resolves with the layer after the patch.
+    pub async fn patch_verge(patch: String) -> Result<String, String> {
+        store::patch_verge(patch).await
+    }
+
+    /// Re-reads `verge.yaml`, `config.yaml` and `profiles.yaml` from disk.
+    /// Rejects with the files that did not parse, whose layers keep their last
+    /// good values.
+    pub async fn reload_config() -> Result<(), String> {
+        store::reload().await
     }
 }
 

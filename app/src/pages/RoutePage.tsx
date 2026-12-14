@@ -1,10 +1,13 @@
-// What a route shows in P1: its title, what the page will hold, and (on the
-// settings page) what the Rust extension reports, so the shell alone proves the
-// native side is linked and answering.
+// What a route shows in P1: its title and what the page will hold. The settings
+// page also shows what the Rust extension reports — P2-A's paths and the values
+// of `config.yaml` and `verge.yaml` — so the shell alone proves the store is
+// linked and has read the files.
 import { Scroll, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import type { Route } from "../routes";
+
+type NativeInfo = ReturnType<typeof Native.appInfo>;
 
 function Field(props: { label: string; value: string }) {
   return (
@@ -13,6 +16,55 @@ function Field(props: { label: string; value: string }) {
       <Text class="flex-1 text-right text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
         {props.value}
       </Text>
+    </View>
+  );
+}
+
+// The extension itself, and where the store puts the app's files. The web target
+// has no data directory (`docs/p2-runtime.md` §1.6), so an empty path shows a dash.
+function NativePanel(props: { info: NativeInfo }) {
+  return (
+    <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
+      <Text class="text-sm font-medium text-card-foreground">{t("shell.native.title")}</Text>
+      <Field label={t("shell.native.version")} value={Native.version()} />
+      <Field label={t("shell.native.systemLanguage")} value={Native.systemLanguage()} />
+      <Field label={t("shell.native.upstream")} value={Native.upstream()} />
+      <Field label={t("shell.native.dataDir")} value={props.info.dataDir || "—"} />
+      <Field label={t("shell.native.corePath")} value={props.info.corePath || "—"} />
+    </View>
+  );
+}
+
+// What the two config files say: `config.yaml`'s endpoint, and the fields of
+// `verge.yaml` that a user would look for first.
+function ConfigPanel(props: { info: NativeInfo; verge: Record<string, unknown> }) {
+  const setting = (key: string) => String(props.verge[key] ?? "—");
+  return (
+    <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
+      <Text class="text-sm font-medium text-card-foreground">{t("shell.native.config")}</Text>
+      <Field label={t("settings.sections.clash.form.fields.clashCore")} value={props.info.clashCore} />
+      <Field label={t("settings.sections.clash.form.fields.logLevel")} value={props.info.logLevel} />
+      <Field label={t("settings.modals.clashPort.fields.mixed")} value={String(props.info.mixedPort)} />
+      <Field label={t("settings.sections.clash.form.fields.external")} value={props.info.externalController} />
+      <Field label={t("shell.native.secret")} value={props.info.secret || "—"} />
+      <Field label={t("settings.components.verge.basic.fields.themeMode")} value={setting("theme_mode")} />
+      <Field label={t("settings.components.verge.basic.fields.language")} value={setting("language")} />
+      <Field label={t("settings.components.verge.basic.fields.startPage")} value={setting("start_page")} />
+      <Field label={t("settings.modals.tun.title")} value={setting("enable_tun_mode")} />
+      <Field label={t("settings.sections.proxyControl.fields.systemProxy")} value={setting("enable_system_proxy")} />
+    </View>
+  );
+}
+
+// One snapshot of the store for both panels: the paths and the config values
+// are read together, so the page cannot show two different generations.
+function SettingsSection() {
+  const info = Native.appInfo();
+  const verge = JSON.parse(Native.verge()) as Record<string, unknown>;
+  return (
+    <View class="gap-4">
+      <NativePanel info={info} />
+      <ConfigPanel info={info} verge={verge} />
     </View>
   );
 }
@@ -32,13 +84,7 @@ export function RoutePage(props: { route: () => Route }) {
         </View>
 
         <If when={props.route().id === "settings"}>
-          <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
-            <Text class="text-sm font-medium text-card-foreground">{t("shell.native.title")}</Text>
-            <Field label={t("shell.native.version")} value={Native.version()} />
-            <Field label={t("shell.native.systemLanguage")} value={Native.systemLanguage()} />
-            <Field label={t("shell.native.dataDir")} value={Native.dataDir()} />
-            <Field label={t("shell.native.upstream")} value={Native.upstream()} />
-          </View>
+          <SettingsSection />
         </If>
       </View>
     </Scroll>
