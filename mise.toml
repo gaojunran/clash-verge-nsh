@@ -33,6 +33,10 @@ scripts/screenshot.sh --out .tmp/shots/shell.png
 scripts/screenshot.sh --no-build --out .tmp/shots/settings.png --click '@10'
 """
 
+[tasks."screenshot:native"]
+description = "Render the app in nsh's GTK host and save .tmp/shots/clash-verge-native.png (docs/linux-screenshots.md)"
+run = "scripts/native-shot.sh"
+
 [tasks.test]
 description = "Run the TypeScript tests and the extension's Rust tests"
 run = "nsh test"
