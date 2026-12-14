@@ -40,10 +40,15 @@ publish = false
 [dependencies]
 nsh-core.workspace = true
 nsh-base.workspace = true
+clash-verge-i18n.workspace = true
+
+# The web runtime (`nsh run --target web`, what `mise run screenshot` renders)
+# is wasm32-unknown-unknown, where tokio's `net` (mio) does not build; the shell
+# calls none of these crates yet, so the web build leaves them out.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 clash-verge-backup-archive.workspace = true
 clash-verge-config-render.workspace = true
 clash-verge-draft.workspace = true
-clash-verge-i18n.workspace = true
 clash-verge-limiter.workspace = true
 clash-verge-logging.workspace = true
 clash-verge-media-unlock.workspace = true

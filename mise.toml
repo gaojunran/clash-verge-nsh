@@ -26,6 +26,13 @@ run = "nsh run"
 description = "Type check TSX and `cargo check` the Rust extension"
 run = ["nsh check", "cargo check --manifest-path ext/clash-verge-native/Cargo.toml --all-targets"]
 
+[tasks.screenshot]
+description = "Render the shell to .tmp/shots/*.png through the web target (docs/screenshots.md)"
+run = """
+scripts/screenshot.sh --out .tmp/shots/shell.png
+scripts/screenshot.sh --no-build --out .tmp/shots/settings.png --click '@10'
+"""
+
 [tasks.test]
 description = "Run the TypeScript tests and the extension's Rust tests"
 run = "nsh test"

@@ -1,13 +1,15 @@
 // The bar the app draws in place of the system's: it drags the window, leaves
 // the system's window controls their room, and holds the language menu.
 import { Text, View } from "nsh";
-import { Menu, currentWindow } from "nsh/desktop";
+import { Menu, currentWindow, isAvailable, titleBar } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { languages, setLanguage } from "../i18n";
 
 export function TitleBar(props: { collapsed: () => boolean; onToggleCollapsed: () => void }) {
-  const win = currentWindow();
-  const area = () => win.titleBar();
+  // The browser has no window of the app's (`isAvailable`): `titleBar()` reads
+  // all zero there and the bar keeps the height nsh.json gives it.
+  const win = isAvailable ? currentWindow() : null;
+  const area = () => (win ? win.titleBar() : titleBar());
 
   const pickLanguage = (at: { x: number; y: number }) =>
     Menu.popup(

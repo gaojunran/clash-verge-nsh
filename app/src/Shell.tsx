@@ -2,7 +2,7 @@
 // sidebar of the eight routes, and the tray icon that keeps the app running
 // with no window (`application.quitMode: "explicit"` in nsh.json).
 import { cleanup, effect, signal, View } from "nsh";
-import { Application, Tray, currentWindow } from "nsh/desktop";
+import { Application, Tray, currentWindow, isAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import tray from "../assets/icons/tray.svg";
 import { RoutePage } from "./pages/RoutePage";
@@ -11,23 +11,25 @@ import { Sidebar } from "./sidebar/Sidebar";
 import { TitleBar } from "./titlebar/TitleBar";
 
 export function Shell() {
-  const win = currentWindow();
+  // The browser is the app's one surface, with no window of its own
+  // (`nsh/desktop`'s `isAvailable`); the tray keeps the app running there too.
+  const win = isAvailable ? currentWindow() : null;
   const route = signal<RouteId>("home");
   const collapsed = signal(false);
 
   // The close button hides the window; the app keeps running in the tray.
-  win.on("closePress", () => win.hide());
+  win?.on("closePress", () => win?.hide());
   // A later launch on Windows and Linux asks the app to show itself again.
-  Application.on("reopen", () => win.focus());
+  Application.on("reopen", () => win?.focus());
 
   effect(() => {
     Tray.set({
       icon: tray,
       tooltip: "Clash Verge",
-      onClick: () => win.focus(),
+      onClick: () => win?.focus(),
       menu: [
-        { label: t("shell.tray.show"), onSelect: () => win.focus() },
-        { label: t("shell.tray.hide"), onSelect: () => win.hide() },
+        { label: t("shell.tray.show"), onSelect: () => win?.focus() },
+        { label: t("shell.tray.hide"), onSelect: () => win?.hide() },
         { type: "separator" },
         { role: "quit", label: t("shell.tray.quit") },
       ],

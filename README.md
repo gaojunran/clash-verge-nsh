@@ -35,6 +35,7 @@ scripts/upstream-bump.sh    把 rev 推进到 upstream/dev 的 HEAD 并重新解
 mise install          # rust 1.100.1 + node 26.15.0 + nsh 0.9.0（GitHub release）
 mise run check        # nsh check（tsc + cargo check nshm）
 mise run run          # nsh run：桌面开发宿主
+mise run screenshot   # 把界面渲染成 .tmp/shots/*.png（web target，见 docs/screenshots.md）
 mise run test         # nsh test
 mise run locales      # 重新生成 locales/
 mise run upstream:bump
