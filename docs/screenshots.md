@@ -6,6 +6,7 @@
 ```sh
 mise run screenshot            # 先打包再截，产出 .tmp/shots/shell.png 与 settings.png
 scripts/screenshot.sh --no-build --out .tmp/shots/x.png --size 1100x720 --scheme dark
+scripts/screenshot.sh --no-build --out .tmp/shots/x-scrolled.png --scroll 520
 ```
 
 `scripts/screenshot.sh` 负责打包（`nsh package --target web`）、起静态服务器（`scripts/serve-web.mjs`，
@@ -13,6 +14,7 @@ scripts/screenshot.sh --no-build --out .tmp/shots/x.png --size 1100x720 --scheme
 服务器另有 600 秒上限兜底。`--click '@N'` 按下第 N 个可点击控件（`@10` 是设置页：语言菜单、侧栏折叠按钮、
 8 个路由之后；再往后是侧栏底部的亮/暗/跟随系统三个主题按钮），用来截非首页。`--click '[aria-label="深色"]'`
 按下主题按钮本身，截的是真实切换后的深色，而不是 `--scheme dark` 的模拟。
+`--scroll PX` 在截图前把最大的可滚动视图（页面内容）滚到 `PX` 像素，用来截长页面的下半部分。
 
 截图要一个 Chromium：`$CHROME` 指定，否则用 `~/.cache/ms-playwright` 里现成的
 （`npx playwright install chromium` 会装到那里），再否则找 `PATH` 上的 `chrome-headless-shell`、

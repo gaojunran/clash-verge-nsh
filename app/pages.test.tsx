@@ -63,6 +63,9 @@ const VIEW = {
 /** The core the app would find if nothing were running: `coreStatus` says so. */
 const NOT_RUNNING = { mode: "notRunning", pid: 0, since: 0, version: "", lastError: "" };
 
+/** The home page's 12-column grid is the desktop window's; headless opens phone-sized by default. */
+const DESKTOP = { width: 1100, height: 720 };
+
 /**
  * The extension's exports as the shell calls them. A value stands in for what the
  * shell reads synchronously, a function for what it awaits; whatever a test does not
@@ -85,6 +88,7 @@ test("the cards say the core is not running rather than show numbers it never ga
     throw new Error("the core's API needs a running core");
   };
   const app = await open("./App.tsx", {
+    ...DESKTOP,
     modules: modules({
       "Native.mihomoVersion": notRunning,
       "Native.mihomoConfigs": notRunning,
@@ -97,11 +101,15 @@ test("the cards say the core is not running rather than show numbers it never ga
   // nothing measured are not `v0.0.0` and `none`.
   expect(app.texts()).toContain("—");
   expect(app.shows("text:0 ms")).toBe(false);
+  expect(app.texts()).toContain("No subscription yet");
+  expect(app.texts()).toContain("Core Version");
+  expect(app.texts()).toContain("Traffic Stats");
 });
 
 test("the home cards show what the core reports, and a mode switch is a patch of one field", async () => {
   const patches: string[] = [];
   const app = await open("./App.tsx", {
+    ...DESKTOP,
     modules: modules({
       "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
       "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
@@ -123,9 +131,14 @@ test("the home cards show what the core reports, and a mode switch is a patch of
   // The pushed numbers come from the real Rust accessors — a stand-in cannot hand a
   // function back across the boundary — and with no core behind them they stay at
   // zero, which is what a card reading a stream that has said nothing shows.
-  expect(app.texts()).toContain("0 B/s");
-  expect(app.texts()).toContain("0 B");
+  expect(app.texts()).toContain("Upload Speed");
+  expect(app.texts()).toContain("Download Speed");
+  expect(app.texts()).toContain("Active Connections");
   expect(app.texts()).toContain("Downloaded");
+  expect(app.texts()).toContain("Uploaded");
+  expect(app.texts()).toContain("Core Usage");
+  expect(app.texts()).toContain("B/s");
+  expect(app.texts()).toContain("0.00");
   expect(app.texts()).toContain("0");
 
   await app.press("id:mode-global");
@@ -133,9 +146,20 @@ test("the home cards show what the core reports, and a mode switch is a patch of
   expect(patches).toEqual(['{"mode":"global"}']);
 });
 
+test("the home profile card's profiles button opens the profiles page", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({}),
+  });
+
+  await app.press("id:home-profile-open");
+  await app.waitFor("text:profiles.yaml");
+});
+
 test("the current-proxy card's node select chooses a member of the group it shows", async () => {
   const chosen: [string, string][] = [];
   const app = await open("./App.tsx", {
+    ...DESKTOP,
     modules: modules({
       "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
       "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
@@ -155,6 +179,7 @@ test("the current-proxy card's node select chooses a member of the group it show
 test("the sidebar's appearance switch shows the scheme at once and keeps it in verge.yaml", async () => {
   const patches: string[] = [];
   const app = await open("./App.tsx", {
+    ...DESKTOP,
     colorScheme: "light",
     modules: modules({
       "Native.verge": JSON.stringify({ start_page: "/", theme_mode: "light" }),
@@ -177,6 +202,7 @@ test("the sidebar's appearance switch shows the scheme at once and keeps it in v
 test("the proxies page lists a group's members and a press chooses one", async () => {
   const chosen: [string, string][] = [];
   const app = await open("./App.tsx", {
+    ...DESKTOP,
     modules: modules({
       "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
       "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
@@ -188,10 +214,101 @@ test("the proxies page lists a group's members and a press chooses one", async (
   });
 
   await app.press("id:route-proxies");
+  // Groups start folded, as upstream draws them: the header is there, its members are not.
+  await app.waitFor("id:group-Select");
+  expect(app.shows("id:member-Select-node-b")).toBe(false);
+  await app.press("id:group-Select");
   await app.waitFor("id:member-Select-node-b");
-  expect(app.texts()).toContain("42 ms");
-  expect(app.texts()).toContain("—");
+  expect(app.texts()).toContain("42");
+  expect(app.texts()).toContain("-");
 
   await app.press("id:member-Select-node-b");
   expect(chosen).toEqual([["Select", "node-b"]]);
+});
+
+/** The same view with a hidden group and node and a GLOBAL group to filter. */
+const FILTERED_VIEW = {
+  ...VIEW,
+  global: {
+    name: "GLOBAL",
+    type: "Selector",
+    now: "Select",
+    history: [],
+    udp: false,
+    xudp: false,
+    tfo: false,
+    mptcp: false,
+    smux: false,
+    members: [
+      { kind: "node" as const, name: "node-a", recordId: "r-a" },
+      { kind: "node" as const, name: "hidden-node", recordId: "r-hidden" },
+      { kind: "group" as const, name: "Select" },
+      { kind: "group" as const, name: "HiddenGroup" },
+    ],
+  },
+  groups: [
+    {
+      ...VIEW.groups[0],
+      members: [
+        ...VIEW.groups[0].members,
+        { kind: "node" as const, name: "hidden-node", recordId: "r-hidden" },
+      ],
+    },
+    {
+      name: "HiddenGroup",
+      type: "Selector",
+      now: "node-a",
+      history: [],
+      udp: false,
+      xudp: false,
+      tfo: false,
+      mptcp: false,
+      smux: false,
+      hidden: true,
+      members: [{ kind: "node" as const, name: "node-a", recordId: "r-a" }],
+    },
+  ],
+  records: {
+    ...VIEW.records,
+    "r-hidden": {
+      ...VIEW.records["r-a"],
+      recordId: "r-hidden",
+      name: "hidden-node",
+      hidden: true,
+    },
+  },
+};
+
+test("the proxies page drops hidden entries, shows GLOBAL only in global mode, and is empty in direct mode", async () => {
+  let mode = "rule";
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode, mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () => JSON.stringify(FILTERED_VIEW),
+      "Native.mihomoPatchConfig": async (patch: string) => {
+        mode = JSON.parse(patch).mode;
+      },
+    }),
+  });
+
+  await app.press("id:route-proxies");
+  await app.waitFor("id:group-Select");
+  expect(app.shows("id:group-HiddenGroup")).toBe(false);
+  expect(app.shows("id:group-GLOBAL")).toBe(false);
+  await app.press("id:group-Select");
+  await app.waitFor("id:member-Select-node-b");
+  expect(app.shows("id:member-Select-hidden-node")).toBe(false);
+
+  await app.press("id:proxies-mode-global");
+  // GLOBAL is flat in global mode: its members draw without a collapsible header.
+  await app.waitFor("id:member-GLOBAL-node-a");
+  expect(app.shows("id:group-GLOBAL")).toBe(false);
+  expect(app.shows("id:group-Select")).toBe(true);
+  expect(app.shows("id:member-GLOBAL-hidden-node")).toBe(false);
+
+  await app.press("id:proxies-mode-direct");
+  await app.waitFor("text:Direct Mode");
+  expect(app.shows("id:group-Select")).toBe(false);
 });

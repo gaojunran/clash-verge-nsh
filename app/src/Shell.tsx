@@ -55,7 +55,10 @@ export function Shell() {
           collapsed={collapsed}
           onToggleCollapsed={() => collapsed.update((c) => !c)}
         />
-        <RoutePage route={() => routes.find((r) => r.id === route()) ?? routes[0]} />
+        <RoutePage
+          route={() => routes.find((r) => r.id === route()) ?? routes[0]}
+          onNavigate={(id) => route.set(id)}
+        />
       </View>
     </View>
   );

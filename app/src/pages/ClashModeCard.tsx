@@ -2,14 +2,13 @@
 // `ClashModeEnhancedCard`): three raised buttons, the chosen one filled and tied by a
 // line to the box that says what it does.
 import { type ImageAsset, Text, View } from "nsh";
-import { Button } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import directIcon from "../../assets/icons/ui/mode-direct.svg";
 import globalIcon from "../../assets/icons/ui/globe.svg";
 import router from "../../assets/icons/ui/router.svg";
 import ruleIcon from "../../assets/icons/ui/mode-rule.svg";
 import { Card } from "../components/Card";
-import { Icon } from "../components/Icon";
+import { ModeButton } from "../components/ModeButton";
 
 /** The three modes mihomo runs in, in upstream's order and words. */
 const MODES = [
@@ -29,24 +28,14 @@ export function ClashModeCard(props: { mode: string; busy: boolean; onSwitch: (m
     <Card title={t("home.page.cards.proxyMode")} icon={router} tone="info">
       <View class="flex-row justify-center gap-2 py-2">
         {MODES.map((entry) => (
-          <Button
+          <ModeButton
             testID={`mode-${entry.mode}`}
-            accessibilityLabel={t(entry.label)}
+            label={t(entry.label)}
+            icon={entry.icon}
             selected={props.mode === entry.mode}
             disabled={props.busy}
             onPress={() => props.onSwitch(entry.mode)}
-            class="relative flex-row items-center justify-center gap-2 rounded-xl bg-muted px-4 py-2.5 transition hover:-translate-y-px active:translate-y-px selected:bg-primary"
-          >
-            <Icon src={entry.icon} size={20} class={props.mode === entry.mode ? "tint-primary-foreground" : "tint-foreground"} />
-            <Text
-              class={props.mode === entry.mode ? "text-sm font-semibold text-primary-foreground" : "text-sm text-foreground"}
-            >
-              {t(entry.label)}
-            </Text>
-            <If when={props.mode === entry.mode}>
-              <View class="absolute -bottom-4 left-1/2 h-4 w-0.5 -translate-x-1/2 bg-primary" />
-            </If>
-          </Button>
+          />
         ))}
       </View>
       <View class="my-2 items-center">

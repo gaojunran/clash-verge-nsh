@@ -14,6 +14,14 @@ const FILLED: Record<ChipTone, [string, string]> = {
   error: ["bg-destructive", "text-destructive-foreground"],
 };
 
+const SOFT: Record<ChipTone, [string, string]> = {
+  neutral: ["bg-foreground/8", "text-foreground"],
+  primary: ["bg-primary/10", "text-primary"],
+  success: ["bg-success/10", "text-success"],
+  warning: ["bg-warning/10", "text-warning"],
+  error: ["bg-destructive/10", "text-destructive"],
+};
+
 const OUTLINED: Record<ChipTone, [string, string]> = {
   neutral: ["border-foreground/25", "text-foreground"],
   primary: ["border-primary/50", "text-primary"],
@@ -22,8 +30,8 @@ const OUTLINED: Record<ChipTone, [string, string]> = {
   error: ["border-destructive/50", "text-destructive"],
 };
 
-export function Chip(props: { label: string; tone?: ChipTone; outlined?: boolean }) {
-  const look = () => (props.outlined ? OUTLINED : FILLED)[props.tone ?? "neutral"];
+export function Chip(props: { label: string; tone?: ChipTone; outlined?: boolean; soft?: boolean }) {
+  const look = () => (props.outlined ? OUTLINED : props.soft ? SOFT : FILLED)[props.tone ?? "neutral"];
   return (
     <View
       class={`h-6 shrink-0 justify-center rounded-full px-2 ${props.outlined ? "border" : ""} ${look()[0]}`}

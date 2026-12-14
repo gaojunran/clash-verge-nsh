@@ -3,6 +3,7 @@
 #
 #   scripts/screenshot.sh [--no-build] [--out PATH] [--size 1100x720]
 #                         [--scheme light|dark] [--wait EXPRESSION] [--click SELECTOR]
+#                         [--scroll PX]
 #
 # This machine has no GTK 4 (see docs/screenshots.md), so the app is rendered by
 # NSH's web backend — the same TSX, engine and layout, in Chromium — and not by
@@ -22,7 +23,7 @@ while (($#)); do
     --no-build) build=0 ;;
     --out) out=$2; shift ;;
     --size) size=$2; shift ;;
-    --scheme | --wait | --click) shoot_args+=("$1" "$2"); shift ;;
+    --scheme | --wait | --click | --scroll) shoot_args+=("$1" "$2"); shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift

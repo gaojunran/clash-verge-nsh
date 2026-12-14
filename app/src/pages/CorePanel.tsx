@@ -1,9 +1,14 @@
 // The core as the native side sees it (P2-C, `docs/p2-runtime.md` §2): whether it runs,
-// which binary it would run, and what can be done about it. Both the home and the
-// settings page show this panel, because the core's state is the app's state.
+// which binary it would run, and what can be done about it. The home card sits beside
+// the mode card; the settings page keeps the same panel until its own cards arrive.
 import { cleanup, signal, Text, View } from "nsh";
+import { Button } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import router from "../../assets/icons/ui/router.svg";
+import { Card } from "../components/Card";
+import { CardRow } from "../components/CardRow";
+import { Chip } from "../components/Chip";
 
 type Status = ReturnType<typeof Native.coreStatus>;
 
@@ -11,31 +16,20 @@ type Status = ReturnType<typeof Native.coreStatus>;
 // process rather than the last button pressed.
 const POLL = 1000;
 
-function Field(props: { label: string; value: string }) {
-  return (
-    <View class="flex-row items-center gap-4">
-      <Text class="shrink-0 text-sm text-muted-foreground">{props.label}</Text>
-      <Text class="flex-1 text-right text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
-        {props.value}
-      </Text>
-    </View>
-  );
-}
-
 function Action(props: { label: string; primary?: boolean; disabled?: boolean; onPress: () => void }) {
   const tone = props.primary
-    ? "border-primary bg-primary"
-    : "border-border hover:bg-muted active:bg-accent";
+    ? "border-primary bg-primary hover:bg-primary/90"
+    : "border-border hover:bg-foreground/4 active:bg-foreground/8";
   const text = props.primary ? "text-primary-foreground" : "text-card-foreground";
   return (
-    <View
-      role="button"
+    <Button
       accessibilityLabel={props.label}
-      onPress={props.disabled ? undefined : props.onPress}
-      class={`rounded-(--radius) border px-3 py-1 ${tone} ${props.disabled ? "opacity-50" : ""}`}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      class={`h-8 flex-row items-center rounded-lg border px-3 disabled:opacity-50 ${tone}`}
     >
-      <Text class={`text-xs ${text}`}>{props.label}</Text>
-    </View>
+      <Text class={`text-sm font-medium ${text}`}>{props.label}</Text>
+    </Button>
   );
 }
 
@@ -75,37 +69,55 @@ export function CorePanel() {
   const error = () => failure() || status().lastError;
 
   return (
-    <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
-      <View class="flex-row items-center gap-2">
-        <Text class="text-sm font-medium text-card-foreground">{t("shell.core.title")}</Text>
-        <View
-          class={`rounded-(--radius) px-2 py-0.5 ${running() ? "bg-primary" : "border border-border"}`}
-        >
-          <Text class={`text-xs ${running() ? "text-primary-foreground" : "text-muted-foreground"}`}>
-            {running() ? t("shell.core.running") : t("shell.core.notRunning")}
-          </Text>
-        </View>
-        <View class="flex-1" />
+    <Card
+      testID="core-panel"
+      title={t("shell.core.title")}
+      icon={router}
+      tone="info"
+      action={
+        <Chip
+          label={running() ? t("shell.core.running") : t("shell.core.notRunning")}
+          tone={running() ? "primary" : "neutral"}
+        />
+      }
+    >
+      <View>
+        <CardRow label={t("shell.core.path")} value={Native.corePath() || "—"} />
+        <CardRow
+          label={t("shell.core.version")}
+          value={(running() ? status().version : installed()) || "—"}
+        />
+        <If when={running()}>
+          <CardRow label={t("shell.core.pid")} value={String(status().pid)} />
+        </If>
+      </View>
+
+      <If when={error() !== ""}>
+        <Text class="mt-2 text-xs text-destructive" style={{ numberOfLines: 3 }}>
+          {error()}
+        </Text>
+      </If>
+
+      <View class="mt-3 flex-row flex-wrap items-center gap-2">
         <Action
           label={t("shell.core.start")}
           primary
           disabled={busy() || running()}
           onPress={() => run(() => Native.coreStart())}
         />
-        <Action label={t("shell.core.restart")} disabled={busy() || !running()} onPress={() => run(() => Native.coreRestart())} />
-        <Action label={t("shell.core.stop")} disabled={busy() || !running()} onPress={() => run(() => Native.coreStop())} />
+        <Action
+          label={t("shell.core.restart")}
+          disabled={busy() || !running()}
+          onPress={() => run(() => Native.coreRestart())}
+        />
+        <Action
+          label={t("shell.core.stop")}
+          disabled={busy() || !running()}
+          onPress={() => run(() => Native.coreStop())}
+        />
       </View>
 
-      <Field label={t("shell.core.path")} value={Native.corePath() || "—"} />
-      <Field label={t("shell.core.version")} value={(running() ? status().version : installed()) || "—"} />
-      <If when={running()}>
-        <Field label={t("shell.core.pid")} value={String(status().pid)} />
-      </If>
-      <If when={error() !== ""}>
-        <Text class="text-xs text-destructive">{error()}</Text>
-      </If>
-
-      <View class="flex-row items-center gap-2 pt-1">
+      <View class="mt-2 flex-row items-center gap-2">
         <Action
           label={t("shell.core.download")}
           disabled={busy()}
@@ -115,8 +127,10 @@ export function CorePanel() {
             })
           }
         />
-        <Text class="text-xs text-muted-foreground">{t("shell.core.downloadHint")}</Text>
+        <Text class="flex-1 text-xs text-muted-foreground" style={{ numberOfLines: 2 }}>
+          {t("shell.core.downloadHint")}
+        </Text>
       </View>
-    </View>
+    </Card>
   );
 }

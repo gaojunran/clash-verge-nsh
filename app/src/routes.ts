@@ -18,11 +18,11 @@ export interface Route {
   label: TranslationKey;
   icon: { url: string; size: { width: number; height: number } };
   /** What the page holds once it is built (upstream `§5`): P1 lists it instead. */
-  planned: TranslationKey;
+  planned?: TranslationKey;
 }
 
 export const routes: Route[] = [
-  { id: "home", label: "layout.components.navigation.tabs.home", icon: home, planned: "shell.placeholder.home" },
+  { id: "home", label: "layout.components.navigation.tabs.home", icon: home },
   { id: "proxies", label: "layout.components.navigation.tabs.proxies", icon: proxies, planned: "shell.placeholder.proxies" },
   { id: "profiles", label: "layout.components.navigation.tabs.profiles", icon: profiles, planned: "shell.placeholder.profiles" },
   {

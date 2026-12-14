@@ -7,7 +7,7 @@ import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import { CardRow } from "../components/CardRow";
 import { PageHeader } from "../components/PageHeader";
-import type { Route } from "../routes";
+import type { Route, RouteId } from "../routes";
 import { CoreLogs } from "./CoreLogs";
 import { CorePanel } from "./CorePanel";
 import { HomePage } from "./Home";
@@ -64,54 +64,58 @@ function SettingsSection() {
   );
 }
 
-export function RoutePage(props: { route: () => Route }) {
+export function RoutePage(props: { route: () => Route; onNavigate: (id: RouteId) => void }) {
   // The routes with a page of their own; the rest still show what they will hold.
   const built = () => ["home", "proxies", "profiles"].includes(props.route().id);
+  const planned = () => props.route().planned ?? "shell.placeholder.body";
   return (
-    <View class="flex-1">
-      <PageHeader title={t(props.route().label)} />
-      <Scroll class="flex-1 bg-background">
-        <View class="gap-3 px-2.5 py-2.5">
-          <If when={!built()}>
-            <Text class="text-sm text-muted-foreground">{t("shell.placeholder.title")}</Text>
-          </If>
+    <If
+      when={props.route().id === "proxies"}
+      else={
+        <View class="flex-1">
+          <PageHeader title={t(props.route().label)} />
+          <Scroll class="flex-1 bg-background">
+            <View class="gap-3 px-2.5 py-2.5">
+              <If when={!built()}>
+                <Text class="text-sm text-muted-foreground">{t("shell.placeholder.title")}</Text>
+              </If>
 
-          {/* The core's process is the app's state: it shows on both pages that can act on it. */}
-          <If when={props.route().id === "home" || props.route().id === "settings"}>
-            <CorePanel />
-          </If>
+              {/* The settings page still uses the core's own control while its cards are pending. */}
+              <If when={props.route().id === "settings"}>
+                <CorePanel />
+              </If>
 
-          {/* P2-C's `coreLogs()` has a surface from the start: the logs page shows the core's
-              own output until the app's log files arrive. */}
-          <If when={props.route().id === "logs"}>
-            <CoreLogs />
-          </If>
+              {/* P2-C's `coreLogs()` has a surface from the start: the logs page shows the core's
+                  own output until the app's log files arrive. */}
+              <If when={props.route().id === "logs"}>
+                <CoreLogs />
+              </If>
 
-          <If when={!built()}>
-            <View class="gap-2 rounded-2xl bg-card p-4">
-              <Text class="text-sm text-card-foreground">{t(props.route().planned)}</Text>
-              <Text class="text-xs text-muted-foreground">{t("shell.placeholder.body")}</Text>
+              <If when={!built()}>
+                <View class="gap-2 rounded-2xl bg-card p-4">
+                  <Text class="text-sm text-card-foreground">{t(planned())}</Text>
+                  <Text class="text-xs text-muted-foreground">{t("shell.placeholder.body")}</Text>
+                </View>
+              </If>
+
+              {/* P2-D: the core's own data, on the two pages that read it. */}
+              <If when={props.route().id === "home"}>
+                <HomePage onOpenProfiles={() => props.onNavigate("profiles")} />
+              </If>
+
+              <If when={props.route().id === "profiles"}>
+                <ProfilesPage />
+              </If>
+
+              <If when={props.route().id === "settings"}>
+                <SettingsSection />
+              </If>
             </View>
-          </If>
-
-          {/* P2-D: the core's own data, on the two pages that read it. */}
-          <If when={props.route().id === "home"}>
-            <HomePage />
-          </If>
-
-          <If when={props.route().id === "proxies"}>
-            <ProxiesPage />
-          </If>
-
-          <If when={props.route().id === "profiles"}>
-            <ProfilesPage />
-          </If>
-
-          <If when={props.route().id === "settings"}>
-            <SettingsSection />
-          </If>
+          </Scroll>
         </View>
-      </Scroll>
-    </View>
+      }
+    >
+      <ProxiesPage />
+    </If>
   );
 }

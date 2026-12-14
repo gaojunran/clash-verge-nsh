@@ -38,7 +38,7 @@ export function Card(props: {
 }) {
   const tone = () => props.tone ?? "primary";
   return (
-    <View testID={props.testID} class="rounded-2xl bg-card">
+    <View testID={props.testID} class="h-full rounded-2xl bg-card">
       <View class="flex-row items-center border-b border-border px-4 py-2">
         <View
           accessibilityLabel={props.iconLabel}

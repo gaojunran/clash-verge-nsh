@@ -8,7 +8,8 @@
 //
 // Options: --browser PATH ($CHROME, else the first Chromium found), --size
 // 1100x720, --scheme light|dark (the page's prefers-color-scheme), --wait
-// EXPRESSION, --settle MS after it holds, --timeout SECONDS.
+// EXPRESSION, --settle MS after it holds, --timeout SECONDS, --scroll PX
+// (scrolls the largest scrollable view, e.g. the page content, before the shot).
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -173,6 +174,25 @@ if (options.click) {
   const press = { x: at.x, y: at.y, button: "left", clickCount: 1 };
   await send("Input.dispatchMouseEvent", { type: "mousePressed", ...press });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...press });
+  await new Promise((r) => setTimeout(r, settle));
+}
+
+if (options.scroll) {
+  const amount = Number(options.scroll);
+  const scrolled = await evaluate(`(() => {
+    const candidates = [...document.querySelectorAll('*')].filter((el) => {
+      const overflow = getComputedStyle(el).overflowY;
+      return (overflow === 'auto' || overflow === 'scroll') && el.scrollHeight > el.clientHeight + 20;
+    });
+    const target = candidates.sort(
+      (a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight)
+    )[0];
+    if (!target) return null;
+    target.scrollTop = ${amount};
+    target.dispatchEvent(new Event('scroll', { bubbles: true }));
+    return target.scrollTop;
+  })()`);
+  if (scrolled === null) throw new Error("no scrollable view to scroll");
   await new Promise((r) => setTimeout(r, settle));
 }
 

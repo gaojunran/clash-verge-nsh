@@ -5,45 +5,25 @@
 // Every number comes from the core's own API through the Rust extension. The web
 // target has no core at all, so the calls reject there and the cards keep their dashes
 // rather than printing zeroes as if they were measurements.
-import { cleanup, effect, type JSX, signal, Text, View } from "nsh";
-import { t } from "nsh/i18n";
+import { cleanup, effect, signal, View } from "nsh";
 import { Native } from "clash-verge-native";
-import { bytes, byteRate, type ProxyGroup, type ProxyView } from "../proxy-view";
+import { type ProxyGroup, type ProxyView } from "../proxy-view";
+import { ClashInfoCard } from "./ClashInfoCard";
 import { ClashModeCard } from "./ClashModeCard";
+import { CorePanel } from "./CorePanel";
 import { CurrentProxyCard } from "./CurrentProxyCard";
+import { HomeProfileCard } from "./HomeProfileCard";
+import { TrafficStatsCard } from "./TrafficStatsCard";
 
 type Version = Awaited<ReturnType<typeof Native.mihomoVersion>>;
 type Configs = Awaited<ReturnType<typeof Native.mihomoConfigs>>;
+type Status = ReturnType<typeof Native.coreStatus>;
 
-// The two pushed numbers: Rust owns each value and TSX reads the accessor where it is
-// shown, so a write updates that line and not the page around it.
-const traffic = await Native.traffic();
-const connections = await Native.connectionsCount();
-
-function Card(props: { title: string; children: JSX.Element }) {
-  return (
-    <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
-      <Text class="text-sm font-medium text-card-foreground">{props.title}</Text>
-      {props.children}
-    </View>
-  );
-}
-
-function Row(props: { label: string; value: string }) {
-  return (
-    <View class="flex-row items-center gap-4">
-      <Text class="shrink-0 text-sm text-muted-foreground">{props.label}</Text>
-      <Text class="flex-1 text-right text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
-        {props.value}
-      </Text>
-    </View>
-  );
-}
-
-export function HomePage() {
+export function HomePage(props: { onOpenProfiles: () => void }) {
   const version = signal<Version | null>(null);
   const configs = signal<Configs | null>(null);
   const view = signal<ProxyView | null>(null);
+  const status = signal<Status>(Native.coreStatus());
   const failure = signal("");
   const busy = signal(false);
 
@@ -57,6 +37,7 @@ export function HomePage() {
       version.set(reported);
       configs.set(settings);
       view.set(JSON.parse(raw) as ProxyView);
+      status.set(Native.coreStatus());
       failure.set("");
     } catch (error) {
       failure.set(error instanceof Error ? error.message : String(error));
@@ -75,6 +56,18 @@ export function HomePage() {
       // The core applies this without a restart; re-reading is what makes the card
       // show what it did rather than what was asked for.
       await Native.mihomoPatchConfig(JSON.stringify({ mode }));
+      await load();
+    } catch (error) {
+      failure.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  const restart = async () => {
+    busy.set(true);
+    try {
+      await Native.coreRestart();
       await load();
     } catch (error) {
       failure.set(error instanceof Error ? error.message : String(error));
@@ -125,44 +118,42 @@ export function HomePage() {
   };
 
   return (
-    <View class="gap-3">
-      <CurrentProxyCard
-        view={view()}
-        mode={mode()}
-        busy={busy()}
-        onSelect={(group, node) => void select(group, node)}
-        onMeasure={(group) => void measure(group)}
-      />
-
-      <ClashModeCard mode={mode()} busy={busy()} onSwitch={(next) => void switchMode(next)} />
-
-      <Card title={t("home.components.clashInfo.title")}>
-        <Row label={t("home.components.clashInfo.fields.coreVersion")} value={version()?.version ?? "—"} />
-        <Row
-          label={t("home.components.clashInfo.fields.mixedPort")}
-          value={String(configs()?.mixedPort ?? "—")}
+    <View class="grid grid-cols-12 gap-3">
+      <View class="col-span-6">
+        <HomeProfileCard onOpenProfiles={props.onOpenProfiles} />
+      </View>
+      <View class="col-span-6">
+        <CurrentProxyCard
+          view={view()}
+          mode={mode()}
+          busy={busy()}
+          onSelect={(group, node) => void select(group, node)}
+          onMeasure={(group) => void measure(group)}
         />
-        <Row label={t("settings.sections.clash.form.fields.logLevel")} value={configs()?.logLevel ?? "—"} />
-      </Card>
+      </View>
 
-      <Card title={t("home.page.cards.trafficStats")}>
-        <Row label={t("home.components.traffic.legends.download")} value={byteRate(traffic().down)} />
-        <Row label={t("home.components.traffic.legends.upload")} value={byteRate(traffic().up)} />
-        {/* The rates a core reports are per second; the totals are what it has moved
-            since it started, and the one number that moves when nothing is flowing. */}
-        <Row label={t("shared.labels.downloaded")} value={bytes(traffic().downTotal)} />
-        <Row label={t("shared.labels.uploaded")} value={bytes(traffic().upTotal)} />
-      </Card>
+      <View class="col-span-6">
+        <CorePanel />
+      </View>
+      <View class="col-span-6">
+        <ClashModeCard mode={mode()} busy={busy()} onSwitch={(next) => void switchMode(next)} />
+      </View>
 
-      <Card title={t("home.components.traffic.metrics.activeConnections")}>
-        <Text class="text-2xl font-semibold text-card-foreground">{String(connections())}</Text>
-      </Card>
+      <View class="col-span-12">
+        <TrafficStatsCard />
+      </View>
 
-      <If when={failure() !== ""}>
-        <Text class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
-          {failure()}
-        </Text>
-      </If>
+      <View class="col-span-6">
+        <ClashInfoCard
+          version={version()}
+          configs={configs()}
+          status={status()}
+          failure={failure()}
+          busy={busy()}
+          onRestart={() => void restart()}
+          onRetry={() => void load()}
+        />
+      </View>
     </View>
   );
 }
