@@ -150,6 +150,8 @@ unix socket 上的明文 HTTP，本来就不需要任何证书。所以这个 cl
 - 同时逐行写 `logs/sidecar/sidecar_latest.log`，**每次 start 清空**（这个文件是"这一次运行"的日志，
   历史靠 app 自己的日志轮转，P2-D 之后再接）。
 - 空行不写。
+- 日志页（`app/src/pages/CoreLogs.tsx`）显示 `coreLogs()` 的尾巴：每秒重读一次（reader task 在后台
+  填环，页面不会自己刷新），高度限制 360pt 的可滚动区，行可选中复制。
 
 ## module 函数（TSX 侧）
 
@@ -166,7 +168,8 @@ await Native.coreDownload()     // 下载最新 mihomo 到 <home>/core，resolve
 ```
 
 UI 在 `app/src/pages/CorePanel.tsx`：首页与设置页各一块（状态徽标、内核路径、版本、pid、错误、
-启动/重启/停止/下载）。状态每秒重新读一次，因为内核也可能自己退出。
+启动/重启/停止/下载）。状态每秒重新读一次，因为内核也可能自己退出。日志页（`CoreLogs.tsx`）显示
+`coreLogs()` 的最近 100 行。
 
 错误文案：**"被占用"用上游 i18n 的 `core.alreadyRunning`**（跟随系统语言，与 Tauri 版同一句话），
 其余是英文短句（找不到二进制时给出三个位置、配置缺失时给出路径、就绪失败带最后一条内核日志）。
@@ -201,19 +204,22 @@ UI 在 `app/src/pages/CorePanel.tsx`：首页与设置页各一块（状态徽�
 
 ```sh
 mise run check                                                    # tsc + cargo check --all-targets
-cargo test --manifest-path ext/clash-verge-native/Cargo.toml       # 17 条（不含真内核）
+cargo test --manifest-path ext/clash-verge-native/Cargo.toml       # 18 条（不含真内核）
 cargo test --manifest-path ext/clash-verge-native/Cargo.toml -- --ignored --nocapture   # 真内核
 mise run screenshot:native                                        # 首页看到内核路径与状态
 mise run screenshot                                               # web 快速预览仍可出图
 ```
 
-### 不需要内核的三条（`cargo test`）
+### 不需要内核的四条（`cargo test`）
 
 1. `a_binary_that_is_not_there_fails_the_start_and_frees_the_lock`：`with_core(<不存在>)` →
    `Err` 里带这个路径、`mode == notRunning`、`lastError` 就是这句话、**`guard::is_held() == false`**。
 2. `a_core_that_never_answers_its_socket_is_stopped_and_frees_the_lock`：一个 `exit 1` 的假内核 →
    3 秒后就绪失败、状态归零、锁已释放（这条覆盖"进程起来了但没就绪"的清理路径）。
 3. `core::logs`：行同时进环与文件、空行丢弃、下一次 start 清空。
+4. `the_core_client_builds_without_a_system_trust_store`：把 `SSL_CERT_FILE`/`SSL_CERT_DIR` 指向空文件与
+   空目录，断言普通 client **构不出来**、而内核的 client **构得出来**。这条来自一次真实事故：
+   GTK 宿主的 chroot 里没有 `/etc/ssl`，于是点"启动"只会得到 `builder error`（见上文"就绪"）。
 
 ### 真内核（`-- --ignored`，需要一次网络）
 

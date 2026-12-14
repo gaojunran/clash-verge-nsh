@@ -6,6 +6,7 @@ import { Scroll, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import type { Route } from "../routes";
+import { CoreLogs } from "./CoreLogs";
 import { CorePanel } from "./CorePanel";
 
 type NativeInfo = ReturnType<typeof Native.appInfo>;
@@ -82,6 +83,12 @@ export function RoutePage(props: { route: () => Route }) {
         {/* The core's process is the app's state: it shows on both pages that can act on it. */}
         <If when={props.route().id === "home" || props.route().id === "settings"}>
           <CorePanel />
+        </If>
+
+        {/* P2-C's `coreLogs()` has a surface from the start: the logs page shows the core's
+            own output until the app's log files arrive. */}
+        <If when={props.route().id === "logs"}>
+          <CoreLogs />
         </If>
 
         <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
