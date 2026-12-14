@@ -1,11 +1,13 @@
 // The page the sidebar selects: the built pages render their own content, and the
-// pages still under construction show what they will do. Proxies, profiles and logs
-// carry their own page header with their actions; the rest share the header here.
+// pages still under construction show what they will do. Proxies, profiles, logs
+// and connections carry their own page header with their actions; the rest share
+// the header here.
 import { Scroll, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Empty } from "../components/Empty";
 import { PageHeader } from "../components/PageHeader";
 import type { Route, RouteId } from "../routes";
+import { ConnectionsPage } from "./ConnectionsPage";
 import { CoreLogs } from "./CoreLogs";
 import { HomePage } from "./Home";
 import { ProfilesPage } from "./ProfilesPage";
@@ -13,7 +15,6 @@ import { ProxiesPage } from "./Proxies";
 import { SettingsPage } from "./SettingsPage";
 
 function comingSoonKey(id: RouteId) {
-  if (id === "connections") return "shell.comingSoon.connections";
   if (id === "rules") return "shell.comingSoon.rules";
   if (id === "unlock") return "shell.comingSoon.unlock";
   return null;
@@ -35,7 +36,7 @@ function ComingSoon(props: { route: () => Route }) {
 export function RoutePage(props: { route: () => Route; onNavigate: (id: RouteId) => void }) {
   const id = () => props.route().id;
   const builtHere = () => id() === "home" || id() === "settings";
-  const ownHeader = () => id() === "profiles" || id() === "logs";
+  const ownHeader = () => id() === "profiles" || id() === "logs" || id() === "connections";
   return (
     <If
       when={id() === "proxies"}
@@ -61,7 +62,14 @@ export function RoutePage(props: { route: () => Route; onNavigate: (id: RouteId)
             </View>
           }
         >
-          <If when={id() === "profiles"} else={<CoreLogs />}>
+          <If
+            when={id() === "profiles"}
+            else={
+              <If when={id() === "connections"} else={<CoreLogs />}>
+                <ConnectionsPage />
+              </If>
+            }
+          >
             <ProfilesPage />
           </If>
         </If>

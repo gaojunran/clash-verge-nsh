@@ -8,7 +8,7 @@
 
 use nsh_core::prelude::{Signal, global};
 
-use super::{ApiConfigs, ApiVersion, Memory, Traffic};
+use super::{ApiConfigs, ApiVersion, ConnectionsSnapshot, Memory, Traffic};
 
 const NO_CORE: &str = "the core's API needs a native target: the web build has no socket to call";
 
@@ -40,6 +40,14 @@ pub async fn patch_config(_patch: String) -> Result<(), String> {
     Err(NO_CORE.into())
 }
 
+pub async fn close_connection(_id: String) -> Result<(), String> {
+    Err(NO_CORE.into())
+}
+
+pub async fn close_all_connections() -> Result<(), String> {
+    Err(NO_CORE.into())
+}
+
 /// The one call that cannot refuse: the page reads the accessor it gets, and
 /// what it reads stays at zero.
 pub async fn traffic() -> Signal<Traffic> {
@@ -48,6 +56,10 @@ pub async fn traffic() -> Signal<Traffic> {
 
 pub async fn connections_count() -> Signal<u32> {
     global::<u32>()
+}
+
+pub async fn connections() -> Signal<ConnectionsSnapshot> {
+    global::<ConnectionsSnapshot>()
 }
 
 pub async fn memory() -> Signal<Memory> {

@@ -1,8 +1,8 @@
 # 内核 API 模块（P2-D）
 
-P2 的第五步：让首页和代理页显示内核自己的数据。内核（`verge-mihomo`）是一个独立进程，
-在 `<home>/verge-mihomo.sock` 上提供 mihomo 的 REST API 和 WebSocket；这个模块是它在
-Rust 侧的客户端，TSX 只经过 `Native` 的 8 个函数。
+P2 的第五步：让首页和代理页显示内核自己的数据；P3 连接页接入了完整连接流与关闭操作。
+内核（`verge-mihomo`）是一个独立进程，在 `<home>/verge-mihomo.sock` 上提供 mihomo 的
+REST API 和 WebSocket；这个模块是它在 Rust 侧的客户端，TSX 只经过 `Native` 的函数。
 
 规格见 `docs/p2-runtime.md` §1.5 与 §2 P2-D。本文只写实现里那些"看代码看不出来"的部分。
 
@@ -11,15 +11,15 @@ Rust 侧的客户端，TSX 只经过 `Native` 的 8 个函数。
 | 文件 | 内容 |
 |---|---|
 | `mihomo/` | `tauri-plugin-mihomo` 0.7.1（commit `7e4fa86`）的 `mihomo.rs` / `models.rs` / `stream.rs` / `error.rs` 分叉，保留 GPL-3.0 头。改动只有三处：去掉 Tauri（`InvokeResponseBody`、`tauri::async_runtime`）、WebSocket 回调改成 `Fn(&str)`、`build_client` 不加载任何 CA（见下）。 |
-| `api/mod.rs` | TSX 看到的类型（`ApiVersion` / `ApiConfigs` / `Traffic`）与两套实现的 `cfg` 分派。 |
-| `api/endpoints.rs` | 一次请求一个函数：`version` / `configs` / `proxy_view` / `rules` / `delay` / `select` / `patch_config`。 |
+| `api/mod.rs` | TSX 看到的类型（`ApiVersion` / `ApiConfigs` / `Traffic` / `Memory` / `ConnectionRow` / `ConnectionsSnapshot`）与两套实现的 `cfg` 分派。 |
+| `api/endpoints.rs` | 一次请求一个函数：`version` / `configs` / `proxy_view` / `rules` / `delay` / `select` / `patch_config` / `close_connection` / `close_all_connections`。 |
 | `api/view.rs` | `GET /proxies` + `GET /providers/proxies` 组装成上游的 `clash_verge_proxy_view::ProxyViewV1`，从 `src-tauri/src/feat/proxy_view.rs:14` 与 `feat/proxy_view/groups.rs` 抄来：同名节点归属哪个 provider、组的顺序、`use` 的作用域都在那里判断，重写一遍会让两个客户端对同一个内核显示不同的列表。 |
-| `api/streams.rs` | 两条推送流：流量（`ws /traffic`）与连接数（`ws /connections`），写进 `Signal`。 |
+| `api/streams.rs` | 三条推送流：流量（`ws /traffic`）、内存（`ws /memory`）与连接（`ws /connections`，一条 socket 同时喂完整快照和连接数两个 `Signal`），写进 `Signal`。 |
 | `api/web.rs` | web target 的替身：签名相同，返回空数据或"没有 socket"的一句话，页面因此仍能渲染骨架（`docs/p2-runtime.md` R1）。 |
 
 `lib.rs` 里只有一行一个的委托：`mihomo_version` / `mihomo_configs` / `proxy_view` /
 `mihomo_rules` / `mihomo_delay` / `mihomo_select` / `mihomo_patch_config` / `traffic` /
-`connections_count`。
+`memory` / `connections_count` / `connections` / `close_connection` / `close_all_connections`。
 
 ## 为什么客户端不加载 CA
 
@@ -28,7 +28,7 @@ Rust 侧的客户端，TSX 只经过 `Native` 的 8 个函数。
 这个客户端只走明文 HTTP 的 unix socket，所以它诚实的配置是一个信任锚都不装：
 `tls_certs_only(empty())`（与 `core/ready.rs` 同一个理由，见 `docs/core.md` C0）。
 
-## 两条流：为什么中间要过一个 channel
+## 三条流：为什么中间要过一个 channel
 
 `Signal` 是引擎线程的（`Rc<RefCell>`），WebSocket 的读端是 tokio 任务。所以读端只把帧丢进
 `mpsc`，由本模块的 `async fn`（在引擎线程上跑）写 signal。这是唯一一次跨线程，写 signal 的
@@ -39,33 +39,56 @@ Rust 侧的客户端，TSX 只经过 `Native` 的 8 个函数。
 ```tsx
 const traffic = await Native.traffic();
 const connections = await Native.connectionsCount();
+const snapshot = await Native.connections();
 // …
 <Text>{byteRate(traffic().down)}</Text>
 ```
 
-写一次只更新读到它的那一个文本节点，不重绘页面。流断了（内核重启、退出）就每秒重连一次。
+写一次只更新读到它的那一个文本节点，不重绘页面。流断了（内核重启、退出）就每秒重连一次；
+连接流断开时会把快照清空为 0/空列表并更新连接数，避免页面继续显示内核已经丢掉的连接。
+
+### 连接流的帧与速率
+
+- `connections()` 与 `connections_count()` 共用同一个 `ws /connections` 泵（`connections_signals`
+  里的 `Once` 保证只开一条 socket），每帧同时写 `Signal<ConnectionsSnapshot>` 和 `Signal<u32>`。
+- 每帧是完整连接列表；解析在 `nsh_core::element::blocking` 里做（共享 runtime 只有 2 个 worker，
+  `docs/p2-runtime.md` §4 R7）。帧先经 `ConnectionsFrame`（要求存在 `connections` 键）再转成模型，
+  因为分叉的 `models::Connections` 所有字段都有 `default`，错误对象 `{"message":"…"}` 会被它
+  当成空列表从而清掉页面；`connections: null` 仍是合法的空列表。解析失败只跳过该帧，不改 Signal。
+- 速率在 Rust 引擎侧算：同一 `id` 的 `Δupload / Δt`、`Δdownload / Δt`（`bytes/s`），Δt 是两帧
+  到达的 `Instant` 差；新连接首帧速率为 0。行内的 host/process/network/type/source/destination/
+  chains/rule 展示串也在 Rust 里按上游 `createConnectionRowView` 拼好，TSX 只格式化时间与字节。
+- `closeConnection(id)` / `closeAllConnections()` 直接调 `DELETE /connections/{id}` 与
+  `DELETE /connections`；mihomo 的连接 id 是 UUID（安全字符，路径无需再编码）。关闭后下一帧
+  自然反映，页面不需要自己维护删除。
+- 内核未运行时页面通过 `coreStatus()` 显示空态；Web 目标没有连接，替身返回空 `Signal`。
 
 ## 验收
 
 1. `cargo test`（默认全绿）：`src/mihomo/models.rs` 用 `tests/fixtures/*.json` 解析真实内核的
    `/proxies`、`/providers/proxies`、`/connections`，断言 `history[].delay`、`providers[].vehicleType`、
-   连接的 `metadata` / `chains` / `rule` 等字段；`src/api/view.rs` 断言组顺序与 provider 作用域。
-   夹具由 `scripts/mihomo-fixtures.sh` 从本机的内核现场拍下来（内核在 `.tmp/core/verge-mihomo`，
-   不进仓库）。
+   连接的 `metadata` / `chains` / `rule` 等字段；`src/api/streams.rs` 用 `connections.json` 验证行展示
+   字段、两帧差分速率/新连接速率 0、非连接帧（错误对象/缺字段）被忽略；`src/api/view.rs` 断言组顺序
+   与 provider 作用域。夹具由 `scripts/mihomo-fixtures.sh` 从本机的内核现场拍下来（内核在
+   `.tmp/core/verge-mihomo`，不进仓库）。
 2. `cargo test -- --ignored live`：起一个真内核（自己的 home 在 `.tmp/api-live`），把页面会调的
    每个函数都走一遍并断言内核真的变了——`PATCH /configs` 改模式、`PUT /proxies/Select` 之后
-   重新读到 `now` 变了、`GET /proxies/DIRECT/delay` 量到本机页面、`ws /traffic` 收到并解析一帧。
-3. `nsh test`：`app/pages.test.tsx` 用 `modules` 替身跑首页与代理页——内核没起时卡片显示"没有
-   内核"而不是假数字、有数据时五张卡各自显示什么、按"全局"发出的 `patchConfig` 恰好是
-   `{"mode":"global"}`、代理页点一个节点发出 `mihomoSelect(group, node)`。
+   重新读到 `now` 变了、`GET /proxies/DIRECT/delay` 量到本机页面、`ws /traffic` 与 `ws /memory`
+   收到并解析一帧；通过混合端口建 `CONNECT` 隧道让内核登记连接，`ws /connections` 收到后
+   `close_connection(id)` 从 `/connections` 与下一帧消失，两个隧道后 `close_all_connections()` 清空。
+3. `nsh test`：`app/pages.test.tsx` 用 `modules` 替身跑首页、代理页与连接页——内核没起时卡片/
+   连接页显示空态而不是假数字、连接页按 mock 快照渲染行并按 host/rule/chains 过滤、单条/全部关闭
+   调用对应的 Native 函数、错误态显示 ErrorState。
 4. 人工 + 截图：`mise run screenshot:native`（真实内核在 app 的 socket 上），以及用 XTest
    点代理页的节点后用 `curl --unix-socket <home>/verge-mihomo.sock http://localhost/proxies/Select`
-   看 `now` 已改。`mise run screenshot`（web target）必须仍然可编译、可出图。
+   看 `now` 已改；连接页截图里能看到真实 CONNECT 连接行，`DELETE` 后 `/connections` 里该 id 消失。
+   `mise run screenshot`（web target）必须仍然可编译、可出图。
 
 ## 与规格的偏差
 
-- **没有 `GET /connections`**：规格列了它，但 P2-D 的两个页面都用不到它（连接数走 ws，`/traffic`
-  自带总量），连接页是 P3。不写没有调用者的表面。
+- **没有 `GET /connections` 的 `Native` 函数**：规格列了它，但连接页只读 `ws /connections`
+  推送，关闭操作走两个 `DELETE`；没有调用者的拉取表面没有暴露（分叉客户端里的 `get_connections`
+  仍在，live 测试与内核原生 API 用它核对关闭结果）。
 - **`delay` 多一个 `provider` 参数**：内核只在自己的 `/proxies/{name}/delay` 上量内核自有的节点，
   provider 里的节点要走 `/providers/proxies/{provider}/{name}/healthcheck`（404 实测），上游的
   `unifiedDelayCheck` 也是这么分的。
