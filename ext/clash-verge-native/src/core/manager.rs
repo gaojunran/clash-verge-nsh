@@ -199,6 +199,8 @@ impl CoreManager {
         // without anyone listening.
         let _ = std::fs::remove_file(self.paths.core_ipc());
         ring::prepare(&self.paths).map_err(|error| self.fail(error))?;
+        // Which file the core is about to read is a fallback decision (`Self::config`), and
+        // it is worth being able to see in the host's stderr when a start misbehaves.
         eprintln!("core: reading {}", config.display());
         let (child, pid) = spawn::spawn(&binary, &self.paths, &config)
             .await

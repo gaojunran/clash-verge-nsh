@@ -75,18 +75,23 @@
 ### guard 的生命周期（最容易写错的地方）
 
 ```
-reserve_sidecar()  ──►  spawn  ──►  release_after_exit(guard, pid, rx)  ──►  进程真退出 ──► unlock
-        │                 │
-        └─ 失败(局部变量) ─┘  drop 即 unlock
+不涉及进程的检查（配置文件、二进制、client）──► reserve_sidecar() ──► spawn
+                                                      │                │
+                               spawn 失败：局部变量 drop 即 unlock ◄────┘
+                                                                       │
+             release_after_exit(guard, pid, rx) ──► 进程真退出 ──► unlock
 ```
 
+- 先做**不需要进程的失败判定**：配置文件在不在、二进制能不能解析、HTTP client 能不能建。这些失败
+  发生在拿锁之前，锁根本没被拿过（上游是先 reserve 再构建命令；把只读检查提前不改变语义，还少一次
+  全机锁的往返）。
 - 成功路径：guard 在 spawn 成功后**立刻**交给 `release_after_exit`；那个任务每 50ms 问一次
   `kill(pid, 0)`，只有 OS 说进程没了才 drop guard。stop 时我们在设置 `stop` 标志之后**等这个任务结束**
   再返回，所以 `stop()` 返回时 `is_held() == false` 已经成立（测试断言的就是这一条）。
-- 失败路径：所有在 spawn 之前/之中失败的分支（找不到二进制、spawn 失败、建 client 失败）里，guard
-  还是 `start_locked()` 的**局部变量**，函数返回即 drop，于是锁立刻释放——不需要任何手工清理。
-- 就绪失败路径：进程已经起来了，所以先 `stop.store(true)` 让它被杀，等 `exited` 通知，再等 release
-  任务（进程真死了）才返回错误。
+- spawn 失败：这时 guard 还是 `start_locked()` 的**局部变量**，函数返回即 drop，锁立刻释放——不需要
+  任何手工清理。
+- 就绪失败：进程已经起来了，所以先 `stop.store(true)` 让它被杀，等 `exited` 通知，再等 release 任务
+  （进程真死了）才返回错误。
 
 ### 起进程（参数与上游一致）
 
@@ -110,6 +115,19 @@ reserve_sidecar()  ──►  spawn  ──►  release_after_exit(guard, pid, r
 
 client 是 `reqwest` + `unix_socket(path)`（Windows `windows_named_pipe`）+ `no_proxy()`：
 不走 TCP 端口、不走系统代理、不带 secret（`docs/p2-runtime.md` §1.5 的 LocalSocket 语义）。
+
+**它也不信任任何证书（`tls_certs_only(空)`），这不是省事而是必需的。** `reqwest` 在 `build()` 时就同步构
+建 TLS 配置，而默认分支会让 `rustls-platform-verifier` 去读系统信任库：读不到任何根证书时 `build()` 直接
+失败（`builder error: No CA certificates were loaded from the system`），于是连内核都起不来。没有
+`/etc/ssl` 的机器是真实存在的——最小容器、chroot、`scripts/native-shot.sh` 的截图前缀——而内核的 IPC 是
+unix socket 上的明文 HTTP，本来就不需要任何证书。所以这个 client 用空信任库：它到不了任何 TLS 端点，
+与它实际要走的路径一致。回归测试 `the_core_client_builds_without_a_system_trust_store` 用一个空的
+`SSL_CERT_DIR` + `SSL_CERT_FILE` 重现那台机器（只清 file 不够：`rustls-native-certs` 在 `SSL_CERT_DIR`
+存在时优先用它，清 file 还会回落到真实 bundle）。
+
+下载器（`download::client`）走的是真的 HTTPS，因此**必须**有系统信任库；它的失败消息写明了这一点
+（"cannot reach GitHub: no HTTPS client from this system's certificate store"），而不是露出 bare 的
+`builder error`。
 
 ### 退出监视
 
@@ -171,9 +189,12 @@ UI 在 `app/src/pages/CorePanel.tsx`：首页与设置页各一块（状态徽�
 6. **Windows 的命名管道 ACL 与 Job Object 没做**：上游用 `LISTEN_NAMEDPIPE_SDDL` 收紧管道权限、
    用 Job Object 保证内核随宿主一起死（`state.rs:634`）。这两个都在 Windows 上才生效，本机无法验证，
    没有照抄。Windows 的启动参数（`-ext-ctl-pipe`）与 zip 解包分支已经写好。
-7. **`explain_core_occupancy()` 的判定更宽**：除了上游那句 `process …; refusing a second core`，
+7. **上游的 module 块只有一个。** nsh 的 `#[module]` 在 `impl` 上生成 `impl Module for Native`，同一
+   类型只能有一个，所以 9 个 `coreXxx` 函数是 `lib.rs` 里的一行行委派（每个一行，逻辑在 `core/`）；
+   `lib.rs` 多出来的只有 `mod core;` 这一行和这些委派。
+8. **`explain_core_occupancy()` 的判定更宽**：除了上游那句 `process …; refusing a second core`，
    service-ipc 的 `another Service or Sidecar owns core execution` 也翻成同一句话——对用户是同一件事。
-8. **`release_after_exit` 之外还等一次 release 任务**：上游 stop 后不等 guard（它用共享 future 记账），
+9. **`release_after_exit` 之外还等一次 release 任务**：上游 stop 后不等 guard（它用共享 future 记账），
    我们等，因为 `stop()` 的契约是"回来时锁已释放"，测试直接断言 `is_held()`。
 
 ## 验收

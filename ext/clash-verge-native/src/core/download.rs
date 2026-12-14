@@ -222,7 +222,14 @@ fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(concat!("clash-verge-nsh/", env!("CARGO_PKG_VERSION")))
         .build()
-        .map_err(|error| format!("no HTTP client for the download: {error}"))
+        // GitHub is reached over TLS, so this client needs the system's trust store — unlike
+        // the one that talks to the core (`ready::client`). Say so, because the bare error
+        // underneath is `builder error`.
+        .map_err(|error| {
+            format!(
+                "cannot reach GitHub: no HTTPS client from this system's certificate store ({error})"
+            )
+        })
 }
 
 #[cfg(test)]
