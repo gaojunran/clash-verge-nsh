@@ -131,6 +131,27 @@ type AppInfo = ReturnType<typeof Native.appInfo>;
 function SystemCard(props: { verge: Record<string, unknown> }) {
   const storedStart = typeof props.verge.start_page === "string" ? props.verge.start_page : "/";
   const startPage = signal(routes.some((route) => startValue(route) === storedStart) ? storedStart : "/");
+  const systemProxy = signal(props.verge.enable_system_proxy === true);
+  const autoLaunch = signal(props.verge.enable_auto_launch === true);
+  const systemError = signal("");
+  const systemBusy = signal(false);
+
+  const toggleSystem = async (
+    enabled: boolean,
+    apply: () => Promise<unknown>,
+    update: (value: boolean) => void,
+  ) => {
+    if (systemBusy()) return;
+    systemBusy.set(true);
+    systemError.set("");
+    try {
+      await apply();
+      update(enabled);
+    } catch (failure) {
+      systemError.set(errorMessage(failure));
+    }
+    systemBusy.set(false);
+  };
 
   const startDisplay = () => {
     const route = routes.find((entry) => startValue(entry) === startPage()) ?? routes[0];
@@ -183,7 +204,42 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
             onChange={setStartPage}
           />
         </SettingItem>
+        <SettingItem label={t("settings.sections.system.toggles.systemProxy")}>
+          <SettingSwitch
+            testID="setting-system-proxy"
+            label={t("settings.sections.system.toggles.systemProxy")}
+            checked={systemProxy()}
+            disabled={systemBusy()}
+            onChange={(checked) =>
+              void toggleSystem(
+                checked,
+                () => Native.enableSystemProxy(checked),
+                (value) => systemProxy.set(value),
+              )
+            }
+          />
+        </SettingItem>
+        <SettingItem label={t("settings.sections.system.fields.autoLaunch")}>
+          <SettingSwitch
+            testID="setting-auto-launch"
+            label={t("settings.sections.system.fields.autoLaunch")}
+            checked={autoLaunch()}
+            disabled={systemBusy()}
+            onChange={(checked) =>
+              void toggleSystem(
+                checked,
+                () => Native.enableAutoLaunch(checked),
+                (value) => autoLaunch.set(value),
+              )
+            }
+          />
+        </SettingItem>
       </SettingList>
+      <If when={systemError() !== ""}>
+        <Text testID="setting-system-error" class="mt-3 text-xs text-destructive" style={{ numberOfLines: 3 }}>
+          {systemError()}
+        </Text>
+      </If>
     </Card>
   );
 }

@@ -1109,3 +1109,61 @@ test("the rules page shows empty and failed states, and retry reloads the rules"
   expect(attempts).toBe(2);
   expect(app.shows("text:the core is not running")).toBe(false);
 });
+
+test("the system switches call the native proxy and autostart toggles and reflect the saved state", async () => {
+  const calls: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({
+        start_page: "/",
+        enable_system_proxy: false,
+        enable_auto_launch: false,
+      }),
+      "Native.enableSystemProxy": async (enabled: boolean) => {
+        calls.push(`proxy:${enabled}`);
+      },
+      "Native.enableAutoLaunch": async (enabled: boolean) => {
+        calls.push(`launch:${enabled}`);
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:settings-system");
+  await app.press("id:setting-system-proxy");
+  await app.waitUntil(() => calls.includes("proxy:true"));
+  expect(app.accessibility("id:setting-system-proxy")?.checked).toBe("true");
+
+  await app.press("id:setting-auto-launch");
+  await app.waitUntil(() => calls.includes("launch:true"));
+  expect(app.accessibility("id:setting-auto-launch")?.checked).toBe("true");
+
+  await app.press("id:setting-system-proxy");
+  await app.waitUntil(() => calls.includes("proxy:false"));
+  expect(app.accessibility("id:setting-system-proxy")?.checked).toBe("false");
+  expect(calls).toEqual(["proxy:true", "launch:true", "proxy:false"]);
+});
+
+test("a failed system switch shows the error and leaves the switch unchanged", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({
+        start_page: "/",
+        enable_system_proxy: false,
+        enable_auto_launch: false,
+      }),
+      "Native.enableSystemProxy": async () => {
+        throw new Error("the system proxy did not change: no session bus");
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:settings-system");
+  await app.press("id:setting-system-proxy");
+  await app.waitFor("id:setting-system-error");
+  expect(app.texts()).toContain("the system proxy did not change: no session bus");
+  expect(app.accessibility("id:setting-system-proxy")?.checked).toBe("false");
+});

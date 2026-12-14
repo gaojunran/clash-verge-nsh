@@ -475,10 +475,17 @@ mod native {
 
     /// Merges a JSON object of whitelisted mihomo keys into `config.yaml`,
     /// renders `clash-verge.yaml`, and reloads or restarts a running core;
-    /// resolves with the layer after the patch.
+    /// resolves with the layer after the patch. A mixed-port change also
+    /// re-points an enabled system proxy at the new port.
     pub async fn patch_clash(patch: String) -> Result<String, String> {
         let patch = IClashTemp::patch_from_json(&patch)?;
+        let changes_port = patch.keys().any(|key| key.as_str() == Some("mixed-port"));
         let patched = apply::patch_clash(config(), patch).await?;
+        if changes_port && let Err(error) = crate::system::sync_system_proxy(config()).await {
+            return Err(format!(
+                "the configuration was saved, but the system proxy was not updated: {error}"
+            ));
+        }
         Ok(patched.to_json_string())
     }
 

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 /// The app's identifier, from `nsh.json`: the directory NSH keeps the app's
 /// files in (`project-structure.md`, `dataDir`).
-const APP_ID: &str = "io.github.clash-verge-rev.clash-verge-nsh";
+pub const APP_ID: &str = "io.github.clash-verge-rev.clash-verge-nsh";
 
 /// Every file the app writes, resolved once.
 ///

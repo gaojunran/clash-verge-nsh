@@ -14,6 +14,9 @@ mod store;
 
 mod core;
 
+// P3 system integration: the system proxy switch and Linux login autostart.
+mod system;
+
 // The rendering chain behind `generateConfig()`: it needs the store's files, so
 // the web build answers with an empty summary instead (`render`'s `web` module).
 mod render;
@@ -82,6 +85,19 @@ impl Native {
     /// writes `verge.yaml`, and resolves with the layer after the patch.
     pub async fn patch_verge(patch: String) -> Result<String, String> {
         store::patch_verge(patch).await
+    }
+
+    /// Applies the OS system proxy at `127.0.0.1:<mixed-port>`, then records
+    /// `enable_system_proxy` in `verge.yaml` (or clears both when disabled).
+    /// Rejects with the OS or read-back failure, leaving `verge.yaml` unchanged.
+    pub async fn enable_system_proxy(enabled: bool) -> Result<(), String> {
+        system::enable_system_proxy(enabled).await
+    }
+
+    /// Writes or removes the Linux autostart desktop entry and records
+    /// `enable_auto_launch` in `verge.yaml`.
+    pub async fn enable_auto_launch(enabled: bool) -> Result<(), String> {
+        system::enable_auto_launch(enabled).await
     }
 
     /// The whole `config.yaml` layer as JSON, so the Clash settings card reads

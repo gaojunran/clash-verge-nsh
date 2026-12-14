@@ -17,7 +17,7 @@ Tauri 插件 fork 来自 `tauri-plugin-mihomo` 0.7.1（commit `7e4fa86`，入口
 | 4 | 设置页 Clash 配置可编辑（已完成 2026-12-14） | 与 #1 共用“配置生效管线”；`store/clash.rs` 目前**没有** `patch_config` / `save_config`；渲染器 `merge_default_config` 的键白名单 | 中：两处保存（`config.yaml` + `verge.yaml` 的 `enable_external_controller`）、键不同则热载/重启语义不同 | 5–8 | 3（等公共管线落地后） |
 | 5 | 结构化日志与级别过滤 | P2 `core/logs.rs`（stdout 逐行入 ring/文件）、真实 logrus 行（`.tmp/mihomo-fixtures/core.log`） | 低中：logrus 引号/转义解析、日志量、分类规则要对真实样例 | 5–8 | 2（可与 2 并行） |
 | 6 | 测试页：全部组测速 + 网站连通性 | `mihomoDelay` / `api::delay` 已有；`IVerge::test_list` 已有；新增 rustls/tokio-rustls/webpki-roots 直接依赖 | 中：TLS 握手计时、代理条件（系统代理在 #7 推后）、访问外网不可在 CI 稳定测 | 7–11 | 5（可并行） |
-| 7 | 系统代理开关（评估） | `sysproxy` 0.7.3（已在 Cargo.toml，含 `guard` feature）、`sysopt.rs` / `proxy_control.rs`、`sysproxy-rs/src/linux.rs` | 高：本机无桌面/无显示器，Linux 只验证 gsettings 状态而非真实用户可见效果；与 P4 的 service/TUN 生命周期耦合 | 8–12（若做） | **建议推到 P4**；不占 P3 关键路径 |
+| 7 | 系统代理开关 / 开机自启（最小 Linux 版已完成 2026-12-15） | `sysproxy` 0.7.3（已在 Cargo.toml，含 `guard` feature）、`sysopt.rs` / `proxy_control.rs`、`sysproxy-rs/src/linux.rs`；Linux autostart `.desktop` | 高：本机无桌面/无显示器，Linux 只验证 gsettings/dconf 状态而非真实用户可见效果；与 P4 的 service/TUN 生命周期耦合 | 8–12（若做） | 已做可本机验证的开关与端口同步，P4 再做完整生命周期 |
 
 **P3 合计（1–6）：40–62 人时**（不含 #7；按一次会话 2–4 小时有效工作算约 12–20 轮）。
 
@@ -817,6 +817,13 @@ Proxies 全部组测速 2–3；测试与截图 1–2）。
 ---
 
 ## 7. 系统代理开关（可行性评估，建议推到 P4）
+
+> **状态（2026-12-15）**：已按“Linux-only 最小版”落地系统代理开关（`sysproxy` 全局代理、
+> `127.0.0.1:<mixed-port>`、默认/自定义 bypass、写入 `verge.yaml` 的 `enable_system_proxy`、
+> 混合端口变化时同步、Linux 写入后 `sysproxy::get()` 读回校验）与 Linux 开机自启
+> （`$XDG_CONFIG_HOME/autostart/io.github.clash-verge-rev.clash-verge-nsh.desktop`，
+> 写回 `enable_auto_launch`）；详见 `docs/system.md`。PAC / guard / 内核停止清理 / service / TUN
+> 仍未做，留给 P4。
 
 ### 上游依据与真实行为
 
