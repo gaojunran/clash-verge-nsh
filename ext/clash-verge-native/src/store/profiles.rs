@@ -1,16 +1,17 @@
 //! `profiles.yaml` and the profile bodies it indexes (`docs/p2-runtime.md` §1.3).
 //!
-//! P2-B reads the index — already loaded into the store's profiles layer — and
-//! the body of the profile it names. Nothing here creates a profile: a
-//! subscription arrives with P3's downloader, and the index operations it will
-//! call are on `clash_verge_profile::IProfiles` already (`append_item`,
-//! `reorder`, `plan_delete_item`), so a wrapper here would have no second caller
-//! to earn its place.
+//! Subscriptions are imported, refreshed, selected and deleted here
+//! (`docs/p3-plan.md` §1). Every change to the index goes through the shared
+//! transaction in `store::apply`, so a failed render never leaves `profiles.yaml`
+//! or `clash-verge.yaml` out of step with memory.
+
+use std::path::{Component, PathBuf};
 
 use clash_verge_profile::{IProfiles, PrfItem};
 use serde_yaml_ng::Mapping;
 
-use super::{Paths, io};
+use super::{Config, Paths, apply, io, subscription};
+use crate::render::{Generated, ProfileSummary};
 
 /// The uids a profile renders through when its own options name none
 /// (`src-tauri/src/enhance/mod.rs:151-164`): the fixed `Merge` and `Script`
@@ -85,10 +86,606 @@ pub async fn current_body(paths: &Paths, profiles: &IProfiles) -> Result<Mapping
         .map_err(|join| format!("profile \"{current}\": the parse task failed: {join}"))?
 }
 
+/// A profile body path inside `<home>/profiles`. `file` must be a single plain file
+/// name, so a hand-edited index cannot point outside the directory.
+fn profile_path(paths: &Paths, file: &str) -> Result<PathBuf, String> {
+    let mut components = std::path::Path::new(file).components();
+    let single = matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none();
+    if !single || file.is_empty() {
+        return Err(format!("invalid profile file name \"{file}\""));
+    }
+    Ok(paths.profiles.join(file))
+}
+
+fn new_uid() -> String {
+    let simple = uuid::Uuid::new_v4().simple().to_string();
+    format!("R{}", &simple[..10])
+}
+
+fn now() -> usize {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs() as usize)
+        .unwrap_or_default()
+}
+
+fn saved_but_not_applied(error: String) -> String {
+    match error.strip_prefix("the configuration was saved, but the core did not apply it") {
+        Some(rest) => format!("the subscription was saved, but the core did not apply it{rest}"),
+        None => error,
+    }
+}
+
+/// Downloads `url`, stores its body under `profiles/<uid>.yaml` and appends a
+/// remote entry to `profiles.yaml` (upstream `build_remote_profile`). The first
+/// profile becomes current, so the runtime config is rendered and a running core
+/// is reloaded.
+///
+/// Deliberately not creating the five companion items upstream's
+/// `prepare_profile_options` makes: the renderer falls back to the fixed
+/// `Merge`/`Script` and empty rule/proxy/group items (`ChainUids::of`).
+pub async fn import_url(store: &Config, url: String) -> Result<ProfileSummary, String> {
+    let downloaded = subscription::fetch(&url, None).await?;
+    let uid = new_uid();
+    let file = format!("{uid}.yaml");
+    let body_path = profile_path(store.paths(), &file)?;
+    let item = PrfItem {
+        uid: Some(uid.into()),
+        itype: Some("remote".into()),
+        name: Some(downloaded.name().into()),
+        file: Some(file.into()),
+        url: Some(downloaded.url.into()),
+        extra: downloaded.extra,
+        updated: Some(now()),
+        option: downloaded.option,
+        home: downloaded.home.map(Into::into),
+        ..PrfItem::default()
+    };
+
+    let mut snapshots = Vec::new();
+    apply::commit_profiles(
+        store,
+        &mut snapshots,
+        true,
+        |profiles, snapshots| {
+            apply::capture(snapshots, &body_path)?;
+            io::save_bytes(&body_path, downloaded.body.as_bytes())?;
+            profiles.append_item(&item);
+            Ok(())
+        },
+    )
+    .await
+    .map_err(saved_but_not_applied)?;
+    Ok(crate::render::summary_at(store))
+}
+
+/// Re-downloads the remote profile `uid` and replaces its body, keeping uid,
+/// name, selection and companion options (upstream `save_remote_refresh`). The
+/// network request runs before the write lock is taken; the entry is checked
+/// again under the lock so an edit made meanwhile is not overwritten.
+pub async fn update_uid(store: &Config, uid: String) -> Result<ProfileSummary, String> {
+    let snapshot = store.profiles_snapshot();
+    let item = snapshot
+        .get_item(&uid)
+        .map_err(|_| format!("profiles.yaml has no entry \"{uid}\""))?;
+    if item.itype.as_deref() != Some("remote") {
+        return Err(format!("profile \"{uid}\" is not a remote subscription"));
+    }
+    let url = item
+        .url
+        .clone()
+        .ok_or_else(|| format!("profile \"{uid}\" has no URL"))?;
+    let option = item.option.clone();
+    let file = item
+        .file
+        .clone()
+        .ok_or_else(|| format!("profile \"{uid}\" has no file"))?;
+    let body_path = profile_path(store.paths(), &file)?;
+    let affects_runtime = snapshot.current.as_deref() == Some(uid.as_str());
+
+    let downloaded = subscription::fetch(&url, option.as_ref()).await?;
+    let mut snapshots = Vec::new();
+    apply::commit_profiles(
+        store,
+        &mut snapshots,
+        affects_runtime,
+        |profiles, snapshots| {
+            let current = profiles
+                .get_item_mut(&uid)
+                .map_err(|_| format!("profiles.yaml has no entry \"{uid}\""))?;
+            if current.itype.as_deref() != Some("remote") {
+                return Err(format!("profile \"{uid}\" is not a remote subscription"));
+            }
+            if current.url.as_deref() != Some(url.as_str()) {
+                return Err(format!("profile \"{uid}\" changed while it was updating"));
+            }
+            if current.file.as_deref() != Some(file.as_str()) {
+                return Err(format!("profile \"{uid}\" changed while it was updating"));
+            }
+            apply::capture(snapshots, &body_path)?;
+            io::save_bytes(&body_path, downloaded.body.as_bytes())?;
+            current.extra = downloaded.extra;
+            current.home = downloaded.home.clone().map(Into::into);
+            current.updated = Some(now());
+            current.option = downloaded.option.clone();
+            current.url = Some(downloaded.url.clone().into());
+            Ok(())
+        },
+    )
+    .await
+    .map_err(saved_but_not_applied)?;
+    Ok(crate::render::summary_at(store))
+}
+
+/// Makes `uid` the current profile and applies it: writes `profiles.yaml`,
+/// renders `clash-verge.yaml` and reloads a running core. A failed render puts the
+/// previous `profiles.yaml`, runtime config and in-memory layers back.
+pub async fn select_uid(store: &Config, uid: String) -> Result<Generated, String> {
+    let mut snapshots = Vec::new();
+    let ((), generated) = apply::commit_profiles(
+        store,
+        &mut snapshots,
+        true,
+        |profiles, _| {
+            let kind = profiles
+                .get_item(&uid)
+                .map_err(|_| format!("profiles.yaml has no entry \"{uid}\""))?
+                .itype
+                .clone();
+            if !matches!(kind.as_deref(), Some("remote" | "local")) {
+                return Err(format!("profile \"{uid}\" cannot be selected"));
+            }
+            let uid_key = uid.clone().into();
+            profiles.patch_current(Some(&uid_key));
+            Ok(())
+        },
+    )
+    .await?;
+    Ok(generated.expect("a runtime-affecting transaction renders"))
+}
+
+/// Deletes a local/remote profile, its body and any companion items its options
+/// point at (`IProfiles::plan_delete_item`). Deleting the current profile promotes
+/// the next one and re-renders; other deletions only update the index.
+pub async fn delete_uid(store: &Config, uid: String) -> Result<ProfileSummary, String> {
+    let snapshot = store.profiles_snapshot();
+    let kind = snapshot
+        .get_item(&uid)
+        .map_err(|_| format!("profiles.yaml has no entry \"{uid}\""))?
+        .itype
+        .clone();
+    if !matches!(kind.as_deref(), Some("remote" | "local")) {
+        return Err(format!("profile \"{uid}\" cannot be deleted"));
+    }
+    let affects_runtime = snapshot.current.as_deref() == Some(uid.as_str());
+    let mut snapshots = Vec::new();
+    apply::commit_profiles(
+        store,
+        &mut snapshots,
+        affects_runtime,
+        |profiles, snapshots| {
+            let plan = profiles
+                .plan_delete_item(&uid)
+                .map_err(|_| format!("profiles.yaml has no entry \"{uid}\""))?;
+            for file in &plan.files {
+                let path = profile_path(store.paths(), file)?;
+                apply::capture(snapshots, &path)?;
+                match std::fs::remove_file(&path) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(format!("{}: {error}", path.display())),
+                }
+            }
+            Ok(())
+        },
+    )
+    .await?;
+    Ok(crate::render::summary_at(store))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ChainUids, current_body};
-    use crate::store::{Paths, ensure_defaults, io};
+    use super::{ChainUids, current_body, delete_uid, import_url, select_uid, update_uid};
+    use crate::store::{Config, Paths, ensure_defaults, io};
+    use clash_verge_profile::IProfiles;
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    const V1: &str = "# keep this comment
+proxies:
+  - name: one
+    type: ss
+    server: 127.0.0.1
+    port: 8388
+    cipher: aes-128-gcm
+    password: one
+proxy-groups:
+  - name: Group
+    type: select
+    proxies: [one]
+rules:
+  - MATCH,Group
+";
+
+    const V2: &str = "# updated
+proxies:
+  - name: one
+    type: ss
+    server: 127.0.0.1
+    port: 8388
+    cipher: aes-128-gcm
+    password: one
+  - name: two
+    type: ss
+    server: 127.0.0.1
+    port: 8389
+    cipher: aes-128-gcm
+    password: two
+proxy-groups:
+  - name: Group
+    type: select
+    proxies: [one, two]
+rules:
+  - MATCH,Group
+";
+
+    const HEADERS_V1: &str = "Content-Disposition: attachment; filename=\"Demo Subscription.yaml\"\r\n\
+Subscription-Userinfo: upload=1; download=2; total=3; expire=4\r\n\
+Profile-Update-Interval: 2\r\n\
+Profile-Web-Page-Url: https://example.com/\r\n";
+
+    const HEADERS_V2: &str = "Content-Disposition: attachment; filename=Changed.yaml\r\n\
+Subscription-Userinfo: upload=5; download=6; total=7; expire=8\r\n";
+
+    /// A tiny one-shot-per-response HTTP server on loopback: each connection is
+    /// answered with the next response in order (`docs/p3-plan.md` §1 acceptance).
+    async fn serve(
+        responses: Vec<(u16, &'static str, &'static str)>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a loopback listener");
+        let addr = listener.local_addr().expect("the listener's address");
+        let handle = tokio::spawn(async move {
+            for (status, headers, body) in responses {
+                let (mut socket, _) = listener.accept().await.expect("a connection");
+                let mut seen = Vec::new();
+                let mut chunk = [0u8; 512];
+                loop {
+                    let read = socket.read(&mut chunk).await.expect("the request reads");
+                    if read == 0 {
+                        break;
+                    }
+                    seen.extend_from_slice(&chunk[..read]);
+                    if seen.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                let reason = match status {
+                    200 => "OK",
+                    404 => "Not Found",
+                    500 => "Internal Server Error",
+                    _ => "Status",
+                };
+                let response = format!(
+                    "HTTP/1.1 {status} {reason}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("the response writes");
+                let _ = socket.shutdown().await;
+            }
+        });
+        (format!("http://{addr}/subscribe.yaml"), handle)
+    }
+
+    fn store_home() -> (tempfile::TempDir, Paths, Config) {
+        let tmp = tempfile::tempdir().expect("a temporary directory");
+        let paths = Paths::at(tmp.path());
+        ensure_defaults(&paths).expect("the first launch creates its files");
+        let store = Config::at(paths.clone());
+        (tmp, paths, store)
+    }
+
+    fn profile_files(paths: &Paths) -> Vec<String> {
+        let mut names: Vec<_> = std::fs::read_dir(&paths.profiles)
+            .expect("the profiles directory")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn runtime_proxy_names(paths: &Paths) -> Vec<String> {
+        let text = std::fs::read_to_string(&paths.runtime_config).expect("the runtime config");
+        let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).expect("YAML");
+        value
+            .get("proxies")
+            .and_then(|proxies| proxies.as_sequence())
+            .map(|proxies| {
+                proxies
+                    .iter()
+                    .filter_map(|proxy| {
+                        proxy
+                            .get("name")
+                            .and_then(|name| name.as_str())
+                            .map(str::to_owned)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    async fn imported_uid(store: &Config, url: String) -> String {
+        let summary = import_url(store, url).await.expect("the import succeeds");
+        summary.current.expect("a profile is current")
+    }
+
+    #[tokio::test]
+    async fn importing_a_subscription_stores_its_body_and_metadata() {
+        let (url, server) = serve(vec![(200, HEADERS_V1, V1)]).await;
+        let (_tmp, paths, store) = store_home();
+
+        let summary = import_url(&store, url.clone()).await.expect("the import");
+        server.await.expect("the server finishes");
+
+        let uid = summary.current.clone().expect("the first profile is current");
+        assert!(uid.starts_with('R') && uid.len() == 11, "{uid}");
+        let body = std::fs::read_to_string(paths.profiles.join(format!("{uid}.yaml")))
+            .expect("the stored body");
+        assert_eq!(body, V1, "the original text and comments are kept");
+
+        let profiles: IProfiles =
+            io::read_yaml(&paths.profiles_index()).expect("profiles.yaml parses");
+        let item = profiles.get_item(&uid).expect("the new entry");
+        assert_eq!(item.itype.as_deref(), Some("remote"));
+        assert_eq!(item.name.as_deref(), Some("Demo Subscription"));
+        assert_eq!(item.url.as_deref(), Some(url.as_str()));
+        let extra = item.extra.expect("subscription usage");
+        assert_eq!(
+            (extra.upload, extra.download, extra.total, extra.expire),
+            (1, 2, 3, 4)
+        );
+        assert!(item.updated.is_some_and(|updated| updated > 0));
+        let option = item.option.as_ref().expect("entry options");
+        assert_eq!(option.update_interval, Some(120));
+        assert_eq!(option.allow_auto_update, Some(true));
+        assert_eq!(item.home.as_deref(), Some("https://example.com/"));
+        assert_eq!(
+            runtime_proxy_names(&paths),
+            vec!["one".to_owned()],
+            "the first import renders the runtime config"
+        );
+        let listed = summary
+            .items
+            .iter()
+            .find(|entry| entry.uid == uid)
+            .expect("the summary lists the entry");
+        assert_eq!(listed.kind, "remote");
+        assert!(listed.extra.is_some());
+
+        let leftover: Vec<_> = profile_files(&paths)
+            .into_iter()
+            .filter(|name| name.contains(".tmp-"))
+            .collect();
+        assert!(leftover.is_empty(), "no temporary files: {leftover:?}");
+    }
+
+    #[tokio::test]
+    async fn a_refused_or_unrelated_subscription_leaves_the_store_untouched() {
+        let (url, server) = serve(vec![(404, "", "not found"), (200, "", "hello: world\n")]).await;
+        let (_tmp, paths, store) = store_home();
+        let before_index = std::fs::read_to_string(paths.profiles_index()).expect("the index");
+        let before_files = profile_files(&paths);
+
+        let error = import_url(&store, url.clone())
+            .await
+            .expect_err("a 404 is rejected");
+        assert!(error.contains("status 404"), "{error}");
+
+        let error = import_url(&store, url)
+            .await
+            .expect_err("a document without proxies is rejected");
+        assert!(error.contains("proxies"), "{error}");
+        server.await.expect("the server finishes");
+
+        assert_eq!(
+            std::fs::read_to_string(paths.profiles_index()).expect("the index"),
+            before_index,
+            "profiles.yaml is unchanged"
+        );
+        assert_eq!(profile_files(&paths), before_files, "no body is left behind");
+        assert!(
+            !paths.runtime_config.exists(),
+            "no render is written when the import fails"
+        );
+    }
+
+    #[tokio::test]
+    async fn updating_replaces_the_body_and_runtime_config_and_a_failed_update_keeps_the_old_one() {
+        let (url, server) = serve(vec![
+            (200, HEADERS_V1, V1),
+            (200, HEADERS_V2, V2),
+            (500, "", "boom"),
+        ])
+        .await;
+        let (_tmp, paths, store) = store_home();
+        let uid = imported_uid(&store, url).await;
+        assert_eq!(runtime_proxy_names(&paths), vec!["one".to_owned()]);
+
+        let summary = update_uid(&store, uid.clone())
+            .await
+            .expect("the update succeeds");
+        assert_eq!(summary.current.as_deref(), Some(uid.as_str()));
+        let body = std::fs::read_to_string(paths.profiles.join(format!("{uid}.yaml")))
+            .expect("the updated body");
+        assert_eq!(body, V2);
+        assert_eq!(runtime_proxy_names(&paths), vec!["one".to_owned(), "two".to_owned()]);
+
+        let profiles: IProfiles =
+            io::read_yaml(&paths.profiles_index()).expect("profiles.yaml parses");
+        let item = profiles.get_item(&uid).expect("the entry stayed");
+        assert_eq!(item.name.as_deref(), Some("Demo Subscription"), "the name is kept");
+        assert_eq!(profiles.current.as_deref(), Some(uid.as_str()), "the selection is kept");
+        let extra = item.extra.expect("the refreshed usage");
+        assert_eq!(
+            (extra.upload, extra.download, extra.total, extra.expire),
+            (5, 6, 7, 8)
+        );
+
+        let before_body = std::fs::read_to_string(paths.profiles.join(format!("{uid}.yaml")))
+            .expect("the body");
+        let before_index = std::fs::read_to_string(paths.profiles_index()).expect("the index");
+        let before_runtime =
+            std::fs::read_to_string(&paths.runtime_config).expect("the runtime config");
+        let error = update_uid(&store, uid.clone())
+            .await
+            .expect_err("a 500 rejects the update");
+        server.await.expect("the server finishes");
+        assert!(error.contains("status 500"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(paths.profiles.join(format!("{uid}.yaml")))
+                .expect("the body"),
+            before_body,
+            "a failed update leaves the old body"
+        );
+        assert_eq!(
+            std::fs::read_to_string(paths.profiles_index()).expect("the index"),
+            before_index
+        );
+        assert_eq!(
+            std::fs::read_to_string(&paths.runtime_config).expect("the runtime config"),
+            before_runtime
+        );
+    }
+
+    #[tokio::test]
+    async fn selecting_a_broken_profile_rolls_back_the_index_and_runtime_config() {
+        let (url_a, server_a) = serve(vec![(200, "", V1)]).await;
+        let (url_b, server_b) = serve(vec![(200, "", V2)]).await;
+        let (_tmp, paths, store) = store_home();
+
+        let uid_a = imported_uid(&store, url_a).await;
+        let summary_b = import_url(&store, url_b).await.expect("the second import");
+        server_a.await.expect("server a");
+        server_b.await.expect("server b");
+        let uid_b = summary_b
+            .items
+            .iter()
+            .find(|entry| entry.kind == "remote" && entry.uid != uid_a)
+            .expect("the second entry")
+            .uid
+            .clone();
+        assert_eq!(
+            store.profiles_snapshot().current.as_deref(),
+            Some(uid_a.as_str()),
+            "importing a second profile keeps the first current"
+        );
+
+        select_uid(&store, uid_b.clone())
+            .await
+            .expect("selecting the second profile");
+        assert_eq!(
+            store.profiles_snapshot().current.as_deref(),
+            Some(uid_b.as_str())
+        );
+        assert_eq!(
+            runtime_proxy_names(&paths),
+            vec!["one".to_owned(), "two".to_owned()]
+        );
+
+        std::fs::write(paths.profiles.join(format!("{uid_a}.yaml")), "proxies: [\n")
+            .expect("a broken profile body");
+        let before_index = std::fs::read_to_string(paths.profiles_index()).expect("the index");
+        let before_runtime =
+            std::fs::read_to_string(&paths.runtime_config).expect("the runtime config");
+
+        let error = select_uid(&store, uid_a)
+            .await
+            .expect_err("the broken profile does not render");
+        assert!(error.contains("rendering the profile"), "{error}");
+        assert_eq!(
+            store.profiles_snapshot().current.as_deref(),
+            Some(uid_b.as_str()),
+            "the previous selection stays in memory"
+        );
+        assert_eq!(
+            std::fs::read_to_string(paths.profiles_index()).expect("the index"),
+            before_index,
+            "profiles.yaml is restored"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&paths.runtime_config).expect("the runtime config"),
+            before_runtime,
+            "clash-verge.yaml is restored"
+        );
+    }
+
+    #[tokio::test]
+    async fn deleting_profiles_removes_files_and_promotes_the_next_current() {
+        let (url_a, server_a) = serve(vec![(200, "", V1)]).await;
+        let (url_b, server_b) = serve(vec![(200, "", V2)]).await;
+        let (_tmp, paths, store) = store_home();
+        let uid_a = imported_uid(&store, url_a).await;
+        let summary_b = import_url(&store, url_b).await.expect("the second import");
+        server_a.await.expect("server a");
+        server_b.await.expect("server b");
+        let uid_b = summary_b
+            .items
+            .iter()
+            .find(|entry| entry.kind == "remote" && entry.uid != uid_a)
+            .expect("the second entry")
+            .uid
+            .clone();
+
+        delete_uid(&store, uid_b.clone()).await.expect("delete second");
+        assert!(!paths.profiles.join(format!("{uid_b}.yaml")).exists());
+        assert_eq!(
+            store.profiles_snapshot().current.as_deref(),
+            Some(uid_a.as_str()),
+            "deleting a non-current entry keeps the selection"
+        );
+
+        delete_uid(&store, uid_a.clone()).await.expect("delete current");
+        assert!(!paths.profiles.join(format!("{uid_a}.yaml")).exists());
+        assert_eq!(store.profiles_snapshot().current, None);
+        let runtime = std::fs::read_to_string(&paths.runtime_config).expect("the runtime config");
+        assert!(!runtime.contains("name: one"), "the deleted profile is gone from the config");
+        assert!(delete_uid(&store, "Merge".into()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_missing_system_trust_store_reports_a_readable_certificate_error() {
+        let _guard = crate::env_lock();
+        let empty_dir = tempfile::tempdir().expect("an empty directory");
+        let empty_file = tempfile::NamedTempFile::new().expect("an empty file");
+        let previous = (
+            std::env::var_os("SSL_CERT_FILE"),
+            std::env::var_os("SSL_CERT_DIR"),
+        );
+        unsafe {
+            std::env::set_var("SSL_CERT_FILE", empty_file.path());
+            std::env::set_var("SSL_CERT_DIR", empty_dir.path());
+        }
+        let result = crate::store::subscription::fetch("https://example.invalid/sub.yaml", None).await;
+        unsafe {
+            match previous.0 {
+                Some(value) => std::env::set_var("SSL_CERT_FILE", value),
+                None => std::env::remove_var("SSL_CERT_FILE"),
+            }
+            match previous.1 {
+                Some(value) => std::env::set_var("SSL_CERT_DIR", value),
+                None => std::env::remove_var("SSL_CERT_DIR"),
+            }
+        }
+        let error = result.expect_err("no trust store means no HTTPS client");
+        assert!(
+            error.contains("certificate store"),
+            "the message says why: {error}"
+        );
+    }
 
     /// A store's files, as the first launch leaves them.
     fn home(tmp: &std::path::Path) -> Paths {

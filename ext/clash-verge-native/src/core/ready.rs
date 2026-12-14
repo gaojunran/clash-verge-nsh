@@ -78,12 +78,6 @@ async fn version(client: &reqwest::Client) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
-    /// `SSL_CERT_FILE` and `SSL_CERT_DIR` are process-wide, so tests that set them must not
-    /// run beside each other.
-    static ENV: Mutex<()> = Mutex::new(());
-
     /// The client that talks to the core has to build where the machine has no trust store:
     /// `reqwest` builds its TLS configuration eagerly and refuses with `No CA certificates
     /// were loaded from the system`, and the core — plain HTTP over a unix socket, no
@@ -94,7 +88,7 @@ mod tests {
     /// when it is set: emptying only the file still leaves the real bundle behind it.
     #[test]
     fn the_core_client_builds_without_a_system_trust_store() {
-        let _guard = ENV.lock().unwrap_or_else(|poison| poison.into_inner());
+        let _guard = crate::env_lock();
         let empty_dir = tempfile::tempdir().expect("an empty directory");
         let empty_file = tempfile::NamedTempFile::new().expect("an empty file");
         let previous = (

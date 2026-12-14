@@ -4,7 +4,7 @@
 import { Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "nsh/i18n";
-import { Native } from "clash-verge-native";
+import type { Native } from "clash-verge-native";
 import cloudUpload from "../../assets/icons/ui/cloud-upload-outline.svg";
 import profilesIcon from "../../assets/icons/nav/profiles.svg";
 import { Card } from "../components/Card";
@@ -18,10 +18,13 @@ function formatTime(unixSeconds: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function HomeProfileCard(props: { onOpenProfiles: () => void }) {
-  const summary = Native.profileSummary();
-  const current = () =>
-    summary.items.find((item) => item.uid === summary.current) ?? null;
+type Summary = ReturnType<typeof Native.profileSummary>;
+
+export function HomeProfileCard(props: { summary: () => Summary; onOpenProfiles: () => void }) {
+  const current = () => {
+    const summary = props.summary();
+    return summary.items.find((item) => item.uid === summary.current) ?? null;
+  };
   const name = () => {
     const item = current();
     return item ? item.name || item.uid : t("profiles.page.title");

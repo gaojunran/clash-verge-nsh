@@ -155,6 +155,31 @@ impl Native {
         render::summary()
     }
 
+    /// Downloads a subscription URL, stores it under `profiles/`, adds it to
+    /// `profiles.yaml` and resolves with the updated summary. The first profile
+    /// becomes current, so it is rendered and a running core is reloaded.
+    pub async fn import_profile(url: String) -> Result<render::ProfileSummary, String> {
+        store::import_profile(url).await
+    }
+
+    /// Re-downloads a remote profile and replaces its body while keeping its uid,
+    /// name and selection. When it is current, renders and reloads a running core.
+    pub async fn update_profile(uid: String) -> Result<render::ProfileSummary, String> {
+        store::update_profile(uid).await
+    }
+
+    /// Makes `uid` the current profile, renders `clash-verge.yaml` and reloads a
+    /// running core; a failed render puts the previous profile back.
+    pub async fn select_profile(uid: String) -> Result<render::Generated, String> {
+        store::select_profile(uid).await
+    }
+
+    /// Removes a local/remote profile and its files; deleting the current profile
+    /// promotes the next one and re-renders.
+    pub async fn delete_profile(uid: String) -> Result<render::ProfileSummary, String> {
+        store::delete_profile(uid).await
+    }
+
     /// `GET /version`: the version of the core the app runs, which is what the home
     /// page's clash-info card shows. Rejects when the core is not running.
     pub async fn mihomo_version() -> Result<api::ApiVersion, String> {
@@ -215,6 +240,14 @@ impl Native {
     pub async fn memory() -> Signal<api::Memory> {
         api::memory().await
     }
+}
+
+/// `SSL_CERT_FILE` and `SSL_CERT_DIR` are process-wide; tests that redirect them
+/// take this lock so they never run beside each other.
+#[cfg(test)]
+pub(crate) fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ENV.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
 /// What the TSX imports from `clash-verge-native`.

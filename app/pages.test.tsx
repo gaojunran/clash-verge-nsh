@@ -431,6 +431,161 @@ test("the profiles page lists subscriptions and generates and reloads the runtim
   expect(calls).toEqual(["generate", "reload", "generate"]);
 });
 
+test("the profiles page imports a subscription from a URL and shows the selected card", async () => {
+  const imported: string[] = [];
+  const next = {
+    current: "Rimported",
+    items: [
+      { uid: "Merge", name: "", type: "merge", updated: null },
+      { uid: "Script", name: "", type: "script", updated: null },
+      {
+        uid: "Rimported",
+        name: "Imported Subscription",
+        type: "remote",
+        updated: 1797244232,
+        url: "http://127.0.0.1:9000/sub.yaml",
+        extra: { upload: 1, download: 1073741824, total: 10737418240, expire: 1800000000 },
+      },
+    ],
+    chain: { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" },
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.profileSummary": {
+        current: null,
+        items: [],
+        chain: { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" },
+      },
+      "Native.importProfile": async (url: string) => {
+        imported.push(url);
+        return next;
+      },
+    }),
+  });
+
+  await app.press("id:route-profiles");
+  await app.waitFor("text:No subscriptions yet");
+  await app.press("id:profiles-import");
+  await app.waitFor("id:profile-import-url");
+  await app.type("id:profile-import-url", "http://127.0.0.1:9000/sub.yaml");
+  await app.press("id:profile-import-submit");
+  await app.waitFor("id:profile-Rimported");
+
+  expect(imported).toEqual(["http://127.0.0.1:9000/sub.yaml"]);
+  expect(app.texts()).toContain("Imported Subscription");
+  expect(app.texts()).toContain("1.00 GB / 10.00 GB");
+  expect(app.shows("id:profile-Rimported >> id:profile-generate")).toBe(true);
+  expect(app.shows("id:profile-refresh-Rimported")).toBe(true);
+  expect(app.shows("id:profile-import-url")).toBe(false);
+});
+
+test("the profiles page shows an import error in the dialog and keeps it open", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.profileSummary": {
+        current: null,
+        items: [],
+        chain: { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" },
+      },
+      "Native.importProfile": async () => {
+        throw new Error("failed to fetch subscription with status 404 Not Found");
+      },
+    }),
+  });
+
+  await app.press("id:route-profiles");
+  await app.press("id:profiles-import");
+  await app.waitFor("id:profile-import-url");
+  await app.type("id:profile-import-url", "http://127.0.0.1:9000/missing.yaml");
+  await app.press("id:profile-import-submit");
+  await app.waitFor("id:profile-import-error");
+
+  expect(
+    app.texts().some((text) => text.includes("failed to fetch subscription with status 404 Not Found")),
+  ).toBe(true);
+  expect(app.shows("id:profile-import-url")).toBe(true);
+});
+
+test("the profiles page selects, updates and deletes cards through the native module", async () => {
+  const selected: string[] = [];
+  const updated: string[] = [];
+  const deleted: string[] = [];
+  const dialogs: { title?: string | null; message?: string | null }[] = [];
+  const summary = {
+    current: "demo",
+    items: [
+      { uid: "Merge", name: "", type: "merge", updated: null },
+      { uid: "Script", name: "", type: "script", updated: null },
+      { uid: "demo", name: "Demo Subscription", type: "remote", updated: 1797244232 },
+      { uid: "other", name: "Other Subscription", type: "remote", updated: 1797244000 },
+    ],
+    chain: { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" },
+  };
+  const refreshed = {
+    ...summary,
+    items: summary.items.map((item) =>
+      item.uid === "demo"
+        ? {
+            ...item,
+            updated: 1797249999,
+            extra: { upload: 0, download: 1073741824, total: 10737418240, expire: 1800000000 },
+          }
+        : item,
+    ),
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.profileSummary": summary,
+      "Native.generateConfig": async () => ({
+        path: "/home/demo/clash-verge.yaml",
+        keys: ["proxies", "rules"],
+        logs: {},
+      }),
+      "Native.selectProfile": async (uid: string) => {
+        selected.push(uid);
+        return { path: "/home/demo/clash-verge.yaml", keys: ["proxies"], logs: {} };
+      },
+      "Native.updateProfile": async (uid: string) => {
+        updated.push(uid);
+        return refreshed;
+      },
+      "Native.deleteProfile": async (uid: string) => {
+        deleted.push(uid);
+        return { ...summary, items: summary.items.filter((item) => item.uid !== uid) };
+      },
+    }),
+  });
+
+  await app.press("id:route-profiles");
+  await app.waitFor("id:profile-demo");
+  await app.waitFor("text:Configuration generated");
+
+  // Pressing the refresh button updates its card without selecting the card under it.
+  await app.press("id:profile-refresh-demo");
+  await app.waitUntil(() => app.texts().includes("1.00 GB / 10.00 GB"));
+  expect(updated).toEqual(["demo"]);
+  expect(selected).toEqual([]);
+
+  // Pressing an unselected card selects it and moves the selected marker with it.
+  await app.press("id:profile-other");
+  await app.waitUntil(() => selected.length === 1);
+  expect(selected).toEqual(["other"]);
+  expect(app.shows("id:profile-other >> id:profile-generate")).toBe(true);
+
+  await app.onDialog((dialog) => {
+    dialogs.push(dialog);
+    return dialog.buttons.includes("Delete") ? "Delete" : null;
+  });
+  await app.press("id:profile-delete-demo");
+  await app.waitUntil(() => deleted.length === 1);
+  expect(deleted).toEqual(["demo"]);
+  expect(dialogs.length).toBe(1);
+  expect(app.shows("id:profile-demo")).toBe(false);
+});
+
 test("the logs page filters, copies, pauses and clears the local view", async () => {
   const LOG_LINES = [
     'time="2026-12-14T10:00:00Z" level=info msg="core started"',

@@ -66,6 +66,8 @@ clash-verge-subscription.workspace = true
 clash-verge-task.workspace = true
 clash_verge_service_ipc.workspace = true
 sysproxy.workspace = true
+# `decode_subscription` takes a `&url::Url`; the crate was only a transitive dep before P3.
+url = "2"
 # The store's cross-layer write lock, and the core as a child process (P2-C).
 tokio = { version = "1.54", features = ["sync", "process", "time", "io-util", "rt"] }
 # P2-C0: the downloader talks HTTPS to GitHub and unpacks what it serves; P2-D's
@@ -98,7 +100,7 @@ tristr = { git = "https://github.com/Tunglies/tristr", rev = "d849e5cff47a570849
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1.54", features = ["sync", "rt", "macros", "process", "time", "io-util"] }
+tokio = { version = "1.54", features = ["sync", "rt", "macros", "process", "time", "io-util", "net"] }
 
 # P1 links the whole upstream crate set so the git rev is proven to resolve in
 # one place; only `clash-verge-i18n` answers a call until P2's runtime uses the

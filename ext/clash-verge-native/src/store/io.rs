@@ -58,9 +58,13 @@ pub fn save_yaml_str(path: &Path, yaml: &str, header: Option<&str>) -> Result<()
         payload.push_str("\n\n");
     }
     payload.push_str(yaml);
+    save_bytes(path, payload.as_bytes())
+}
 
+/// Replaces a file with the exact bytes given, keeping its permissions.
+pub fn save_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let (temporary, file) = create_temporary(path)?;
-    match write_and_replace(&temporary, file, path, &payload) {
+    match write_and_replace(&temporary, file, path, bytes) {
         Ok(()) => Ok(()),
         Err(error) => {
             let _ = fs::remove_file(&temporary);
@@ -90,9 +94,9 @@ fn write_and_replace(
     temporary: &Path,
     mut file: fs::File,
     path: &Path,
-    payload: &str,
+    payload: &[u8],
 ) -> Result<(), String> {
-    file.write_all(payload.as_bytes())
+    file.write_all(payload)
         .and_then(|()| file.flush())
         .map_err(|error| format!("{}: {error}", temporary.display()))?;
     drop(file);

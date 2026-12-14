@@ -9,6 +9,9 @@
 //! P2-A writes `verge.yaml` only; `profiles.yaml` and the rendered config are read
 //! here, and their layers exist for P2-B onwards.
 
+// The shared save → render → hot-reload transaction (`docs/p3-plan.md` §0.1-1).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod apply;
 pub mod clash;
 pub mod dirs;
 pub mod io;
@@ -16,6 +19,9 @@ pub mod io;
 // target does not build (`docs/p2-runtime.md` §1.6).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod profiles;
+// Downloads and decodes subscriptions; needs `reqwest` and `url`, native only.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod subscription;
 pub mod verge;
 
 use clash::IClashTemp;
@@ -104,12 +110,28 @@ mod web {
     pub async fn reload() -> Result<(), String> {
         Err(NO_FILES.into())
     }
+
+    pub async fn import_profile(_url: String) -> Result<crate::render::ProfileSummary, String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn update_profile(_uid: String) -> Result<crate::render::ProfileSummary, String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn select_profile(_uid: String) -> Result<crate::render::Generated, String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn delete_profile(_uid: String) -> Result<crate::render::ProfileSummary, String> {
+        Err(NO_FILES.into())
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{
-    Config, IRuntime, app_info, config, core_name, lock_write, patch_verge, paths, reload,
-    verge_json,
+    Config, IRuntime, app_info, config, core_name, delete_profile, import_profile, lock_write,
+    patch_verge, paths, reload, select_profile, update_profile, verge_json,
 };
 /// The other layers' tests build a home with it; the store's own call it directly.
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -118,7 +140,10 @@ pub use native::{ensure_defaults, install_for_tests};
 // The web core answers without them (`docs/p2-runtime.md` R1); the two targets keep the
 // same store surface (`§1.6`).
 #[allow(unused_imports)]
-pub use web::{app_info, core_name, patch_verge, paths, reload, verge_json};
+pub use web::{
+    app_info, core_name, delete_profile, import_profile, patch_verge, paths, reload,
+    select_profile, update_profile, verge_json,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
@@ -133,7 +158,7 @@ mod native {
 
     use super::{
         AppInfo, CLASH_HEADER, IClashTemp, IVerge, MERGE_UID, PROFILES_HEADER, Paths, SCRIPT_UID,
-        VERGE_HEADER, io,
+        VERGE_HEADER, io, profiles,
     };
 
     /// What rendering a profile produced (`src-tauri/src/config/runtime.rs:6`).
@@ -202,6 +227,10 @@ mod native {
             self.runtime_config.clone()
         }
 
+        pub fn profiles(&self) -> Draft<IProfiles> {
+            self.profiles_config.clone()
+        }
+
         pub fn clash_snapshot(&self) -> IClashTemp {
             (**self.clash_config.latest_arc()).clone()
         }
@@ -212,6 +241,17 @@ mod native {
 
         pub fn profiles_snapshot(&self) -> IProfiles {
             (**self.profiles_config.latest_arc()).clone()
+        }
+
+        pub fn runtime_snapshot(&self) -> IRuntime {
+            (**self.runtime_config.latest_arc()).clone()
+        }
+
+        /// Puts both layers back to what they held before a failed transaction.
+        pub fn reset_layers(&self, profiles: IProfiles, runtime: IRuntime) {
+            self.profiles_config.edit_draft(|draft| *draft = profiles);
+            self.profiles_config.apply();
+            self.replace_runtime(runtime);
         }
 
         /// Replaces the runtime layer with what a render produced. Its drafts are
@@ -412,6 +452,22 @@ mod native {
     pub async fn reload() -> Result<(), String> {
         let _write = CONFIG_WRITE_LOCK.lock().await;
         config().reload()
+    }
+
+    pub async fn import_profile(url: String) -> Result<crate::render::ProfileSummary, String> {
+        profiles::import_url(config(), url).await
+    }
+
+    pub async fn update_profile(uid: String) -> Result<crate::render::ProfileSummary, String> {
+        profiles::update_uid(config(), uid).await
+    }
+
+    pub async fn select_profile(uid: String) -> Result<crate::render::Generated, String> {
+        profiles::select_uid(config(), uid).await
+    }
+
+    pub async fn delete_profile(uid: String) -> Result<crate::render::ProfileSummary, String> {
+        profiles::delete_uid(config(), uid).await
     }
 
     fn text(path: &std::path::Path) -> String {

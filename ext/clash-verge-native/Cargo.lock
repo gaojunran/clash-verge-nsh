@@ -648,6 +648,7 @@ dependencies = [
  "tokio-tungstenite",
  "tristr",
  "ts-rs",
+ "url",
  "uuid",
  "zip",
 ]

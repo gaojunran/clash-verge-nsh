@@ -54,6 +54,19 @@ pub struct ProfileEntry {
     pub kind: String,
     /// Unix seconds of the last write, when the file says.
     pub updated: Option<usize>,
+    /// A remote entry's subscription URL.
+    pub url: Option<String>,
+    /// A remote entry's traffic usage, when the response sent `subscription-userinfo`.
+    pub extra: Option<ProfileUsage>,
+}
+
+/// Subscription traffic usage (`clash_verge_profile::PrfExtra`).
+#[derive(Debug, Clone, Copy, Default, JsObject)]
+pub struct ProfileUsage {
+    pub upload: u64,
+    pub download: u64,
+    pub total: u64,
+    pub expire: u64,
 }
 
 /// The uids the renderer reads for the current profile, with upstream's
@@ -94,6 +107,8 @@ pub use web::{generate, summary};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{generate, summary};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::{render_current, summary_at};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod chain;
@@ -125,7 +140,7 @@ mod native {
         summary_at(crate::store::config())
     }
 
-    pub(super) fn summary_at(store: &Config) -> ProfileSummary {
+    pub(crate) fn summary_at(store: &Config) -> ProfileSummary {
         let profiles = store.profiles_snapshot();
         let items = profiles
             .items
@@ -137,6 +152,13 @@ mod native {
                 name: item.name.as_deref().unwrap_or_default().to_owned(),
                 kind: item.itype.as_deref().unwrap_or_default().to_owned(),
                 updated: item.updated,
+                url: item.url.as_deref().map(str::to_owned),
+                extra: item.extra.map(|extra| super::ProfileUsage {
+                    upload: extra.upload,
+                    download: extra.download,
+                    total: extra.total,
+                    expire: extra.expire,
+                }),
             })
             .collect();
         let current = profiles.current.as_deref().map(str::to_owned);
@@ -168,7 +190,13 @@ mod native {
         store
             .reload()
             .map_err(|error| format!("reading the config store: {error}"))?;
+        render_current(store).await
+    }
 
+    /// Renders from the store's current layers without re-reading the files: the
+    /// shared apply pipeline calls this while its profiles draft is uncommitted
+    /// (and already holds the write lock).
+    pub(crate) async fn render_current(store: &Config) -> Result<Generated, String> {
         let profiles = store.profiles_snapshot();
         let (mut rendered, keys, logs) = render_runtime_config(store, &profiles)
             .await

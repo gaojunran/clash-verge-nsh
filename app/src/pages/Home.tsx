@@ -24,10 +24,13 @@ export function HomePage(props: { onOpenProfiles: () => void }) {
   const configs = signal<Configs | null>(null);
   const view = signal<ProxyView | null>(null);
   const status = signal<Status>(Native.coreStatus());
+  const profiles = signal(Native.profileSummary());
   const failure = signal("");
   const busy = signal(false);
 
   const load = async () => {
+    // profiles.yaml can change on the profiles page while this page is mounted.
+    profiles.set(Native.profileSummary());
     try {
       const [reported, settings, raw] = await Promise.all([
         Native.mihomoVersion(),
@@ -120,7 +123,7 @@ export function HomePage(props: { onOpenProfiles: () => void }) {
   return (
     <View class="grid grid-cols-12 gap-3">
       <View class="col-span-6">
-        <HomeProfileCard onOpenProfiles={props.onOpenProfiles} />
+        <HomeProfileCard summary={profiles} onOpenProfiles={props.onOpenProfiles} />
       </View>
       <View class="col-span-6">
         <CurrentProxyCard
