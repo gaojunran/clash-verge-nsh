@@ -11,15 +11,17 @@ REST API 和 WebSocket；这个模块是它在 Rust 侧的客户端，TSX 只经
 | 文件 | 内容 |
 |---|---|
 | `mihomo/` | `tauri-plugin-mihomo` 0.7.1（commit `7e4fa86`）的 `mihomo.rs` / `models.rs` / `stream.rs` / `error.rs` 分叉，保留 GPL-3.0 头。改动只有三处：去掉 Tauri（`InvokeResponseBody`、`tauri::async_runtime`）、WebSocket 回调改成 `Fn(&str)`、`build_client` 不加载任何 CA（见下）。 |
-| `api/mod.rs` | TSX 看到的类型（`ApiVersion` / `ApiConfigs` / `Traffic` / `Memory` / `ConnectionRow` / `ConnectionsSnapshot`）与两套实现的 `cfg` 分派。 |
-| `api/endpoints.rs` | 一次请求一个函数：`version` / `configs` / `proxy_view` / `rules` / `delay` / `select` / `patch_config` / `close_connection` / `close_all_connections`。 |
+| `api/mod.rs` | TSX 看到的类型（`ApiVersion` / `ApiConfigs` / `Traffic` / `Memory` / `ConnectionRow` / `ConnectionsSnapshot` / `NodeDelay` / `SiteTestResult`）与两套实现的 `cfg` 分派。 |
+| `api/endpoints.rs` | 一次请求一个函数：`version` / `configs` / `proxy_view` / `rules` / `delay` / `select` / `patch_config` / `close_connection` / `close_all_connections`；`load_view` 与 `measure`/`latency_settings` 供测试页复用。 |
+| `api/test.rs` | 测试页后端（`docs/tests.md`）：经混合端口的网站连通性探测（静态 webpki 根 TLS）与按组/全部节点并发延迟测量。 |
 | `api/view.rs` | `GET /proxies` + `GET /providers/proxies` 组装成上游的 `clash_verge_proxy_view::ProxyViewV1`，从 `src-tauri/src/feat/proxy_view.rs:14` 与 `feat/proxy_view/groups.rs` 抄来：同名节点归属哪个 provider、组的顺序、`use` 的作用域都在那里判断，重写一遍会让两个客户端对同一个内核显示不同的列表。 |
 | `api/streams.rs` | 三条推送流：流量（`ws /traffic`）、内存（`ws /memory`）与连接（`ws /connections`，一条 socket 同时喂完整快照和连接数两个 `Signal`），写进 `Signal`。 |
 | `api/web.rs` | web target 的替身：签名相同，返回空数据或"没有 socket"的一句话，页面因此仍能渲染骨架（`docs/p2-runtime.md` R1）。 |
 
 `lib.rs` 里只有一行一个的委托：`mihomo_version` / `mihomo_configs` / `proxy_view` /
-`mihomo_rules` / `mihomo_delay` / `mihomo_select` / `mihomo_patch_config` / `traffic` /
-`memory` / `connections_count` / `connections` / `close_connection` / `close_all_connections`。
+`mihomo_rules` / `mihomo_delay` / `delay_nodes` / `test_delay` / `mihomo_select` /
+`mihomo_patch_config` / `traffic` / `memory` / `connections_count` / `connections` /
+`close_connection` / `close_all_connections`。
 
 ## 为什么客户端不加载 CA
 

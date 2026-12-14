@@ -104,10 +104,39 @@ pub struct ConnectionsSnapshot {
     pub active: Vec<ConnectionRow>,
 }
 
+/// One node's latency as the tests page draws it: the view's display name, the
+/// core call target (a provider's node has its own path) and the delay in
+/// milliseconds (`0`: mihomo timed out).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, JsObject)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeDelay {
+    pub name: String,
+    pub proxy_name: String,
+    pub provider: String,
+    pub delay: u32,
+    /// Why no number came back; empty when the core answered.
+    pub error: String,
+}
+
+/// The outcome of one website connectivity test through the core's mixed port.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, JsObject)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteTestResult {
+    pub url: String,
+    /// HTTP status code; `0` when the probe failed before a reply.
+    pub status: u16,
+    /// Milliseconds from dialling to the status line (or the failure).
+    pub delay_ms: u32,
+    /// The failure sentence, empty when a status came back.
+    pub error: String,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod endpoints;
 #[cfg(not(target_arch = "wasm32"))]
 mod streams;
+#[cfg(not(target_arch = "wasm32"))]
+mod test;
 #[cfg(not(target_arch = "wasm32"))]
 mod view;
 #[cfg(target_arch = "wasm32")]
@@ -120,8 +149,10 @@ pub use endpoints::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use streams::{connections, connections_count, memory, traffic};
+#[cfg(not(target_arch = "wasm32"))]
+pub use test::{delay_nodes, test_delay};
 #[cfg(target_arch = "wasm32")]
 pub use web::{
     close_all_connections, close_connection, configs, connections, connections_count, delay,
-    memory, patch_config, proxy_view, rules, select, traffic, version,
+    delay_nodes, memory, patch_config, proxy_view, rules, select, test_delay, traffic, version,
 };

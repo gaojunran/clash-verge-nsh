@@ -280,15 +280,107 @@ const FILTERED_VIEW = {
   },
 };
 
-test("unbuilt pages explain what they will do rather than showing development notes", async () => {
+const RUNNING_CORE = { mode: "sidecar", pid: 4242, since: 1797240000, version: "v1.19.35", lastError: "" };
+
+test("the tests page draws latencies and websites and runs single and batch tests", async () => {
+  const delayCalls: [string, string][] = [];
+  const groupCalls: string[] = [];
+  const siteCalls: string[] = [];
   const app = await open("./App.tsx", {
     ...DESKTOP,
-    modules: modules({}),
+    modules: modules({
+      "Native.coreStatus": RUNNING_CORE,
+      "Native.verge": JSON.stringify({
+        start_page: "/",
+        test_list: [
+          { uid: "apple", name: "Apple", url: "https://www.apple.com" },
+          { uid: "github", name: "GitHub", url: "https://www.github.com" },
+        ],
+      }),
+      "Native.proxyView": async () => JSON.stringify(VIEW),
+      "Native.mihomoDelay": async (name: string, provider: string) => {
+        delayCalls.push([name, provider]);
+        return 88;
+      },
+      "Native.delayNodes": async (group: string) => {
+        groupCalls.push(group);
+        return [
+          { name: "node-a", proxyName: "node-a", provider: "", delay: 11, error: "" },
+          { name: "node-b", proxyName: "node-b", provider: "", delay: 0, error: "" },
+        ];
+      },
+      "Native.testDelay": async (url: string) => {
+        siteCalls.push(url);
+        return url.includes("apple")
+          ? { url, status: 200, delayMs: 123, error: "" }
+          : { url, status: 0, delayMs: 10000, error: "timed out after 10s" };
+      },
+    }),
   });
 
   await app.press("id:route-unlock");
-  await app.waitFor("text:Check and configure streaming service unlocking.");
-  expect(app.texts().join(" ")).not.toMatch(/placeholder in/i);
+  await app.waitFor("id:tests-page");
+  await app.waitFor("id:tests-node-r-a");
+  expect(app.texts()).toContain("Test");
+  expect(app.texts()).toContain("Test All");
+  expect(app.texts()).toContain("Node Latency");
+  expect(app.texts()).toContain("Website Tests");
+  expect(app.texts()).toContain("node-a");
+  expect(app.texts()).toContain("42");
+  expect(app.texts()).toContain("Apple");
+  expect(app.texts()).toContain("https://www.apple.com");
+  expect(app.texts()).toContain("GitHub");
+  expect(app.texts()).toContain("Not tested");
+
+  await app.press("id:tests-node-delay-r-a");
+  await app.waitUntil(() => delayCalls.length === 1);
+  expect(delayCalls).toEqual([["node-a", ""]]);
+  await app.waitFor("text:88");
+
+  await app.press("id:tests-site-test-apple");
+  await app.waitUntil(() => siteCalls.length === 1);
+  expect(siteCalls).toEqual(["https://www.apple.com"]);
+  await app.waitFor("text:123 ms");
+  expect(app.texts()).toContain("200");
+
+  await app.press("id:tests-all");
+  await app.waitUntil(() => groupCalls.length === 1 && siteCalls.length === 3);
+  expect(groupCalls).toEqual([""]);
+  expect(siteCalls).toEqual([
+    "https://www.apple.com",
+    "https://www.apple.com",
+    "https://www.github.com",
+  ]);
+  await app.waitFor("text:11");
+  await app.waitFor("text:10000 ms");
+  expect(app.texts()).toContain("Timeout");
+});
+
+test("the tests page falls back to the four default sites and shows the empty state without a core", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.coreStatus": RUNNING_CORE,
+      "Native.proxyView": async () => JSON.stringify(VIEW),
+    }),
+  });
+  await app.press("id:route-unlock");
+  await app.waitFor("id:tests-site-apple");
+  expect(app.texts()).toContain("Apple");
+  expect(app.texts()).toContain("GitHub");
+  expect(app.texts()).toContain("Google");
+  expect(app.texts()).toContain("YouTube");
+  expect(app.texts()).toContain("https://www.youtube.com");
+
+  const stopped = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({}),
+  });
+  await stopped.press("id:route-unlock");
+  await stopped.waitFor("text:The core is not running");
+  expect(stopped.texts()).toContain("Start the core to test node latency and website connectivity.");
+  expect(stopped.shows("id:tests-all")).toBe(true);
+  expect(stopped.shows("id:tests-node-r-a")).toBe(false);
 });
 
 /** Two live connections in the shape the Rust snapshot accessor yields. */

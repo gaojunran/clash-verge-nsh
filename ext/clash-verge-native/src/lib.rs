@@ -225,6 +225,20 @@ impl Native {
         api::delay(name, provider).await
     }
 
+    /// Measures every unique node of `group` — or every visible group when
+    /// `group` is empty — concurrently, using `verge.yaml`'s latency test URL
+    /// and timeout. Resolves with each node's delay in milliseconds (`0`: it
+    /// timed out), or the failure sentence.
+    pub async fn delay_nodes(group: String) -> Result<Vec<api::NodeDelay>, String> {
+        api::delay_nodes(group).await
+    }
+
+    /// Tests one website URL through the core's mixed port and resolves with
+    /// the HTTP status code and elapsed milliseconds, or an error sentence.
+    pub async fn test_delay(url: String) -> api::SiteTestResult {
+        api::test_delay(url).await
+    }
+
     /// `PUT /proxies/{group}`: makes `group` use `node`. Rejects with the core's own
     /// sentence, which a group that cannot be chosen from refuses with.
     pub async fn mihomo_select(group: String, node: String) -> Result<(), String> {
