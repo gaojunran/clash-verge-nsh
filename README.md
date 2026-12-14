@@ -4,10 +4,11 @@
 运行时是 NSH 的 Rust 扩展（nshm），上游 `clash-verge-rev/crates/*` 通过 **Cargo git 依赖 + 固定 rev** 复用，
 不依赖 Tauri。
 
-当前进度：**P1 骨架 + P2-A 配置存储**。外壳（自绘标题栏、8 个路由的侧边栏、主题 token、i18n）、
-托盘雏形与 `quitMode: explicit` 已打通；`ext/clash-verge-native/src/store/` 读写了 `verge.yaml` /
+当前进度：**P1 骨架 + P2-A 配置存储 + P2-B 配置渲染**。外壳（自绘标题栏、8 个路由的侧边栏、主题 token、
+i18n）、托盘雏形与 `quitMode: explicit` 已打通；`ext/clash-verge-native/src/store/` 读写了 `verge.yaml` /
 `config.yaml` / `profiles.yaml`，首启生成默认文件，设置页显示它们的真实值（`docs/store.md`）；
-页面内容本身仍是占位。
+`src/render/` 把当前 profile 渲染成内核能读的 `<home>/clash-verge.yaml`，订阅页触发这次生成并显示链与键数
+（`docs/render.md`）。其余页面仍是占位。
 
 ## 目录
 
@@ -23,11 +24,14 @@ app/
     i18n.ts                 语言列表、启动语言（问 Rust 侧要系统语言）、切换
     titlebar/TitleBar.tsx   自绘标题栏：拖动区域 + 语言菜单
     sidebar/Sidebar.tsx     侧边栏，可折叠
-    pages/RoutePage.tsx     占位页；设置页还显示 nshm 的回报与配置存储的真实值
+    pages/RoutePage.tsx     页框：标题、占位卡片、设置页的 nshm 回报与配置存储真实值
+    pages/ProfilesPage.tsx  P2-B 订阅页：current / 链 / 键数，并在进入时渲染一次运行时配置
+    components/Field.tsx    一行“标签 + 值”，两个页面共用
   assets/icons/             8 个导航图标（来自上游）+ 托盘图标
 ext/clash-verge-native/      Rust 扩展（nshm）：上游 crate 的 rev 只在这里声明一次
-  src/lib.rs                module 函数：版本、系统语言、上游 rev、appInfo/verge/patchVerge/reloadConfig
-  src/store/                P2-A 配置存储：Paths、YAML 原子读写、IVerge/IClashTemp、Config 单例
+  src/lib.rs                module 函数：版本、系统语言、上游 rev、appInfo/verge/patchVerge/reloadConfig/generateConfig/profileSummary
+  src/store/                P2-A 配置存储：Paths、YAML 原子读写、IVerge/IClashTemp、Config 单例；profiles.rs 读当前 profile
+  src/render/               P2-B 渲染链：chain.rs（链项 + mtime 缓存）、mod.rs（组装 + 生成编排）、write.rs（写盘）
 locales/                    rust-i18n 的 `_version: 2` 文件；shell.yml 手写，其余由脚本生成
 scripts/locales.mjs         上游 src/locales/*.json → locales/*.yml
 scripts/upstream-bump.sh    把 rev 推进到 upstream/dev 的 HEAD 并重新解析

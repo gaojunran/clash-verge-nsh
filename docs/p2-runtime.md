@@ -389,7 +389,8 @@ Native.profileSummary()         // 同步：{ current, items: [{uid, name, type,
    （`main` 里把 `log-level` 改成 `debug`），调用 `generate_config()`：
    - 输出里 `proxies` 长度 2、`proxy-groups` 长度 1、`rules` 长度 2；
    - `mixed-port` 等于 `config.yaml` 里的值（证明 GUI 侧覆盖生效）；
-   - `mode: global` 与 `log-level: debug` 都在（证明 merge 与 script 都跑了）；
+   - merge 与 script 都跑过：它们各自设的**非 app 拥有**键出现在输出里（`mode`/`log-level` 不在这类里——
+     它们是 `CONTROL_PLANE_KEYS`，会被改回 GUI 的值并在该链项的日志里留 warn，见 `docs/render.md`「渲染结果的归属」）；
    - 换掉 `config.yaml` 的端口再生成一次 → 输出跟着变。
 2. 端到端（需要内核二进制，见 P2-C0）：`<core> -t -d <tmp home> -f <home>/clash-verge.yaml` 退出码 0。
 3. `nsh run --target tui` → profiles 页显示 current 与链；点"生成"后终端能看到 `clash-verge.yaml` 的 mtime 变化

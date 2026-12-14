@@ -12,10 +12,14 @@
 pub mod clash;
 pub mod dirs;
 pub mod io;
+// The index's own types are upstream's (`clash-verge-profile`), which the web
+// target does not build (`docs/p2-runtime.md` §1.6).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod profiles;
 pub mod verge;
 
 use clash::IClashTemp;
-use dirs::Paths;
+pub use dirs::Paths;
 use nsh_core::prelude::JsObject;
 use verge::IVerge;
 
@@ -97,11 +101,13 @@ mod web {
     }
 }
 
+/// The other layers' tests build a home with it; the store's own call it directly.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub use native::ensure_defaults;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::{Config, IRuntime, app_info, config, lock_write, patch_verge, reload, verge_json};
 #[cfg(target_arch = "wasm32")]
 pub use web::{app_info, patch_verge, reload, verge_json};
-
-#[cfg(not(target_arch = "wasm32"))]
-pub use native::{app_info, patch_verge, reload, verge_json};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
@@ -122,8 +128,8 @@ mod native {
     /// What rendering a profile produced (`src-tauri/src/config/runtime.rs:6`).
     /// Upstream also keeps the DNS override state here; P2-B passes `None`.
     ///
-    /// The fields are read from P2-B on, which is what fills them; the layer is
-    /// part of the four the store owns, so it exists here too.
+    /// P2-B fills it; P2-C's core start is what reads it, so until then the
+    /// fields are written and not read.
     #[allow(dead_code)]
     #[derive(Default, Clone)]
     pub struct IRuntime {
@@ -145,13 +151,21 @@ mod native {
     }
 
     /// Serializes transactions that span layers, as upstream's
-    /// `CONFIG_WRITE_LOCK` does (`config/config.rs:39`).
+    /// `CONFIG_WRITE_LOCK` does (`config/config.rs:39`). A layer that writes several
+    /// of them (`render`) takes it too, so a reload cannot land inside a patch.
     static CONFIG_WRITE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Held for a transaction that reads and then writes several layers.
+    pub async fn lock_write() -> tokio::sync::MutexGuard<'static, ()> {
+        CONFIG_WRITE_LOCK.lock().await
+    }
 
     static CONFIG: OnceLock<Config> = OnceLock::new();
 
     impl Config {
-        fn at(paths: Paths) -> Self {
+        /// A store for one app home: what `config()` builds once for the process,
+        /// and what a test builds for its temporary directory.
+        pub fn at(paths: Paths) -> Self {
             let clash_config =
                 IClashTemp::load(&paths).unwrap_or_else(|_| IClashTemp::template(&paths));
             let verge_config = io::read_yaml(&paths.verge()).unwrap_or_else(|_| IVerge::template());
@@ -177,12 +191,24 @@ mod native {
             self.runtime_config.clone()
         }
 
-        fn clash_snapshot(&self) -> IClashTemp {
+        pub fn clash_snapshot(&self) -> IClashTemp {
             (**self.clash_config.latest_arc()).clone()
         }
 
-        fn verge_snapshot(&self) -> IVerge {
+        pub fn verge_snapshot(&self) -> IVerge {
             (**self.verge_config.latest_arc()).clone()
+        }
+
+        pub fn profiles_snapshot(&self) -> IProfiles {
+            (**self.profiles_config.latest_arc()).clone()
+        }
+
+        /// Replaces the runtime layer with what a render produced. Its drafts are
+        /// never patched field by field: a render is one whole config, and the
+        /// commit is the whole of it.
+        pub fn replace_runtime(&self, runtime: IRuntime) {
+            self.runtime_config.edit_draft(|draft| *draft = runtime);
+            self.runtime_config.apply();
         }
 
         /// Re-reads the three files, replacing the committed layers. A file that

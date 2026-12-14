@@ -5,20 +5,11 @@
 import { Scroll, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import { Field } from "../components/Field";
 import type { Route } from "../routes";
+import { ProfilesPage } from "./ProfilesPage";
 
 type NativeInfo = ReturnType<typeof Native.appInfo>;
-
-function Field(props: { label: string; value: string }) {
-  return (
-    <View class="flex-row items-center gap-4">
-      <Text class="shrink-0 text-sm text-muted-foreground">{props.label}</Text>
-      <Text class="flex-1 text-right text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
-        {props.value}
-      </Text>
-    </View>
-  );
-}
 
 // The extension itself, and where the store puts the app's files. The web target
 // has no data directory (`docs/p2-runtime.md` §1.6), so an empty path shows a dash.
@@ -70,18 +61,28 @@ function SettingsSection() {
 }
 
 export function RoutePage(props: { route: () => Route }) {
+  // P2-B builds the profiles page; every other route still shows what it will hold.
+  const planned = () => props.route().id !== "profiles";
   return (
     <Scroll class="flex-1">
       <View class="gap-4 p-6">
         <View class="gap-1">
           <Text class="text-xl font-semibold text-foreground">{t(props.route().label)}</Text>
-          <Text class="text-sm text-muted-foreground">{t("shell.placeholder.title")}</Text>
+          <If when={planned()}>
+            <Text class="text-sm text-muted-foreground">{t("shell.placeholder.title")}</Text>
+          </If>
         </View>
 
-        <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
-          <Text class="text-sm text-card-foreground">{t(props.route().planned)}</Text>
-          <Text class="text-xs text-muted-foreground">{t("shell.placeholder.body")}</Text>
-        </View>
+        <If when={planned()}>
+          <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
+            <Text class="text-sm text-card-foreground">{t(props.route().planned)}</Text>
+            <Text class="text-xs text-muted-foreground">{t("shell.placeholder.body")}</Text>
+          </View>
+        </If>
+
+        <If when={!planned()}>
+          <ProfilesPage />
+        </If>
 
         <If when={props.route().id === "settings"}>
           <SettingsSection />

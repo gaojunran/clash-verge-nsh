@@ -11,6 +11,10 @@ pub use store::AppInfo;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code, unused_variables))]
 mod store;
 
+// The rendering chain behind `generateConfig()`: it needs the store's files, so
+// the web build answers with an empty summary instead (`render`'s `web` module).
+mod render;
+
 /// This crate's manifest, read at compile time: it names the upstream commit
 /// every `clash-verge-*` crate comes from, so the shell can show it without a
 /// second copy of the rev.
@@ -76,6 +80,21 @@ impl Native {
     /// good values.
     pub async fn reload_config() -> Result<(), String> {
         store::reload().await
+    }
+
+    /// Renders the current profile into `<home>/clash-verge.yaml`, the file the
+    /// core reads, and resolves with its path, the keys the pipeline produced and
+    /// the chain items' messages. Rejects with the step that failed: reading the
+    /// store, rendering the profile, or writing the file.
+    pub async fn generate_config() -> Result<render::Generated, String> {
+        render::generate().await
+    }
+
+    /// What `profiles.yaml` holds — the current profile, its entries and the chain
+    /// it renders through — read from the store's memory, so the page can draw
+    /// before anything is generated.
+    pub fn profile_summary() -> render::ProfileSummary {
+        render::summary()
     }
 }
 
