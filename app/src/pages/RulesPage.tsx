@@ -1,0 +1,175 @@
+// The rules page at P3 (`docs/p3-plan.md` §2): the rules the running core
+// applies, from `GET /rules` through the extension. The list is virtualized
+// because a subscription can hold tens of thousands of rules; the search
+// filters the parsed list by payload substring and never touches the core.
+import { effect, List, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
+import { t } from "nsh/i18n";
+import { Native } from "clash-verge-native";
+import { Empty } from "../components/Empty";
+import { ErrorState } from "../components/ErrorState";
+import { Loading } from "../components/Loading";
+import { PageHeader } from "../components/PageHeader";
+import { TypeBadge } from "../components/TypeBadge";
+
+interface RawRule {
+  type?: string;
+  payload?: string;
+  proxy?: string;
+}
+
+interface RuleRow {
+  lineNo: number;
+  type: string;
+  payload: string;
+  proxy: string;
+}
+
+// Upstream's `rule-item.tsx`: the proxy name picks its color from the character
+// code sum over this list.
+const PROXY_COLORS = [
+  "text-primary",
+  "text-secondary",
+  "text-info",
+  "text-warning",
+  "text-success",
+] as const;
+
+function proxyColor(proxy: string): string {
+  if (proxy === "REJECT" || proxy === "REJECT-DROP") return "text-destructive";
+  if (proxy === "DIRECT") return "text-foreground";
+  let sum = 0;
+  for (let i = 0; i < proxy.length; i++) sum += proxy.charCodeAt(i);
+  return PROXY_COLORS[sum % PROXY_COLORS.length];
+}
+
+function parseRules(raw: string): RuleRow[] {
+  const parsed = JSON.parse(raw) as { rules?: RawRule[] };
+  return (parsed.rules ?? []).map((rule, index) => ({
+    lineNo: index + 1,
+    type: rule.type ?? "",
+    payload: rule.payload ?? "",
+    proxy: rule.proxy ?? "",
+  }));
+}
+
+function RuleItem(props: { item: () => RuleRow }) {
+  const row = () => props.item();
+  return (
+    <View
+      testID={`rule-${row().lineNo}`}
+      class="flex-row border-b border-border px-2 py-1"
+    >
+      <Text class="mr-4 w-[30px] shrink-0 text-center text-sm leading-7 text-muted-foreground">
+        {String(row().lineNo)}
+      </Text>
+      <View class="min-w-0 flex-1" selectable>
+        <Text
+          class="text-base text-foreground"
+          style={{ numberOfLines: 1 }}
+        >
+          {row().payload || "-"}
+        </Text>
+        <View class="flex-row items-center gap-2 pt-0.5">
+          <View class="min-w-[120px] shrink-0 items-start">
+            <TypeBadge label={row().type} />
+          </View>
+          <Text
+            class={`flex-1 text-sm ${proxyColor(row().proxy)}`}
+            style={{ numberOfLines: 1 }}
+          >
+            {row().proxy}
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+export function RulesPage() {
+  const rules = signal<RuleRow[]>([]);
+  const loading = signal(true);
+  const failure = signal("");
+  const query = signal("");
+
+  const load = async () => {
+    loading.set(true);
+    try {
+      rules.set(parseRules(await Native.mihomoRules()));
+      failure.set("");
+    } catch (error) {
+      failure.set(error instanceof Error ? error.message : String(error));
+    } finally {
+      loading.set(false);
+    }
+  };
+  effect(() => void load());
+
+  const visible = () => {
+    const needle = query().trim().toLowerCase();
+    const all = rules();
+    return needle ? all.filter((rule) => rule.payload.toLowerCase().includes(needle)) : all;
+  };
+
+  const emptyText = () =>
+    rules().length > 0 && query().trim()
+      ? t("shell.rules.noMatch")
+      : t("shell.rules.empty");
+
+  return (
+    <View testID="rules-page" class="flex-1 bg-background">
+      <PageHeader title={t("rules.page.title")} />
+
+      <View class="px-2.5 pb-2 pt-2.5">
+        <Input
+          testID="rules-search"
+          value={query()}
+          onChange={({ value }) => query.set(value)}
+          placeholder={t("shell.rules.search")}
+          autoCorrect={false}
+          class="h-8 rounded-lg border border-foreground/23 bg-card px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary"
+        />
+      </View>
+
+      <View class="flex-1 px-2.5 pb-2.5">
+        <If
+          when={loading()}
+          else={
+            <If
+              when={failure() !== ""}
+              else={
+                <If
+                  when={visible().length > 0}
+                  else={
+                    <View class="flex-1 justify-center">
+                      <Empty text={emptyText()} />
+                    </View>
+                  }
+                >
+                  <List
+                    each={visible()}
+                    keyExtractor={(row) => `${row.lineNo}:${row.payload}`}
+                    estimatedItemSize={52}
+                    style={{ flex: 1 }}
+                  >
+                    {(item) => <RuleItem item={item} />}
+                  </List>
+                </If>
+              }
+            >
+              <ErrorState
+                title={t("proxies.page.empty.coreUnavailable.title")}
+                message={failure()}
+                onRetry={() => void load()}
+              />
+            </If>
+          }
+        >
+          <View class="flex-1 justify-center">
+            <Loading label={t("shared.statuses.loading")} />
+          </View>
+        </If>
+      </View>
+    </View>
+  );
+}
