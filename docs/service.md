@@ -241,9 +241,10 @@ ls -ld /etc/systemd/system/clash-verge-nsh-service.service /var/lib/clash-verge-
 
 ## 7. 限制与后续
 
-- 第 1 批不启用 TUN，不提供 `/system-proxy`、`/writer`、`/clash/runtime-file`（返回 501）；
-- 不做 desired-state 恢复（D5），服务重启后需由应用重新 `coreStartViaService()`；
-- 设置页只提供服务状态/安装/卸载，不暴露 `coreStartViaService`/`coreStopViaService` 的 TUN 相关开关，
-  现有内核启停路径保持不变，后续批次再切换；
-- 客户端 `stage_runtime` 已可调用并把新 `config.yaml` 落盘，但应用侧尚未接入自动热载调用，待第 2 批
-  TUN/生命周期整合时一起接线。
+第 1 批（服务自身）的范围限制仍适用于服务协议本身：不提供 `/system-proxy`、`/writer`、
+`/clash/runtime-file`（返回 501）；不做 desired-state 恢复（D5），服务重启后需由应用重新
+`coreStartViaService()`。
+
+第 2+3 批已接入 TUN 配置事务、服务模式内核生命周期（启动/停止/热载/日志/状态）、设置页 TUN 开关
+与安装引导，见 `docs/tun.md`；服务模式热载通过 `/clash/stage-runtime` + `PUT /configs?force=true`
+在应用侧接线完成。

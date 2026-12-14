@@ -15,7 +15,7 @@ use nsh_core::prelude::JsObject;
 /// What the shell shows about the core (`coreStatus()`).
 #[derive(Debug, Clone, JsObject)]
 pub struct CoreStatus {
-    /// `"sidecar"` while the core runs, `"notRunning"` otherwise.
+    /// `"sidecar"` or `"service"` while the core runs, `"notRunning"` otherwise.
     pub mode: String,
     /// The core process; 0 while nothing runs.
     pub pid: u32,
@@ -43,7 +43,7 @@ pub struct LogEntry {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-mod apply;
+pub(crate) mod apply;
 #[cfg(not(target_arch = "wasm32"))]
 mod binary;
 #[cfg(not(target_arch = "wasm32"))]
@@ -63,5 +63,7 @@ mod web;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use manager::{download, logs, path, reload, restart, start, status, stop, version};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use manager::{ipc_path, start_service_explicit, start_sidecar_explicit};
 #[cfg(target_arch = "wasm32")]
 pub use web::{download, logs, path, reload, restart, start, status, stop, version};

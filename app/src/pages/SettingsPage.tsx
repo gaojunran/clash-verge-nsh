@@ -2,7 +2,7 @@
 // cards — system and Clash on the left, Verge basic and advanced on the right — with
 // only controls the app can actually carry out.
 import { cleanup, signal, Text, View } from "nsh";
-import { Button, Input, Select, Switch, type SelectItem } from "nsh/base";
+import { Button, Dialog, Input, Select, Switch, type SelectItem } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import settingsIcon from "../../assets/icons/nav/settings.svg";
@@ -147,11 +147,19 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
   const startPage = signal(routes.some((route) => startValue(route) === storedStart) ? storedStart : "/");
   const systemProxy = signal(props.verge.enable_system_proxy === true);
   const autoLaunch = signal(props.verge.enable_auto_launch === true);
+  const tunEnabled = signal(props.verge.enable_tun_mode === true);
   const systemError = signal("");
   const systemBusy = signal(false);
+  const tunBusy = signal(false);
+  const tunDialog = signal(false);
   const service = signal<ServiceState | null>(null);
   const serviceError = signal("");
   const serviceBusy = signal(false);
+  const coreMode = signal(Native.coreStatus().mode);
+
+  const refreshCoreMode = () => coreMode.set(Native.coreStatus().mode);
+  const modeTick = setInterval(refreshCoreMode, 1000);
+  cleanup(() => clearInterval(modeTick));
 
   const refreshService = async () => {
     try {
@@ -163,6 +171,16 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
   };
   void refreshService();
 
+  const syncTunFromVerge = async () => {
+    try {
+      const latest = parseObject(await Native.verge());
+      if ("enable_tun_mode" in latest) tunEnabled.set(latest.enable_tun_mode === true);
+      else if (service()?.state !== "installed") tunEnabled.set(false);
+    } catch {
+      // Keep the signal; the service state still gates the checked switch.
+    }
+  };
+
   const runService = async (action: () => Promise<unknown>) => {
     if (serviceBusy()) return;
     serviceBusy.set(true);
@@ -173,6 +191,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
       serviceError.set(errorMessage(failure));
     }
     await refreshService();
+    await syncTunFromVerge();
     serviceBusy.set(false);
   };
 
@@ -198,6 +217,36 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
   const serviceInstalled = () => {
     const state = service()?.state;
     return state === "installed" || state === "versionMismatch";
+  };
+  const serviceReady = () => service()?.state === "installed";
+
+  const modeLabel = () => {
+    const mode = coreMode();
+    if (mode === "service") return t("shell.settings.tun.modeService");
+    if (mode === "sidecar") return t("shell.settings.tun.modeSidecar");
+    return t("shell.settings.tun.modeNotRunning");
+  };
+
+  const toggleTun = async (checked: boolean) => {
+    if (tunBusy() || serviceBusy() || systemBusy()) return;
+    if (checked && !serviceReady()) {
+      tunDialog.set(true);
+      return;
+    }
+    tunBusy.set(true);
+    systemError.set("");
+    try {
+      const saved = parseObject(
+        await Native.patchVerge(JSON.stringify({ enable_tun_mode: checked })),
+      );
+      tunEnabled.set(
+        "enable_tun_mode" in saved ? saved.enable_tun_mode === true : checked,
+      );
+    } catch (failure) {
+      systemError.set(errorMessage(failure));
+    }
+    tunBusy.set(false);
+    refreshCoreMode();
   };
 
   const toggleSystem = async (
@@ -268,21 +317,6 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
             onChange={setStartPage}
           />
         </SettingItem>
-        <SettingItem label={t("settings.sections.system.toggles.systemProxy")}>
-          <SettingSwitch
-            testID="setting-system-proxy"
-            label={t("settings.sections.system.toggles.systemProxy")}
-            checked={systemProxy()}
-            disabled={systemBusy()}
-            onChange={(checked) =>
-              void toggleSystem(
-                checked,
-                () => Native.enableSystemProxy(checked),
-                (value) => systemProxy.set(value),
-              )
-            }
-          />
-        </SettingItem>
         <SettingItem label={t("settings.sections.system.fields.autoLaunch")}>
           <SettingSwitch
             testID="setting-auto-launch"
@@ -298,6 +332,43 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
             }
           />
         </SettingItem>
+      </SettingList>
+      <SettingList title={t("shell.settings.network")}>
+        <SettingItem label={t("settings.sections.system.toggles.systemProxy")}>
+          <SettingSwitch
+            testID="setting-system-proxy"
+            label={t("settings.sections.system.toggles.systemProxy")}
+            checked={systemProxy()}
+            disabled={systemBusy()}
+            onChange={(checked) =>
+              void toggleSystem(
+                checked,
+                () => Native.enableSystemProxy(checked),
+                (value) => systemProxy.set(value),
+              )
+            }
+          />
+        </SettingItem>
+        <SettingItem
+          label={t("shell.settings.tun.label")}
+          hint={t("shell.settings.tun.hint")}
+          testID="setting-tun-row"
+        >
+          <SettingSwitch
+            testID="setting-tun"
+            label={t("shell.settings.tun.label")}
+            checked={tunEnabled() && serviceReady()}
+            disabled={tunBusy() || serviceBusy()}
+            onChange={(checked) => void toggleTun(checked)}
+          />
+        </SettingItem>
+        <SettingItem
+          label={t("shell.settings.tun.coreMode")}
+          value={modeLabel()}
+          testID="setting-core-mode"
+        />
+      </SettingList>
+      <SettingList title={t("shell.settings.service.group")}>
         <SettingItem
           label={t("shell.settings.service.state")}
           value={serviceValue()}
@@ -311,13 +382,13 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
               label={t("shell.settings.service.install")}
               primary
               disabled={serviceBusy()}
-              onPress={() => void runService(Native.installService)}
+              onPress={() => { void runService(() => Native.installService()); }}
             />
             <CoreButton
               testID="setting-service-uninstall"
               label={t("shell.settings.service.uninstall")}
               disabled={serviceBusy() || !serviceInstalled()}
-              onPress={() => void runService(Native.uninstallService)}
+              onPress={() => { void runService(() => Native.uninstallService()); }}
             />
           </View>
         </SettingItem>
@@ -332,6 +403,47 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
           {serviceError()}
         </Text>
       </If>
+      <Dialog
+        testID="tun-install-dialog"
+        open={tunDialog()}
+        animation="fade"
+        accessibilityLabel={t("shell.settings.tun.needsServiceTitle")}
+        onOpenChange={(event) => {
+          if (!event.open) tunDialog.set(false);
+        }}
+        backdropClass="bg-black/40"
+        class="m-auto w-[420px] gap-3 rounded-2xl bg-card p-5"
+      >
+        <Text class="text-lg font-medium text-card-foreground">
+          {t("shell.settings.tun.needsServiceTitle")}
+        </Text>
+        <Text class="text-sm text-muted-foreground">
+          {t("shell.settings.tun.needsServiceMessage")}
+        </Text>
+        <View class="flex-row justify-end gap-2">
+          <Button
+            testID="tun-install-cancel"
+            disabled={serviceBusy()}
+            onPress={() => tunDialog.set(false)}
+            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8 disabled:opacity-50"
+          >
+            <Text class="text-sm text-card-foreground">{t("shared.actions.cancel")}</Text>
+          </Button>
+          <Button
+            testID="tun-install-confirm"
+            disabled={serviceBusy()}
+            onPress={() => {
+              tunDialog.set(false);
+              void runService(() => Native.installService());
+            }}
+            class="h-8 flex-row items-center rounded-lg border border-primary bg-primary px-3 hover:bg-primary/90 active:bg-primary/80 disabled:opacity-50"
+          >
+            <Text class="text-sm font-medium text-primary-foreground">
+              {t("shell.settings.service.install")}
+            </Text>
+          </Button>
+        </View>
+      </Dialog>
     </Card>
   );
 }
@@ -367,7 +479,13 @@ function CoreCard(props: { info: AppInfo }) {
     refresh();
   };
 
-  const running = () => status().mode === "sidecar";
+  const running = () => status().mode !== "notRunning";
+  const statusLabel = () =>
+    status().mode === "service"
+      ? t("shell.core.serviceMode")
+      : running()
+        ? t("shell.core.running")
+        : t("shell.core.notRunning");
   const error = () => failure() || status().lastError;
 
   return (
@@ -378,7 +496,7 @@ function CoreCard(props: { info: AppInfo }) {
       tone="info"
       action={
         <Chip
-          label={running() ? t("shell.core.running") : t("shell.core.notRunning")}
+          label={statusLabel()}
           tone={running() ? "primary" : "neutral"}
         />
       }

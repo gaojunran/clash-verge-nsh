@@ -21,15 +21,15 @@ use clash_verge_service_ipc::{
     AuthenticatedRequest, AuthenticatedSessionRequest, CoreAvailability, CoreRequirement,
     InstallationStatus, OwnerCredentials, OwnerIdentity, OwnerSessionProof, ProtocolInfo,
     ProtocolVersion, RemoteProvider, RuntimeAsset, RuntimeBundle, SERVICE_PROTOCOL_HEADER,
-    StageRuntimeOutcome, StartClashRequest, StartClashResult, ServiceStatusSnapshot,
+    ServiceStatusSnapshot, StageRuntimeOutcome, StartClashRequest, StartClashResult,
 };
 
+use super::ServiceStatus;
+use super::paths::ServicePaths;
 use super::protocol::{
     BUILD_VERSION, DIGEST_HEADER, MAGIC_HEADER, MAGIC_VALUE, Response, ServiceCallError,
     validate_session_token,
 };
-use super::paths::ServicePaths;
-use super::ServiceStatus;
 
 const IPC_TIMEOUT: Duration = Duration::from_secs(2);
 const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -111,7 +111,10 @@ pub async fn magic(paths: &ServicePaths) -> Result<(), String> {
         .await
         .map_err(|error| error.to_string())?;
     if response.status() != 200 {
-        return Err(format!("service /magic answered HTTP {}", response.status()));
+        return Err(format!(
+            "service /magic answered HTTP {}",
+            response.status()
+        ));
     }
     let body = response.body().map_err(|error| error.to_string())?;
     if body != "Tunglies!" {
@@ -158,20 +161,16 @@ where
         }),
     }
     .map_err(to_call_error)?;
-    request_json(
-        client,
-        method,
-        path,
-        false,
-        timeout,
-        Some(&body),
-    )
-    .await
+    request_json(client, method, path, false, timeout, Some(&body)).await
 }
 
 pub fn owner_credentials(home: &Path) -> Result<OwnerCredentials, String> {
-    let root = std::fs::canonicalize(home)
-        .map_err(|error| format!("app data directory {} is unavailable: {error}", home.display()))?;
+    let root = std::fs::canonicalize(home).map_err(|error| {
+        format!(
+            "app data directory {} is unavailable: {error}",
+            home.display()
+        )
+    })?;
     #[cfg(unix)]
     let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
     #[cfg(not(unix))]
@@ -327,7 +326,14 @@ pub async fn inspect_installation(
             ProtocolVersion::current().header_value(),
         )
         .header(MAGIC_HEADER, MAGIC_VALUE)
-        .header(DIGEST_HEADER, if include_service_digest { "true" } else { "false" })
+        .header(
+            DIGEST_HEADER,
+            if include_service_digest {
+                "true"
+            } else {
+                "false"
+            },
+        )
         .timeout(LIFECYCLE_TIMEOUT)
         .json_body(&body);
     let response = builder.send().await.map_err(to_call_error)?;
@@ -422,10 +428,7 @@ fn run_elevated(binary: &Path, arguments: &[String]) -> Result<(), String> {
         return if status.success() {
             Ok(())
         } else {
-            Err(format!(
-                "{} failed with {status}",
-                binary.display()
-            ))
+            Err(format!("{} failed with {status}", binary.display()))
         };
     }
 
@@ -435,7 +438,10 @@ fn run_elevated(binary: &Path, arguments: &[String]) -> Result<(), String> {
     // app itself was launched from a terminal; a desktop polkit agent still
     // authenticates over D-Bus.
     let mut pkexec = Command::new("pkexec");
-    pkexec.arg(binary).args(arguments).stdin(std::process::Stdio::null());
+    pkexec
+        .arg(binary)
+        .args(arguments)
+        .stdin(std::process::Stdio::null());
     #[cfg(unix)]
     unsafe {
         use std::os::unix::process::CommandExt as _;
@@ -587,13 +593,16 @@ pub async fn service_status_at(paths: ServicePaths) -> ServiceStatus {
                     state: "versionMismatch".into(),
                     version: info.build_version,
                     protocol,
-                    detail: "the service has no approved copy of the app's core; reinstall the service".into(),
+                    detail:
+                        "the service has no approved copy of the app's core; reinstall the service"
+                            .into(),
                 },
                 Some(CoreAvailability::DigestMismatch) => ServiceStatus {
                     state: "versionMismatch".into(),
                     version: info.build_version,
                     protocol,
-                    detail: "the approved core differs from the app's core; reinstall the service".into(),
+                    detail: "the approved core differs from the app's core; reinstall the service"
+                        .into(),
                 },
                 Some(CoreAvailability::Rejected { reason }) => ServiceStatus {
                     state: "versionMismatch".into(),
@@ -649,7 +658,8 @@ async fn uninstall_service_inner() -> Result<(), String> {
     // Stop our session first if one is cached; a failure here must not prevent the
     // elevated uninstall, which stops the service and its core itself.
     let _ = stop_session(ServicePaths::production()).await;
-    let binary = local_service_binary().unwrap_or_else(|_| ServicePaths::production().service_binary());
+    let binary =
+        local_service_binary().unwrap_or_else(|_| ServicePaths::production().service_binary());
     let arguments = vec!["uninstall".to_owned()];
     tokio::task::spawn_blocking(move || run_elevated(&binary, &arguments))
         .await
@@ -700,7 +710,32 @@ async fn collect_runtime_bundle(home: &Path, core_path: &Path) -> Result<Runtime
     })
 }
 
-async fn start_via_service_at(paths: ServicePaths, home: PathBuf, core_path: PathBuf) -> Result<(), String> {
+/// The running core a service start reported: pid and start time from
+/// `/status`, and the version read from the core's socket.
+#[derive(Debug, Clone)]
+pub struct ServiceCoreInfo {
+    pub pid: u32,
+    pub since: u64,
+    pub version: String,
+}
+
+/// The core API socket the service gives the current user.
+pub fn service_core_ipc_path() -> PathBuf {
+    #[cfg(unix)]
+    let identity = OwnerIdentity::Unix {
+        uid: unsafe { libc::geteuid() },
+        gid: unsafe { libc::getegid() },
+    };
+    #[cfg(not(unix))]
+    let identity = OwnerIdentity::Unix { uid: 0, gid: 0 };
+    ServicePaths::production().core_ipc_path(&identity)
+}
+
+async fn start_via_service_at(
+    paths: ServicePaths,
+    home: PathBuf,
+    core_path: PathBuf,
+) -> Result<ServiceCoreInfo, String> {
     if !home.is_dir() {
         return Err(format!("app home {} is not a directory", home.display()));
     }
@@ -726,13 +761,27 @@ async fn start_via_service_at(paths: ServicePaths, home: PathBuf, core_path: Pat
     let identity = credentials.identity.clone();
     let core_ipc = paths.core_ipc_path(&identity);
     let client = crate::core::ready::client(&core_ipc)?;
-    crate::core::ready::wait(&client).await?;
+    let version = match crate::core::ready::wait(&client).await {
+        Ok(version) => version,
+        Err(error) => {
+            let _ = stop_clash(&paths, &credentials, &proof).await;
+            let _ = std::fs::remove_file(&core_ipc);
+            return Err(error);
+        }
+    };
+    let snapshot = get_status(&paths, &credentials)
+        .await
+        .map_err(|error| error.to_string())?;
     *session_slot().lock().await = Some(ActiveSession {
         credentials,
         proof,
-        core_ipc,
+        core_ipc: core_ipc.clone(),
     });
-    Ok(())
+    Ok(ServiceCoreInfo {
+        pid: snapshot.core_pid.unwrap_or(0),
+        since: snapshot.core_started_at.unwrap_or(0),
+        version,
+    })
 }
 
 async fn stop_session(paths: ServicePaths) -> Result<(), String> {
@@ -765,13 +814,82 @@ pub async fn uninstall_service() -> Result<(), String> {
     uninstall_service_inner().await
 }
 
+/// Starts the core through the service for a specific app home and core binary,
+/// recording the session CoreManager later stops or reloads with.
+pub async fn core_start_in(home: &Path, core_path: &Path) -> Result<ServiceCoreInfo, String> {
+    start_via_service_at(
+        ServicePaths::production(),
+        home.to_path_buf(),
+        core_path.to_path_buf(),
+    )
+    .await
+}
+
+/// Stages a re-rendered runtime bundle through the service and asks the core to
+/// reload the staged config file. Returns `Err` when the service says a restart
+/// is required or the request fails, so the caller can stop and start instead.
+pub async fn reload_core_in(home: &Path, core_path: &Path) -> Result<(), String> {
+    let session = session_slot()
+        .lock()
+        .await
+        .clone()
+        .ok_or_else(|| "the core is not running under the service session".to_owned())?;
+    let bundle = collect_runtime_bundle(home, core_path).await?;
+    let outcome = stage_runtime(
+        &ServicePaths::production(),
+        &session.credentials,
+        &session.proof,
+        &bundle,
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    match outcome {
+        StageRuntimeOutcome::Staged { config_path } => {
+            let client = crate::core::ready::client(&session.core_ipc)?;
+            crate::core::apply::reload(&client, Path::new(&config_path)).await
+        }
+        StageRuntimeOutcome::RestartRequired { reason } => Err(format!(
+            "the service could not stage the runtime config: {reason:?}"
+        )),
+    }
+}
+
+/// Reads the active core's log ring from the service for `coreLogs()`.
+pub async fn service_logs() -> Result<Vec<String>, String> {
+    let session = session_slot()
+        .lock()
+        .await
+        .clone()
+        .ok_or_else(|| "the core is not running under the service session".to_owned())?;
+    get_clash_logs(&ServicePaths::production(), &session.credentials)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Polls the service's `/status` for the active core's pid and start time.
+pub async fn service_snapshot() -> Result<(bool, Option<u32>, Option<u64>), String> {
+    let session = session_slot()
+        .lock()
+        .await
+        .clone()
+        .ok_or_else(|| "the core is not running under the service session".to_owned())?;
+    let snapshot = get_status(&ServicePaths::production(), &session.credentials)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok((
+        snapshot.is_active,
+        snapshot.core_pid,
+        snapshot.core_started_at,
+    ))
+}
+
 /// `Native.coreStartViaService()`: starts the core through the privileged service
 /// using the rendered `clash-verge.yaml` and the app's managed core binary.
 pub async fn core_start_via_service() -> Result<(), String> {
-    let paths = ServicePaths::production();
     let home = crate::store::paths().home;
     let core_path = local_core_path()?;
-    start_via_service_at(paths, home, core_path).await
+    core_start_in(&home, &core_path).await?;
+    Ok(())
 }
 
 /// `Native.coreStopViaService()`: stops the service-owned core using the cached
@@ -878,15 +996,26 @@ mod tests {
             );
 
             install_service().await.expect("app installService");
-            assert!(paths.unit_path.exists(), "app installService must write the unit");
-            let info = version(&paths).await.expect("service answers after app install");
+            assert!(
+                paths.unit_path.exists(),
+                "app installService must write the unit"
+            );
+            let info = version(&paths)
+                .await
+                .expect("service answers after app install");
             assert_eq!(info.build_version, BUILD_VERSION);
             assert_eq!(info.protocol, ProtocolVersion::current());
             println!("app installService: installed {BUILD_VERSION} via elevation");
 
             uninstall_service().await.expect("app uninstallService");
-            assert!(!paths.unit_path.exists(), "app uninstallService must remove the unit");
-            assert!(!paths.socket_path.exists(), "app uninstallService must remove the socket");
+            assert!(
+                !paths.unit_path.exists(),
+                "app uninstallService must remove the unit"
+            );
+            assert!(
+                !paths.socket_path.exists(),
+                "app uninstallService must remove the socket"
+            );
             println!("app uninstallService: removed unit and socket");
         }
 
@@ -964,12 +1093,20 @@ mod tests {
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            assert!(!logs.is_empty(), "core logs should arrive through the service");
+            assert!(
+                !logs.is_empty(),
+                "core logs should arrive through the service"
+            );
             let snapshot_hex = get_clash_log_snapshot(&paths, &credentials)
                 .await
                 .expect("log snapshot");
             assert!(!snapshot_hex.is_empty());
-            println!("service status: active pid={:?}, logs={}, snapshot_hex_len={}", snapshot.core_pid, logs.len(), snapshot_hex.len());
+            println!(
+                "service status: active pid={:?}, logs={}, snapshot_hex_len={}",
+                snapshot.core_pid,
+                logs.len(),
+                snapshot_hex.len()
+            );
 
             let staged = stage_runtime(&paths, &credentials, &proof, &staged_runtime)
                 .await
@@ -1002,10 +1139,460 @@ mod tests {
                 .expect("service stop");
             let released = !clash_verge_service_ipc::execution::CoreExecutionGuard::is_held()
                 .expect("guard query");
-            assert!(released, "stopping the core must release the execution guard");
+            assert!(
+                released,
+                "stopping the core must release the execution guard"
+            );
             assert!(!core_ipc.exists(), "the core socket must be cleaned up");
             let after = get_status(&paths, &credentials).await.expect("status");
             assert!(!after.is_active);
+        }
+
+        fn check(condition: bool, message: impl Into<String>) -> Result<(), String> {
+            if condition {
+                Ok(())
+            } else {
+                Err(message.into())
+            }
+        }
+
+        fn sh(program: &str, args: &[&str]) -> Result<String, String> {
+            let output = std::process::Command::new(program)
+                .args(args)
+                .output()
+                .map_err(|error| format!("{program}: {error}"))?;
+            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+            check(
+                output.status.success(),
+                format!(
+                    "{program} {} exited with {}: {stderr}",
+                    args.join(" "),
+                    output.status
+                ),
+            )?;
+            Ok(stdout)
+        }
+
+        fn ps_user(pid: u32) -> Result<String, String> {
+            Ok(sh("ps", &["-o", "user=", "-p", &pid.to_string()])?
+                .trim()
+                .to_owned())
+        }
+
+        fn tun_devices(link_output: &str) -> std::collections::BTreeSet<String> {
+            link_output
+                .lines()
+                .filter_map(|line| {
+                    let mut parts = line.split_whitespace();
+                    let _index = parts.next()?;
+                    Some(parts.next()?.trim_end_matches(':').to_owned())
+                })
+                .collect()
+        }
+
+        fn write_evidence(name: &str, content: &str) -> Result<(), String> {
+            let dir = std::env::var("NSH_TUN_E2E_EVIDENCE")
+                .map_err(|_| "NSH_TUN_E2E_EVIDENCE is required".to_owned())?;
+            std::fs::create_dir_all(&dir).map_err(|error| format!("{dir}: {error}"))?;
+            std::fs::write(Path::new(&dir).join(name), content)
+                .map_err(|error| format!("{dir}/{name}: {error}"))
+        }
+
+        /// Drives the whole TUN switch through the production store transaction
+        /// and core manager against the real privileged service, a real core,
+        /// and the real system TUN / route / rule tables (`scripts/tun-e2e.sh`).
+        #[tokio::test]
+        #[ignore = "live TUN test: run via scripts/tun-e2e.sh (installed service + sudo)"]
+        async fn live_tun_transaction_service_root_traffic_and_cleanup() {
+            use crate::store::Paths;
+            use std::collections::BTreeSet;
+            use std::net::ToSocketAddrs as _;
+            use std::time::{Duration, Instant};
+
+            let home = PathBuf::from(std::env::var("NSH_TUN_E2E_HOME").expect("NSH_TUN_E2E_HOME"));
+            let source_core = PathBuf::from(
+                std::env::var("NSH_CLASH_CORE_SOURCE").expect("NSH_CLASH_CORE_SOURCE"),
+            );
+            let outcome: Result<String, String> = async {
+                // `Paths::production()` follows XDG_DATA_HOME, which scripts/tun-e2e.sh
+                // points at a temporary root so neither the store nor the core manager
+                // touches the real app home.
+                let paths = Paths::production();
+                check(
+                    paths.home == home,
+                    format!("XDG_DATA_HOME is not redirected: production home is {}, expected {home:?}", paths.home.display()),
+                )?;
+                check(
+                    home.starts_with("/tmp/"),
+                    format!("refusing to use home outside /tmp: {}", home.display()),
+                )?;
+                let _ = std::fs::remove_dir_all(&home);
+                std::fs::create_dir_all(&home).map_err(|error| format!("{}: {error}", home.display()))?;
+                let home = std::fs::canonicalize(&home)
+                    .map_err(|error| format!("canonicalize {}: {error}", home.display()))?;
+                let paths = Paths::at(&home);
+                crate::store::ensure_defaults(&paths)?;
+                std::fs::write(paths.profiles.join("sub.yaml"), "rules:\n  - MATCH,DIRECT\n")
+                    .map_err(|error| format!("sub.yaml: {error}"))?;
+                std::fs::write(
+                    paths.profiles_index(),
+                    "current: sub\nitems:\n  - uid: sub\n    type: local\n    name: Sub\n    file: sub.yaml\n  \
+                     - uid: Merge\n    type: merge\n    name: Merge\n    file: Merge.yaml\n  \
+                     - uid: Script\n    type: script\n    name: Script\n    file: Script.js\n",
+                )
+                .map_err(|error| format!("profiles.yaml: {error}"))?;
+                let core_path = paths.core_binary("verge-mihomo");
+                std::fs::copy(&source_core, &core_path)
+                    .map_err(|error| format!("copy core {}: {error}", source_core.display()))?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    let mut permissions = std::fs::metadata(&core_path)
+                        .map_err(|error| format!("stat core: {error}"))?
+                        .permissions();
+                    permissions.set_mode(0o755);
+                    std::fs::set_permissions(&core_path, permissions)
+                        .map_err(|error| format!("chmod core: {error}"))?;
+                }
+                unsafe {
+                    std::env::set_var("NSH_CLASH_CORE", &core_path);
+                }
+                let service = service_status_at(ServicePaths::production()).await;
+                check(
+                    service.state == "installed",
+                    format!("the service must be installed first: {} {}", service.state, service.detail),
+                )?;
+
+                let probe = std::net::TcpListener::bind("127.0.0.1:0")
+                    .map_err(|error| format!("reserve mixed port: {error}"))?;
+                let mixed_port = probe
+                    .local_addr()
+                    .map_err(|error| format!("mixed port addr: {error}"))?
+                    .port();
+                drop(probe);
+                crate::store::patch_clash(format!(r#"{{"mixed-port":{mixed_port}}}"#))
+                    .await
+                    .map_err(|error| format!("set mixed-port: {error}"))?;
+
+                // Start as a sidecar first so the TUN switch exercises stop-sidecar -> start-service.
+                crate::core::start_sidecar_explicit()
+                    .await
+                    .map_err(|error| format!("start sidecar: {error}"))?;
+                let sidecar = crate::core::status();
+                check(sidecar.mode == "sidecar", format!("expected sidecar mode, got {}", sidecar.mode))?;
+                let sidecar_user = ps_user(sidecar.pid)?;
+                check(
+                    sidecar_user != "root",
+                    format!("the sidecar core pid {} must not run as root", sidecar.pid),
+                )?;
+
+                let before_links = sh("ip", &["-o", "-d", "link", "show", "type", "tun"])?;
+                let before_routes = sh("ip", &["route", "show", "table", "all"])?;
+                let before_rules = sh("ip", &["rule", "show"])?;
+                write_evidence("ip-link-before.txt", &before_links)?;
+                write_evidence("ip-route-before.txt", &before_routes)?;
+                write_evidence("ip-rule-before.txt", &before_rules)?;
+                let before_devices = tun_devices(&before_links);
+                // Resolve a public HTTP target before TUN takes over routing, then
+                // request it by IP through the default route while TUN is active.
+                // (The machine's LAN subnet is on-link, so a local HTTP service is
+                // reached through main rather than through the TUN table.)
+                let target_ip = ("example.com", 80)
+                    .to_socket_addrs()
+                    .map_err(|error| format!("resolve example.com: {error}"))?
+                    .find_map(|addr| match addr {
+                        std::net::SocketAddr::V4(v4) => Some(v4.ip().to_string()),
+                        std::net::SocketAddr::V6(_) => None,
+                    })
+                    .ok_or_else(|| "example.com has no IPv4 address".to_owned())?;
+
+                let started = Instant::now();
+                crate::store::patch_verge(r#"{"enable_tun_mode":true}"#.to_owned())
+                    .await
+                    .map_err(|error| format!("enable TUN: {error}"))?;
+
+                let active = crate::core::status();
+                check(active.mode == "service", format!("expected service mode, got {}", active.mode))?;
+                check(active.pid > 0, "the service core must report a pid")?;
+                let core_user = ps_user(active.pid)?;
+                check(
+                    core_user == "root",
+                    format!("the service core pid {} runs as {core_user}, expected root", active.pid),
+                )?;
+                check(
+                    active.pid != sidecar.pid,
+                    "the service core must replace the sidecar process",
+                )?;
+                let sidecar_gone = !Path::new(&format!("/proc/{}", sidecar.pid)).exists();
+                check(sidecar_gone, "the previous sidecar core must be gone")?;
+
+                let saved_clash = std::fs::read_to_string(paths.clash())
+                    .map_err(|error| format!("config.yaml: {error}"))?;
+                check(saved_clash.contains("tun:"), "config.yaml has the tun section")?;
+                let rendered = std::fs::read_to_string(&paths.runtime_config)
+                    .map_err(|error| format!("clash-verge.yaml: {error}"))?;
+                check(
+                    rendered.contains("enable: true") && rendered.contains("dns-hijack"),
+                    format!("rendered clash-verge.yaml lacks the enabled tun section:\n{rendered}"),
+                )?;
+                write_evidence("clash-verge.yaml", &rendered)?;
+
+                let configs = crate::api::configs()
+                    .await
+                    .map_err(|error| format!("GET /configs through the service socket: {error}"))?;
+                check(
+                    configs.mixed_port == mixed_port,
+                    format!("core reports mixed-port {}, expected {mixed_port}", configs.mixed_port),
+                )?;
+
+                // Hot reload in service mode stages the new runtime and keeps the pid.
+                crate::store::patch_clash(r#"{"log-level":"debug"}"#.to_owned())
+                    .await
+                    .map_err(|error| format!("service-mode hot reload: {error}"))?;
+                let reloaded = crate::core::status();
+                check(
+                    reloaded.pid == active.pid,
+                    format!("a hot reload must keep pid {}, now {}", active.pid, reloaded.pid),
+                )?;
+                let debug_configs = crate::api::configs()
+                    .await
+                    .map_err(|error| format!("GET /configs after reload: {error}"))?;
+                check(
+                    debug_configs.log_level == "debug",
+                    format!("hot reload did not reach the core: log-level={}", debug_configs.log_level),
+                )?;
+                let mut log_count = 0usize;
+                for _ in 0..40 {
+                    log_count = crate::core::logs().len();
+                    if log_count > 0 {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                check(log_count > 0, "core logs must arrive through the service")?;
+
+                let during_links = sh("ip", &["-o", "-d", "link", "show", "type", "tun"])?;
+                let during_routes = sh("ip", &["route", "show", "table", "all"])?;
+                let during_rules = sh("ip", &["rule", "show"])?;
+                write_evidence("ip-link-tun.txt", &during_links)?;
+                write_evidence("ip-route-tun.txt", &during_routes)?;
+                write_evidence("ip-rule-tun.txt", &during_rules)?;
+                let during_devices = tun_devices(&during_links);
+                let added_devices: Vec<&String> =
+                    during_devices.difference(&before_devices).collect();
+                check(
+                    !added_devices.is_empty(),
+                    format!("no TUN device appeared after enabling TUN:\n{during_links}"),
+                )?;
+                let tun_name = added_devices[0].clone();
+                let stats_before = sh("ip", &["-s", "link", "show", "dev", &tun_name])?;
+                write_evidence("ip-link-stats-before.txt", &stats_before)?;
+
+                let before_route_lines: BTreeSet<&str> = before_routes.lines().collect();
+                let added_routes: Vec<&str> = during_routes
+                    .lines()
+                    .filter(|line| !before_route_lines.contains(line))
+                    .collect();
+                check(
+                    !added_routes.is_empty(),
+                    "auto-route must add at least one route entry",
+                )?;
+                check(
+                    added_routes
+                        .iter()
+                        .any(|line| line.contains(&tun_name) || line.contains("table")),
+                    format!("the added routes do not reference the TUN device or route tables: {added_routes:?}"),
+                )?;
+                let before_rule_lines: BTreeSet<&str> = before_rules.lines().collect();
+                let added_rules: Vec<&str> = during_rules
+                    .lines()
+                    .filter(|line| !before_rule_lines.contains(line))
+                    .collect();
+                check(!added_rules.is_empty(), "auto-route must add ip rule entries")?;
+
+                let url = format!("http://{target_ip}/");
+                let mut child = tokio::process::Command::new("curl")
+                    .args([
+                        "--noproxy",
+                        "*",
+                        "-4",
+                        "-sS",
+                        "-H",
+                        "Host: example.com",
+                        "--limit-rate",
+                        "800",
+                        "--max-time",
+                        "10",
+                        "-w",
+                        "%{http_code}",
+                        "-o",
+                        "/dev/null",
+                        &url,
+                    ])
+                    .env_remove("http_proxy")
+                    .env_remove("https_proxy")
+                    .env_remove("HTTP_PROXY")
+                    .env_remove("HTTPS_PROXY")
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .map_err(|error| format!("spawn curl: {error}"))?;
+                let service_ipc = super::service_core_ipc_path();
+                let client = crate::core::ready::client(&service_ipc)?;
+                let request_started = Instant::now();
+                let mut matched_snapshot: Option<serde_json::Value> = None;
+                while request_started.elapsed() < Duration::from_secs(8) {
+                    if let Ok(response) = client
+                        .get("http://localhost/connections")
+                        .timeout(Duration::from_secs(1))
+                        .send()
+                        .await
+                        && let Ok(snapshot) = response.json::<serde_json::Value>().await
+                        && let Some(connections) = snapshot.get("connections").and_then(|v| v.as_array())
+                        && connections.iter().any(|connection| {
+                            connection
+                                .pointer("/metadata/type")
+                                .and_then(|v| v.as_str())
+                                .is_some_and(|kind| kind.eq_ignore_ascii_case("tun"))
+                                && connection
+                                    .pointer("/metadata/destinationIP")
+                                    .and_then(|v| v.as_str())
+                                    .is_some_and(|ip| ip == target_ip)
+                                && connection
+                                    .pointer("/metadata/destinationPort")
+                                    .and_then(|v| v.as_str())
+                                    .is_some_and(|port| port == "80")
+                        })
+                    {
+                        matched_snapshot = Some(snapshot);
+                        break;
+                    }
+                    if child.try_wait().map_err(|error| format!("curl wait: {error}"))?.is_some() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                let curl_output = child
+                    .wait_with_output()
+                    .await
+                    .map_err(|error| format!("curl output: {error}"))?;
+                let http_code = String::from_utf8_lossy(&curl_output.stdout).trim().to_owned();
+                let curl_stderr = String::from_utf8_lossy(&curl_output.stderr).trim().to_owned();
+                write_evidence(
+                    "curl.txt",
+                    &format!("url={url}\nexit={}\nhttp_code={http_code}\nstderr={curl_stderr}\n", curl_output.status),
+                )?;
+                check(
+                    http_code == "200",
+                    format!("curl {url} returned {http_code} (exit {}): {curl_stderr}", curl_output.status),
+                )?;
+                let snapshot = matched_snapshot.ok_or_else(|| {
+                    format!(
+                        "no TUN inbound connection to {target_ip}:80 ({url}) appeared in the core's /connections during curl"
+                    )
+                })?;
+                let snapshot_text = serde_json::to_string_pretty(&snapshot)
+                    .map_err(|error| format!("connections json: {error}"))?;
+                write_evidence("connections.json", &snapshot_text)?;
+
+                let stats_after = sh("ip", &["-s", "link", "show", "dev", &tun_name])?;
+                write_evidence("ip-link-stats-after.txt", &stats_after)?;
+                check(
+                    stats_after != stats_before,
+                    "the TUN device must show traffic counters after the request",
+                )?;
+
+                crate::store::patch_verge(r#"{"enable_tun_mode":false}"#.to_owned())
+                    .await
+                    .map_err(|error| format!("disable TUN: {error}"))?;
+                let disabled = crate::core::status();
+                check(
+                    disabled.mode == "sidecar",
+                    format!("disabling TUN must return to sidecar mode, got {}", disabled.mode),
+                )?;
+                let disabled_user = ps_user(disabled.pid)?;
+                check(
+                    disabled_user != "root",
+                    format!("the sidecar core pid {} must not run as root", disabled.pid),
+                )?;
+                let after_clash = std::fs::read_to_string(paths.clash())
+                    .map_err(|error| format!("config.yaml after disable: {error}"))?;
+                check(
+                    !after_clash.contains("\ntun:\n"),
+                    "config.yaml must drop the tun section when TUN turns off",
+                )?;
+                let after_rendered = std::fs::read_to_string(&paths.runtime_config)
+                    .map_err(|error| format!("clash-verge.yaml after disable: {error}"))?;
+                check(
+                    after_rendered.contains("enable: false"),
+                    "clash-verge.yaml must render tun enable: false after disabling",
+                )?;
+
+                let after_links = sh("ip", &["-o", "-d", "link", "show", "type", "tun"])?;
+                let after_routes = sh("ip", &["route", "show", "table", "all"])?;
+                let after_rules = sh("ip", &["rule", "show"])?;
+                write_evidence("ip-link-after.txt", &after_links)?;
+                write_evidence("ip-route-after.txt", &after_routes)?;
+                write_evidence("ip-rule-after.txt", &after_rules)?;
+                check(
+                    tun_devices(&after_links) == before_devices,
+                    format!("the TUN device did not disappear: before={before_devices:?} after={:?}", tun_devices(&after_links)),
+                )?;
+                let sorted_lines = |text: &str| -> Vec<String> {
+                    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+                    lines.sort();
+                    lines
+                };
+                check(
+                    sorted_lines(&after_routes) == sorted_lines(&before_routes),
+                    "the route table must be restored to its pre-test entries",
+                )?;
+                check(
+                    sorted_lines(&after_rules) == sorted_lines(&before_rules),
+                    "the ip rules must be restored to their pre-test entries",
+                )?;
+                check(
+                    !service_ipc.exists(),
+                    format!("the service core socket must be removed after stopping it: {}", service_ipc.display()),
+                )?;
+
+                let tun_active = started.elapsed();
+                check(
+                    tun_active < Duration::from_secs(60),
+                    format!("TUN was active for {:?}, longer than the 60s shared-machine window", tun_active),
+                )?;
+
+                crate::core::stop()
+                    .await
+                    .map_err(|error| format!("stop sidecar: {error}"))?;
+                check(
+                    crate::core::status().mode == "notRunning",
+                    "the core must be stopped at the end",
+                )?;
+                Ok(format!(
+                    "tun_device={tun_name}\nsidecar_pid={} sidecar_user={sidecar_user}\nservice_pid={} service_user={core_user}\nadded_routes={added_routes:?}\nadded_rules={added_rules:?}\ntun_active_ms={}\nlog_count={log_count}\ncurl_url={url}\ncurl_target_ip={target_ip}\ncurl_http={http_code}\nservice_pid_after_disable={} service_user_after_disable={disabled_user}\n",
+                    sidecar.pid,
+                    active.pid,
+                    tun_active.as_millis(),
+                    disabled.pid,
+                ))
+            }
+            .await;
+
+            if crate::core::status().mode != "notRunning" {
+                let _ = crate::core::stop().await;
+            }
+            match outcome {
+                Ok(summary) => {
+                    write_evidence("summary.txt", &summary).expect("write summary evidence");
+                    println!("{summary}");
+                }
+                Err(error) => {
+                    let _ = write_evidence("failure.txt", &error);
+                    panic!("TUN live test failed: {error}");
+                }
+            }
         }
     }
 }

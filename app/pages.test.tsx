@@ -1724,3 +1724,93 @@ test("a failed service action shows its error in the system card", async () => {
   await app.waitFor("id:setting-service-error");
   expect(app.texts()).toContain("sudo could not run the service command (a terminal is required)");
 });
+
+test("the TUN switch asks for the service when it is not installed and toggles once installed", async () => {
+  let status = { state: "notInstalled", version: "", protocol: "", detail: "" };
+  const calls: string[] = [];
+  const patches: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.serviceStatus": async () => status,
+      "Native.installService": async () => {
+        calls.push("install");
+        status = { state: "installed", version: "0.1.0", protocol: "2.6", detail: "" };
+      },
+      "Native.patchVerge": async (patch: string) => {
+        patches.push(patch);
+        return JSON.stringify({ ...JSON.parse(patch), start_page: "/" });
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("text:Not installed");
+  await app.press("id:setting-tun");
+  await app.waitFor("id:tun-install-dialog");
+  expect(app.texts()).toContain("Service required");
+  expect(patches).toEqual([]);
+  await app.press("id:tun-install-confirm");
+  await app.waitFor("text:Installed · v0.1.0");
+  expect(calls).toEqual(["install"]);
+
+  await app.press("id:setting-tun");
+  await app.waitUntil(() => patches.length === 1);
+  expect(patches).toEqual(['{"enable_tun_mode":true}']);
+  expect(app.accessibility("id:setting-tun")?.checked).toBe("true");
+});
+
+test("a failed TUN switch shows the error and leaves the switch off", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({ start_page: "/", enable_tun_mode: false }),
+      "Native.serviceStatus": async () => ({
+        state: "installed",
+        version: "0.1.0",
+        protocol: "2.6",
+        detail: "",
+      }),
+      "Native.patchVerge": async () => {
+        throw new Error("the privileged service did not answer");
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:setting-tun");
+  await app.press("id:setting-tun");
+  await app.waitFor("id:setting-system-error");
+  expect(app.texts()).toContain("the privileged service did not answer");
+  expect(app.accessibility("id:setting-tun")?.checked).toBe("false");
+});
+
+test("a service-mode core is shown as service mode in the home card and settings", async () => {
+  const serviceCore = {
+    mode: "service",
+    pid: 4242,
+    since: 1797240000,
+    version: "v1.19.35",
+    lastError: "",
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.coreStatus": serviceCore,
+      "Native.verge": JSON.stringify({ start_page: "/", enable_tun_mode: true }),
+      "Native.serviceStatus": async () => ({
+        state: "installed",
+        version: "0.1.0",
+        protocol: "2.6",
+        detail: "",
+      }),
+    }),
+  });
+
+  await app.waitFor("id:core-panel");
+  expect(app.texts()).toContain("Service mode");
+  await app.press("id:route-settings");
+  await app.waitFor("id:setting-core-mode");
+  expect(app.texts()).toContain("Service mode");
+  expect(app.accessibility("id:setting-tun")?.checked).toBe("true");
+});

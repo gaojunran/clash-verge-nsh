@@ -31,6 +31,26 @@ const EXIT_POLL: Duration = Duration::from_millis(100);
 enum Mode {
     NotRunning,
     Sidecar,
+    Service,
+}
+
+/// Which core owner a fresh start should choose (`startup_decision` in upstream
+/// `core/manager/lifecycle.rs:39`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum StartupChoice {
+    Service,
+    Sidecar,
+    ReconcileAndSidecar,
+    Wait,
+}
+
+fn startup_decision(tun_enabled: bool, service_state: &str) -> StartupChoice {
+    match service_state {
+        "installed" => StartupChoice::Service,
+        "notInstalled" if !tun_enabled => StartupChoice::Sidecar,
+        _ if tun_enabled => StartupChoice::ReconcileAndSidecar,
+        _ => StartupChoice::Wait,
+    }
 }
 
 /// What the manager knows, plus the handles that end a run: the flag the supervisor
@@ -47,6 +67,8 @@ struct Status {
     release: Option<JoinHandle<()>>,
     stop: Option<Arc<AtomicBool>>,
     exited: Option<Arc<Notify>>,
+    logs_task: Option<JoinHandle<()>>,
+    status_task: Option<JoinHandle<()>>,
 }
 
 impl Default for Status {
@@ -60,6 +82,8 @@ impl Default for Status {
             release: None,
             stop: None,
             exited: None,
+            logs_task: None,
+            status_task: None,
         }
     }
 }
@@ -69,6 +93,7 @@ impl Status {
         CoreStatus {
             mode: match self.mode {
                 Mode::Sidecar => "sidecar".into(),
+                Mode::Service => "service".into(),
                 Mode::NotRunning => "notRunning".into(),
             },
             pid: self.pid,
@@ -85,6 +110,12 @@ impl Status {
         self.since = 0;
         self.stop = None;
         self.exited = None;
+        if let Some(task) = self.logs_task.take() {
+            task.abort();
+        }
+        if let Some(task) = self.status_task.take() {
+            task.abort();
+        }
     }
 }
 
@@ -93,6 +124,9 @@ pub struct CoreManager {
     /// A binary named outright, which is what a test does; production resolves the one
     /// `verge.yaml` names (`binary::resolve`).
     fixed_core: Option<PathBuf>,
+    /// Whether a start consults the privileged service; tests that run a temp
+    /// home with `with_core` stay on the sidecar path.
+    service_enabled: bool,
     status: Arc<Mutex<Status>>,
     /// Serializes start, stop and restart: two of them at once would fight for the lock
     /// and for the process.
@@ -111,6 +145,7 @@ impl CoreManager {
         Self {
             paths,
             fixed_core: None,
+            service_enabled: true,
             status: Arc::new(Mutex::new(Status::default())),
             lifecycle: tokio::sync::Mutex::new(()),
         }
@@ -122,6 +157,7 @@ impl CoreManager {
     fn with_core(paths: Paths, binary: PathBuf) -> Self {
         Self {
             fixed_core: Some(binary),
+            service_enabled: false,
             ..Self::new(paths)
         }
     }
@@ -157,29 +193,120 @@ impl CoreManager {
 
     /// Hands the running core a new config: `PUT /configs?force=true` first, and only when
     /// that fails a restart, which costs the user every connection it held
-    /// (`src-tauri/src/core/manager/config.rs:444`).
+    /// (`src-tauri/src/core/manager/config.rs:444`). In service mode the bundle is
+    /// staged through the service and the core reloads the staged config path.
     pub async fn reload(&self) -> Result<(), String> {
         let _lifecycle = self.lifecycle.lock().await;
-        if self.status().mode != Mode::Sidecar {
-            return Err("the core is not running".into());
-        }
-        let client = ready::client(&self.paths.core_ipc())?;
-        match apply::reload(&client, &self.config()).await {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                eprintln!("core: the hot reload failed ({error}); restarting instead");
-                self.stop_locked().await?;
-                self.start_locked().await
+        let mode = self.status().mode;
+        match mode {
+            Mode::NotRunning => return Err("the core is not running".into()),
+            Mode::Sidecar => {
+                let client = ready::client(&self.paths.core_ipc())?;
+                match apply::reload(&client, &self.config()).await {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!("core: the hot reload failed ({error}); restarting instead");
+                        self.stop_locked().await?;
+                        self.start_locked().await
+                    }
+                }
             }
+            Mode::Service => {
+                let binary = self.binary()?;
+                match crate::service::native::reload_core_in(&self.paths.home, &binary).await {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        eprintln!(
+                            "core: the service hot reload failed ({error}); restarting instead"
+                        );
+                        self.stop_locked().await?;
+                        self.start_locked().await
+                    }
+                }
+            }
+        }
+    }
+
+    /// Explicit sidecar/service starts used by the TUN switch transaction to
+    /// restore a precise previous mode instead of re-deciding it.
+    pub(crate) async fn start_as_sidecar(&self) -> Result<(), String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        let mode = self.status().mode;
+        match mode {
+            Mode::Sidecar => Ok(()),
+            Mode::NotRunning => self.start_sidecar_locked().await,
+            Mode::Service => Err("the core is running under the service".into()),
+        }
+    }
+
+    pub(crate) async fn start_as_service(&self) -> Result<(), String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        let mode = self.status().mode;
+        match mode {
+            Mode::Service => Ok(()),
+            Mode::NotRunning => self.start_service_locked().await,
+            Mode::Sidecar => Err("the core is running as a sidecar".into()),
         }
     }
 
     /// [`Self::start`] with the lifecycle lock already held.
     async fn start_locked(&self) -> Result<(), String> {
-        if self.status().mode == Mode::Sidecar {
+        let mode = self.status().mode;
+        if mode != Mode::NotRunning {
             return Ok(());
         }
 
+        if !self.service_enabled {
+            return self.start_sidecar_locked().await;
+        }
+
+        let tun_enabled = crate::store::config()
+            .verge_snapshot()
+            .enable_tun_mode
+            .unwrap_or(false);
+        let service = crate::service::service_status().await;
+        let notice = match startup_decision(tun_enabled, &service.state) {
+            StartupChoice::Service => {
+                return self.start_service_locked().await;
+            }
+            StartupChoice::Sidecar => None,
+            StartupChoice::Wait => {
+                let detail = if service.detail.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", service.detail)
+                };
+                return Err(self.fail(format!(
+                    "the privileged service needs to be reinstalled before the core can start{detail}"
+                )));
+            }
+            StartupChoice::ReconcileAndSidecar => {
+                let reason = match service.state.as_str() {
+                    "notInstalled" => "the privileged service is not installed".to_owned(),
+                    _ if service.detail.is_empty() => {
+                        "the privileged service needs to be reinstalled".to_owned()
+                    }
+                    _ => format!("the privileged service is unavailable: {}", service.detail),
+                };
+                crate::store::reconcile_tun_unavailable()
+                    .await
+                    .map_err(|error| {
+                        self.fail(format!(
+                            "could not disable TUN mode while the service is unavailable: {error}"
+                        ))
+                    })?;
+                Some(format!("TUN mode was disabled because {reason}"))
+            }
+        };
+        self.start_sidecar_locked().await?;
+        if let Some(notice) = notice {
+            self.status().last_error = notice;
+        }
+        Ok(())
+    }
+
+    /// Starts a core as the user's own child process (the sidecar mode).
+    async fn start_sidecar_locked(&self) -> Result<(), String> {
         let config = self.config();
         if !config.is_file() {
             return Err(self.fail(format!("the core has no config file: {}", config.display())));
@@ -248,8 +375,53 @@ impl CoreManager {
         Ok(())
     }
 
+    /// Starts the core under the privileged service (root) and wires the log
+    /// and status pollers that stand in for a child process handle.
+    async fn start_service_locked(&self) -> Result<(), String> {
+        let config = self.config();
+        if !config.is_file() {
+            return Err(self.fail(format!("the core has no config file: {}", config.display())));
+        }
+        let binary = self.binary().map_err(|error| self.fail(error))?;
+        ring::prepare(&self.paths).map_err(|error| self.fail(error))?;
+        let info = crate::service::native::core_start_in(&self.paths.home, &binary)
+            .await
+            .map_err(|error| self.fail(error))?;
+        let mut status = self.status();
+        status.mode = Mode::Service;
+        status.pid = info.pid;
+        status.since = info.since;
+        status.version = info.version;
+        status.last_error.clear();
+        status.release = None;
+        status.stop = None;
+        status.exited = None;
+        status.logs_task = Some(spawn_service_logs());
+        status.status_task = info
+            .pid
+            .gt(&0)
+            .then(|| spawn_service_status_poll(Arc::clone(&self.status), info.pid));
+        Ok(())
+    }
+
     /// [`Self::stop`] with the lifecycle lock already held.
     async fn stop_locked(&self) -> Result<(), String> {
+        let mode = self.status().mode;
+        if mode == Mode::Service {
+            let mut status = self.status();
+            if let Some(task) = status.logs_task.take() {
+                task.abort();
+            }
+            if let Some(task) = status.status_task.take() {
+                task.abort();
+            }
+            drop(status);
+            crate::service::native::core_stop_via_service().await?;
+            let mut status = self.status();
+            status.stopped();
+            status.last_error.clear();
+            return Ok(());
+        }
         let (stop, exited) = {
             let status = self.status();
             (status.stop.clone(), status.exited.clone())
@@ -355,6 +527,58 @@ fn supervise(
     });
 }
 
+fn spawn_service_logs() -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut last_line: Option<String> = None;
+        loop {
+            match crate::service::native::service_logs().await {
+                Ok(lines) => {
+                    let start = match &last_line {
+                        None => 0,
+                        Some(last) => lines
+                            .iter()
+                            .rposition(|line| line == last)
+                            .map_or(0, |index| index + 1),
+                    };
+                    for line in lines.iter().skip(start) {
+                        ring::append(line.clone());
+                    }
+                    last_line = lines.last().cloned();
+                }
+                Err(_) => {}
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+}
+
+fn spawn_service_status_poll(status: Arc<Mutex<Status>>, expected_pid: u32) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            match crate::service::native::service_snapshot().await {
+                Ok((active, _, _)) => {
+                    if !active {
+                        let mut state = status.lock().unwrap_or_else(|poison| poison.into_inner());
+                        if state.mode == Mode::Service && state.pid == expected_pid {
+                            state.mode = Mode::NotRunning;
+                            state.pid = 0;
+                            state.since = 0;
+                            if let Some(task) = state.logs_task.take() {
+                                task.abort();
+                            }
+                            state.status_task.take();
+                            state.last_error = "the core stopped under the service".into();
+                        }
+                        break;
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+    })
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -381,6 +605,24 @@ pub async fn restart() -> Result<(), String> {
 
 pub async fn reload() -> Result<(), String> {
     global().reload().await
+}
+
+pub(crate) async fn start_sidecar_explicit() -> Result<(), String> {
+    global().start_as_sidecar().await
+}
+
+pub(crate) async fn start_service_explicit() -> Result<(), String> {
+    global().start_as_service().await
+}
+
+/// The core's API socket in the mode that is running: the app home's socket
+/// for a sidecar, the service's per-user socket for a service core.
+pub(crate) fn ipc_path() -> PathBuf {
+    if global().status().mode == Mode::Service {
+        crate::service::native::service_core_ipc_path()
+    } else {
+        store::paths().core_ipc()
+    }
 }
 
 /// The structured lines the core wrote, oldest first (`coreLogs()`).
@@ -452,6 +694,29 @@ mod tests {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
                 .expect("an executable");
         }
+    }
+
+    #[test]
+    fn startup_decision_follows_the_service_table_and_reconciles_tun() {
+        use super::{StartupChoice, startup_decision};
+        assert_eq!(startup_decision(false, "installed"), StartupChoice::Service);
+        assert_eq!(startup_decision(true, "installed"), StartupChoice::Service);
+        assert_eq!(
+            startup_decision(false, "notInstalled"),
+            StartupChoice::Sidecar
+        );
+        assert_eq!(
+            startup_decision(true, "notInstalled"),
+            StartupChoice::ReconcileAndSidecar
+        );
+        assert_eq!(
+            startup_decision(true, "versionMismatch"),
+            StartupChoice::ReconcileAndSidecar
+        );
+        assert_eq!(
+            startup_decision(false, "versionMismatch"),
+            StartupChoice::Wait
+        );
     }
 
     #[tokio::test]

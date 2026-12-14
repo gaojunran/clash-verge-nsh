@@ -262,7 +262,7 @@ export function TestsPage() {
   const siteResults = signal<Record<string, SiteResult>>({});
   const sites = readTestList();
 
-  const running = () => status().mode === "sidecar";
+  const running = () => status().mode !== "notRunning";
 
   const load = async () => {
     try {
@@ -274,12 +274,12 @@ export function TestsPage() {
     }
   };
 
-  const initiallyRunning = status().mode === "sidecar";
+  const initiallyRunning = status().mode !== "notRunning";
   if (initiallyRunning) void load();
   let wasRunning = initiallyRunning;
   const tick = setInterval(() => {
     const next = Native.coreStatus();
-    const nowRunning = next.mode === "sidecar";
+    const nowRunning = next.mode !== "notRunning";
     status.set(next);
     if (nowRunning && !wasRunning) void load();
     wasRunning = nowRunning;

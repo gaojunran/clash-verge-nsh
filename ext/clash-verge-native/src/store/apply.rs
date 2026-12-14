@@ -13,9 +13,10 @@ use clash_verge_profile::IProfiles;
 use serde_yaml_ng::Mapping;
 
 use super::{
-    CLASH_HEADER, Config, PROFILES_HEADER,
+    CLASH_HEADER, Config, PROFILES_HEADER, VERGE_HEADER,
     clash::{CoreEffect, IClashTemp},
     io,
+    verge::IVerge,
 };
 
 /// One file's contents before a transaction, so a failed change can put it back.
@@ -123,7 +124,7 @@ pub async fn commit_profiles<R>(
     transaction.commit();
 
     if affects_runtime
-        && crate::core::status().mode == "sidecar"
+        && crate::core::status().mode != "notRunning"
         && let Err(error) = crate::core::reload().await
     {
         // The files and layers stay as written: the save succeeded, only handing
@@ -200,7 +201,7 @@ where
 /// Hands a saved config to the core this app runs, if it runs: keys the core
 /// cannot change under a reload (ports, controller address, secret) restart it.
 async fn apply_to_core(effect: CoreEffect) -> Result<(), String> {
-    if crate::core::status().mode != "sidecar" {
+    if crate::core::status().mode == "notRunning" {
         return Ok(());
     }
     match effect {
@@ -215,14 +216,197 @@ pub async fn patch_clash(store: &Config, patch: Mapping) -> Result<IClashTemp, S
     commit_clash(store, patch, apply_to_core).await
 }
 
+/// Applies a verge patch under the write lock. Patches that do not touch
+/// `enable_tun_mode` only write `verge.yaml`; a TUN switch writes the TUN
+/// section of `config.yaml`, renders `clash-verge.yaml`, and runs the core
+/// transition through `apply` (with `restore` putting the previous running
+/// core back when the transition fails).
+pub async fn commit_verge_tun<F, Fut, R, RFut>(
+    store: &Config,
+    patch: &IVerge,
+    apply: F,
+    restore: R,
+) -> Result<IVerge, String>
+where
+    F: FnOnce(bool, String) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+    R: FnOnce(String) -> RFut,
+    RFut: std::future::Future<Output = Result<(), String>>,
+{
+    let Some(enable) = patch.enable_tun_mode else {
+        return store.patch_verge(patch).await;
+    };
+
+    let _write = super::lock_write().await;
+    let mut snapshots = Vec::new();
+    capture(&mut snapshots, store.paths().verge())?;
+    capture(&mut snapshots, store.paths().clash())?;
+    capture(&mut snapshots, &store.paths().runtime_config)?;
+
+    let previous_clash = store.clash_snapshot();
+    let previous_verge = store.verge_snapshot();
+    let previous_runtime = store.runtime_snapshot();
+    let previous_mode = crate::core::status().mode;
+
+    let clash = store.clash();
+    let verge = store.verge();
+    let runtime = store.runtime();
+    let transaction = DraftTransaction::begin(vec![&clash, &verge, &runtime])
+        .map_err(|busy| format!("another configuration update is running: {busy}"))?;
+
+    let applied = async {
+        verge.edit_draft(|draft| draft.patch_config(patch));
+        clash.edit_draft(|draft| {
+            if enable {
+                draft.ensure_tun_defaults();
+            } else {
+                draft.remove_tun();
+            }
+        });
+        let latest_verge = verge.latest_arc();
+        io::save_yaml(&store.paths().verge(), &**latest_verge, Some(VERGE_HEADER))?;
+        let latest_clash = clash.latest_arc();
+        io::save_yaml(
+            &store.paths().clash(),
+            &(**latest_clash).0,
+            Some(CLASH_HEADER),
+        )?;
+        crate::render::render_current(store).await?;
+        Ok::<IVerge, String>((**latest_verge).clone())
+    }
+    .await;
+
+    let patched = match applied {
+        Ok(patched) => patched,
+        Err(error) => {
+            transaction.rollback();
+            restore_all(&snapshots);
+            store.reset_tun_layers(
+                previous_clash.clone(),
+                previous_verge.clone(),
+                previous_runtime.clone(),
+            );
+            return Err(error);
+        }
+    };
+
+    transaction.commit();
+
+    if let Err(error) = apply(enable, previous_mode.clone()).await {
+        restore_all(&snapshots);
+        store.reset_tun_layers(previous_clash, previous_verge, previous_runtime);
+        return match restore(previous_mode).await {
+            Ok(()) => Err(error),
+            Err(restore_error) => Err(format!(
+                "{error}; the previous core state could not be restored: {restore_error}"
+            )),
+        };
+    }
+
+    Ok(patched)
+}
+
+/// The core-side effect of a TUN switch: enabling requires the service and
+/// restarts a running sidecar core under it; disabling stops a service core
+/// and returns to sidecar when one was running.
+async fn apply_tun_effect(enabled: bool, previous_mode: String) -> Result<(), String> {
+    if enabled {
+        let service = crate::service::service_status().await;
+        if service.state != "installed" {
+            return Err(match service.state.as_str() {
+                "notInstalled" => {
+                    "TUN mode requires the privileged service: install it first".to_owned()
+                }
+                _ if !service.detail.is_empty() => format!(
+                    "TUN mode requires a compatible privileged service: {}",
+                    service.detail
+                ),
+                _ => "TUN mode requires a compatible privileged service: reinstall it first"
+                    .to_owned(),
+            });
+        }
+        if previous_mode == "sidecar" || previous_mode == "service" {
+            crate::core::stop().await?;
+            crate::core::start_service_explicit().await?;
+        }
+        return Ok(());
+    }
+
+    match previous_mode.as_str() {
+        "service" => {
+            crate::core::stop().await?;
+            crate::core::start_sidecar_explicit().await?;
+        }
+        "sidecar" => {
+            crate::core::restart().await?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Puts the core that was running before a failed TUN switch back.
+async fn restore_core_mode(previous_mode: String) -> Result<(), String> {
+    match previous_mode.as_str() {
+        "sidecar" => crate::core::start_sidecar_explicit().await,
+        "service" => crate::core::start_service_explicit().await,
+        _ => Ok(()),
+    }
+}
+
+/// The production entry point for `patchVerge`: a TUN switch renders and
+/// changes the running core; every other field just writes `verge.yaml`.
+pub async fn patch_verge(store: &Config, patch: &IVerge) -> Result<IVerge, String> {
+    commit_verge_tun(store, patch, apply_tun_effect, restore_core_mode).await
+}
+
+/// Startup reconcile (`feat/tun.rs::reconcile_startup_tun_availability`): when
+/// the service is unavailable, clear `enable_tun_mode` in `verge.yaml` and
+/// re-render so a sidecar start cannot inherit an enabled TUN config. This
+/// path only writes preferences and renders; it never touches the core.
+pub async fn reconcile_tun_unavailable(store: &Config) -> Result<(), String> {
+    let _write = super::lock_write().await;
+    let mut snapshots = Vec::new();
+    capture(&mut snapshots, store.paths().verge())?;
+    capture(&mut snapshots, &store.paths().runtime_config)?;
+    let previous_clash = store.clash_snapshot();
+    let previous_verge = store.verge_snapshot();
+    let previous_runtime = store.runtime_snapshot();
+
+    let verge = store.verge();
+    let runtime = store.runtime();
+    let transaction = DraftTransaction::begin(vec![&verge, &runtime])
+        .map_err(|busy| format!("another configuration update is running: {busy}"))?;
+    let applied = async {
+        verge.edit_draft(|draft| draft.enable_tun_mode = Some(false));
+        let latest = verge.latest_arc();
+        io::save_yaml(&store.paths().verge(), &**latest, Some(VERGE_HEADER))?;
+        crate::render::render_current(store).await?;
+        Ok::<(), String>(())
+    }
+    .await;
+    match applied {
+        Ok(()) => {
+            transaction.commit();
+            Ok(())
+        }
+        Err(error) => {
+            transaction.rollback();
+            restore_all(&snapshots);
+            store.reset_tun_layers(previous_clash, previous_verge, previous_runtime);
+            Err(error)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use serde_yaml_ng::Mapping;
 
-    use super::{CoreEffect, commit_clash};
-    use crate::store::{Config, Paths, clash::IClashTemp, ensure_defaults};
+    use super::{CoreEffect, commit_clash, commit_verge_tun};
+    use crate::store::{Config, Paths, clash::IClashTemp, ensure_defaults, verge::IVerge};
 
     const SUBSCRIPTION: &str = r#"
 proxies:
@@ -421,6 +605,225 @@ rules:
             "debug",
             "the known key is written too"
         );
+    }
+
+    fn verge_patch(json: &str) -> IVerge {
+        serde_json::from_str(json).expect("a verge patch")
+    }
+
+    #[tokio::test]
+    async fn enabling_tun_writes_the_template_and_renders_tun_and_fake_ip_dns() {
+        let (_tmp, paths) = home();
+        let store = Config::at(paths.clone());
+        let calls = std::cell::RefCell::new(Vec::new());
+
+        commit_verge_tun(
+            &store,
+            &verge_patch(r#"{"enable_tun_mode":true}"#),
+            |enabled, previous| {
+                calls.borrow_mut().push((enabled, previous));
+                async { Ok(()) }
+            },
+            |_| async { Ok(()) },
+        )
+        .await
+        .expect("tun mode turns on");
+
+        assert_eq!(calls.borrow().as_slice(), [(true, "notRunning".to_owned())]);
+        assert_eq!(store.verge_snapshot().enable_tun_mode, Some(true));
+        let saved = std::fs::read_to_string(paths.clash()).expect("config.yaml");
+        assert!(
+            saved.contains("tun:\n"),
+            "config.yaml has the tun section: {saved}"
+        );
+        let clash = store.clash_snapshot();
+        let tun = clash
+            .0
+            .get("tun")
+            .and_then(|value| value.as_mapping())
+            .expect("tun mapping");
+        assert_eq!(tun.get("stack"), Some(&"mips".into()));
+        assert_eq!(tun.get("auto-route"), Some(&true.into()));
+        assert_eq!(tun.get("auto-detect-interface"), Some(&true.into()));
+
+        let config = rendered(&paths);
+        let tun = config
+            .get("tun")
+            .and_then(|value| value.as_mapping())
+            .expect("rendered tun");
+        assert_eq!(tun.get("enable"), Some(&true.into()));
+        assert_eq!(tun.get("stack"), Some(&"mips".into()));
+        assert_eq!(tun.get("auto-route"), Some(&true.into()));
+        assert_eq!(tun.get("auto-detect-interface"), Some(&true.into()));
+        assert_eq!(
+            tun.get("dns-hijack"),
+            Some(&serde_yaml_ng::Value::Sequence(vec!["any:53".into()]))
+        );
+        let dns = config
+            .get("dns")
+            .and_then(|value| value.as_mapping())
+            .expect("rendered dns");
+        assert_eq!(dns.get("enable"), Some(&true.into()));
+        assert_eq!(dns.get("enhanced-mode"), Some(&"fake-ip".into()));
+        assert_eq!(dns.get("fake-ip-range"), Some(&"198.18.0.1/16".into()));
+    }
+
+    #[tokio::test]
+    async fn disabling_tun_removes_the_section_and_renders_tun_disabled() {
+        let (_tmp, paths) = home();
+        let store = Config::at(paths.clone());
+
+        commit_verge_tun(
+            &store,
+            &verge_patch(r#"{"enable_tun_mode":true}"#),
+            |_, _| async { Ok(()) },
+            |_| async { Ok(()) },
+        )
+        .await
+        .expect("tun mode turns on");
+        assert!(
+            std::fs::read_to_string(paths.clash())
+                .expect("config.yaml")
+                .contains("tun:\n")
+        );
+
+        let calls = std::cell::RefCell::new(Vec::new());
+        commit_verge_tun(
+            &store,
+            &verge_patch(r#"{"enable_tun_mode":false}"#),
+            |enabled, previous| {
+                calls.borrow_mut().push((enabled, previous));
+                async { Ok(()) }
+            },
+            |_| async { Ok(()) },
+        )
+        .await
+        .expect("tun mode turns off");
+
+        assert_eq!(
+            calls.borrow().as_slice(),
+            [(false, "notRunning".to_owned())]
+        );
+        assert_eq!(store.verge_snapshot().enable_tun_mode, Some(false));
+        let saved = std::fs::read_to_string(paths.clash()).expect("config.yaml");
+        assert!(
+            !saved.contains("\ntun:\n"),
+            "config.yaml drops the tun section: {saved}"
+        );
+        let config = rendered(&paths);
+        let tun = config
+            .get("tun")
+            .and_then(|value| value.as_mapping())
+            .expect("rendered tun");
+        assert_eq!(tun.get("enable"), Some(&false.into()));
+    }
+
+    #[tokio::test]
+    async fn a_failed_tun_switch_restores_files_and_layers_and_restores_the_core() {
+        let (_tmp, paths) = home();
+        let store = Config::at(paths.clone());
+        commit_verge_tun(
+            &store,
+            &verge_patch(r#"{"enable_tun_mode":true}"#),
+            |_, _| async { Ok(()) },
+            |_| async { Ok(()) },
+        )
+        .await
+        .expect("tun mode turns on");
+        let verge_before = std::fs::read(paths.verge()).expect("verge.yaml");
+        let clash_before = std::fs::read(paths.clash()).expect("config.yaml");
+        let runtime_before = std::fs::read(&paths.runtime_config).expect("clash-verge.yaml");
+        let restored = std::cell::RefCell::new(Vec::new());
+
+        let error = commit_verge_tun(
+            &store,
+            &verge_patch(r#"{"enable_tun_mode":false}"#),
+            |_, _| async { Err("the core refused to switch".to_owned()) },
+            |previous| {
+                restored.borrow_mut().push(previous);
+                async { Ok(()) }
+            },
+        )
+        .await
+        .expect_err("the switch fails");
+
+        assert_eq!(error, "the core refused to switch");
+        assert_eq!(
+            std::fs::read(paths.verge()).expect("verge.yaml"),
+            verge_before
+        );
+        assert_eq!(
+            std::fs::read(paths.clash()).expect("config.yaml"),
+            clash_before
+        );
+        assert_eq!(
+            std::fs::read(&paths.runtime_config).expect("clash-verge.yaml"),
+            runtime_before
+        );
+        assert_eq!(store.verge_snapshot().enable_tun_mode, Some(true));
+        assert!(store.clash_snapshot().0.get("tun").is_some());
+        assert_eq!(restored.borrow().as_slice(), ["notRunning".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn a_render_failure_during_a_tun_switch_rolls_back_without_touching_the_core() {
+        let (_tmp, paths) = home();
+        std::fs::write(paths.profiles.join("sub.yaml"), "proxies: [").expect("a broken body");
+        let store = Config::at(paths.clone());
+        let verge_before = std::fs::read(paths.verge()).expect("verge.yaml");
+        let clash_before = std::fs::read(paths.clash()).expect("config.yaml");
+        let touched = std::cell::Cell::new(false);
+
+        let error = commit_verge_tun(
+            &store,
+            &verge_patch(r#"{"enable_tun_mode":true}"#),
+            |_, _| {
+                touched.set(true);
+                async { Ok(()) }
+            },
+            |_| async { Ok(()) },
+        )
+        .await
+        .expect_err("the profile does not parse");
+
+        assert!(error.contains("rendering the profile"), "{error}");
+        assert!(!touched.get(), "a failed render never reaches the core");
+        assert_eq!(
+            std::fs::read(paths.verge()).expect("verge.yaml"),
+            verge_before
+        );
+        assert_eq!(
+            std::fs::read(paths.clash()).expect("config.yaml"),
+            clash_before
+        );
+        assert_eq!(store.verge_snapshot().enable_tun_mode, None);
+        assert!(!paths.runtime_config.exists());
+    }
+
+    #[tokio::test]
+    async fn a_non_tun_verge_patch_only_writes_verge_without_rendering() {
+        let (_tmp, paths) = home();
+        let store = Config::at(paths.clone());
+        let touched = std::cell::Cell::new(false);
+
+        commit_verge_tun(
+            &store,
+            &verge_patch(r#"{"theme_mode":"dark"}"#),
+            |_, _| {
+                touched.set(true);
+                async { Ok(()) }
+            },
+            |_| async { Ok(()) },
+        )
+        .await
+        .expect("theme mode writes");
+
+        assert!(!touched.get());
+        assert!(
+            !paths.runtime_config.exists(),
+            "no render for an unrelated field"
+        );
+        assert_eq!(store.verge_snapshot().theme_mode.as_deref(), Some("dark"));
     }
 
     #[tokio::test]

@@ -172,8 +172,8 @@ mod web {
 pub use native::{
     Config, IRuntime, app_info, clash_json, config, core_name, delete_profile,
     import_local_profile, import_profile, lock_write, patch_clash, patch_verge, paths,
-    pick_profile_file, read_profile_file, reload, reorder_profile, save_profile_file,
-    select_profile, update_all_profiles, update_profile, verge_json,
+    pick_profile_file, read_profile_file, reconcile_tun_unavailable, reload, reorder_profile,
+    save_profile_file, select_profile, update_all_profiles, update_profile, verge_json,
 };
 /// The other layers' tests build a home with it; the store's own call it directly.
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -305,6 +305,16 @@ mod native {
         pub fn reset_clash_layers(&self, clash: IClashTemp, runtime: IRuntime) {
             self.clash_config.edit_draft(|draft| *draft = clash);
             self.clash_config.apply();
+            self.replace_runtime(runtime);
+        }
+
+        /// Puts the clash, verge and runtime layers back after a failed TUN
+        /// switch transaction.
+        pub fn reset_tun_layers(&self, clash: IClashTemp, verge: IVerge, runtime: IRuntime) {
+            self.clash_config.edit_draft(|draft| *draft = clash);
+            self.clash_config.apply();
+            self.verge_config.edit_draft(|draft| *draft = verge);
+            self.verge_config.apply();
             self.replace_runtime(runtime);
         }
 
@@ -503,8 +513,14 @@ mod native {
     pub async fn patch_verge(patch: String) -> Result<String, String> {
         let patch: IVerge =
             serde_json::from_str(&patch).map_err(|error| format!("patchVerge: {error}"))?;
-        let patched = config().patch_verge(&patch).await?;
+        let patched = apply::patch_verge(config(), &patch).await?;
         serde_json::to_string(&patched).map_err(|error| format!("patchVerge: {error}"))
+    }
+
+    /// Clears `enable_tun_mode` and re-renders without touching the core; used
+    /// when the service is unavailable at startup or before uninstalling it.
+    pub async fn reconcile_tun_unavailable() -> Result<(), String> {
+        apply::reconcile_tun_unavailable(config()).await
     }
 
     /// Merges a JSON object of whitelisted mihomo keys into `config.yaml`,

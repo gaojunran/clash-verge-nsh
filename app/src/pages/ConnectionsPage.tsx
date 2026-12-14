@@ -181,7 +181,7 @@ export function ConnectionsPage() {
   const tick = setInterval(() => status.set(Native.coreStatus()), 1000);
   cleanup(() => clearInterval(tick));
 
-  const running = () => status().mode === "sidecar";
+  const running = () => status().mode !== "notRunning";
   const active = () => snapshot().active;
   const visible = () => {
     const search = query().trim().toLowerCase();

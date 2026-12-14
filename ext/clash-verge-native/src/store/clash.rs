@@ -131,6 +131,31 @@ impl IClashTemp {
         Ok(())
     }
 
+    /// Ensures the layer carries the upstream TUN template (D6: the TUN
+    /// switch writes this default section; advanced fields stay untouched when
+    /// already present so a hand-edited config.yaml is not overwritten).
+    pub fn ensure_tun_defaults(&mut self) {
+        let mut tun = match self.0.remove("tun") {
+            Some(Value::Mapping(map)) => map,
+            _ => Mapping::new(),
+        };
+        tun.entry("enable".into()).or_insert(false.into());
+        tun.entry("stack".into())
+            .or_insert(TUN_DEFAULT_STACK.into());
+        tun.entry("auto-route".into()).or_insert(true.into());
+        tun.entry("strict-route".into()).or_insert(false.into());
+        tun.entry("auto-detect-interface".into())
+            .or_insert(true.into());
+        tun.entry("dns-hijack".into())
+            .or_insert_with(|| TUN_DNS_HIJACK.into());
+        self.0.insert("tun".into(), tun.into());
+    }
+
+    /// Removes the TUN section from the layer when the switch is turned off.
+    pub fn remove_tun(&mut self) {
+        self.0.remove("tun");
+    }
+
     /// Parses the JSON object a patch call sends into the YAML mapping the layer holds.
     pub fn patch_from_json(json: &str) -> Result<Mapping, String> {
         let value: serde_json::Value =
@@ -612,6 +637,46 @@ mod tests {
     fn a_patch_that_is_not_a_json_object_is_refused() {
         assert!(IClashTemp::patch_from_json("{").is_err());
         assert!(IClashTemp::patch_from_json("[]").is_err());
+    }
+
+    #[test]
+    fn tun_defaults_are_added_on_enable_and_preserve_hand_edited_fields() {
+        let paths = Paths::at("/tmp/app");
+        let mut clash = IClashTemp::template(&paths);
+        clash.remove_tun();
+        assert!(clash.0.get("tun").is_none());
+
+        clash.ensure_tun_defaults();
+        let tun = clash
+            .0
+            .get("tun")
+            .and_then(Value::as_mapping)
+            .expect("tun section");
+        assert_eq!(tun.get("enable"), Some(&Value::Bool(false)));
+        assert_eq!(tun.get("stack"), Some(&Value::from("mips")));
+        assert_eq!(tun.get("auto-route"), Some(&Value::Bool(true)));
+        assert_eq!(tun.get("strict-route"), Some(&Value::Bool(false)));
+        assert_eq!(tun.get("auto-detect-interface"), Some(&Value::Bool(true)));
+        assert_eq!(
+            tun.get("dns-hijack"),
+            Some(&Value::Sequence(vec![Value::from("any:53")]))
+        );
+
+        // A hand-edited advanced field stays when the switch is toggled again.
+        let mut edited = Mapping::new();
+        edited.insert("stack".into(), "gvisor".into());
+        clash.0.insert("tun".into(), edited.into());
+        clash.ensure_tun_defaults();
+        let tun = clash
+            .0
+            .get("tun")
+            .and_then(Value::as_mapping)
+            .expect("tun section");
+        assert_eq!(tun.get("stack"), Some(&Value::from("gvisor")));
+        assert_eq!(tun.get("auto-route"), Some(&Value::Bool(true)));
+
+        clash.remove_tun();
+        assert!(clash.0.get("tun").is_none());
     }
 
     #[test]

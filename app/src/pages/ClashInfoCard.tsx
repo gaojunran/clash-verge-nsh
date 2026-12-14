@@ -72,7 +72,7 @@ export function ClashInfoCard(props: {
           value={info.externalController || "—"}
         />
         <CardRow label={t("shell.core.path")} value={corePath || "—"} />
-        <If when={props.status.mode === "sidecar" && props.status.since > 0}>
+        <If when={props.status.mode !== "notRunning" && props.status.since > 0}>
           <CardRow
             label={t("home.components.clashInfo.fields.uptime")}
             value={formatUptime(now() - props.status.since)}

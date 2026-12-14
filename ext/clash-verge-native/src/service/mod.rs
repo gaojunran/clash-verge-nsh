@@ -37,7 +37,7 @@ pub struct ServiceStatus {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-mod native;
+pub(crate) mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{
     core_start_via_service, core_stop_via_service, install_service, service_status, uninstall_service,

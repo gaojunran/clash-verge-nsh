@@ -1244,32 +1244,32 @@ impl Mihomo {
     }
 }
 
-/// The app's one client: the core's socket and nothing else — no TCP port, no
-/// `secret` (`docs/p2-runtime.md` §1.5, R6). Built on the first call and shared
-/// after it, because `reqwest`'s connection pool is what keeps the API cheap.
-///
-/// The socket path is the app home's, which does not move while the process
-/// lives; `Mihomo::update_socket_path` is here for the other case (a core served
-/// from somewhere else), and `api` never reaches it.
+/// The app's API client: the core's current socket and nothing else — no TCP
+/// port, no `secret` (`docs/p2-runtime.md` §1.5, R6). One client is cached per
+/// socket path, because the socket moves between sidecar and service mode while
+/// the process lives and `reqwest`'s connection pool keeps requests cheap.
 pub fn app() -> std::result::Result<&'static Mihomo, String> {
-    static CLIENT: std::sync::OnceLock<std::result::Result<Mihomo, String>> =
-        std::sync::OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            let ipc = crate::store::paths().core_ipc();
-            let socket = ipc.to_string_lossy().into_owned();
-            let client = MihomoContext::build_client(&Protocol::LocalSocket, Some(&socket))
-                .map_err(|error| format!("no client for the core at {}: {error}", ipc.display()))?;
-            Ok(Mihomo::new(MihomoContext::new(
-                Protocol::LocalSocket,
-                None,
-                None,
-                None,
-                Some(socket),
-                DEFAULT_REQUEST_TIMEOUT,
-                client,
-            )))
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+    static CLIENTS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, &'static Mihomo>>,
+    > = std::sync::OnceLock::new();
+    let ipc = crate::core::ipc_path();
+    let socket = ipc.to_string_lossy().into_owned();
+    let clients = CLIENTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut clients = clients.lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Some(client) = clients.get(&socket) {
+        return Ok(*client);
+    }
+    let client = MihomoContext::build_client(&Protocol::LocalSocket, Some(&socket))
+        .map_err(|error| format!("no client for the core at {}: {error}", ipc.display()))?;
+    let leaked: &'static Mihomo = Box::leak(Box::new(Mihomo::new(MihomoContext::new(
+        Protocol::LocalSocket,
+        None,
+        None,
+        None,
+        Some(socket.clone()),
+        DEFAULT_REQUEST_TIMEOUT,
+        client,
+    ))));
+    clients.insert(socket, leaked);
+    Ok(leaked)
 }

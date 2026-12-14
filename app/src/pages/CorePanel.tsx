@@ -65,7 +65,13 @@ export function CorePanel() {
     refresh();
   };
 
-  const running = () => status().mode === "sidecar";
+  const running = () => status().mode !== "notRunning";
+  const statusLabel = () =>
+    status().mode === "service"
+      ? t("shell.core.serviceMode")
+      : running()
+        ? t("shell.core.running")
+        : t("shell.core.notRunning");
   const error = () => failure() || status().lastError;
 
   return (
@@ -76,7 +82,7 @@ export function CorePanel() {
       tone="info"
       action={
         <Chip
-          label={running() ? t("shell.core.running") : t("shell.core.notRunning")}
+          label={statusLabel()}
           tone={running() ? "primary" : "neutral"}
         />
       }
