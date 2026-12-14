@@ -847,27 +847,64 @@ test("the profiles page selects, updates and deletes cards through the native mo
   expect(app.shows("id:profile-demo")).toBe(false);
 });
 
-test("the logs page filters, copies, pauses and clears the local view", async () => {
-  const LOG_LINES = [
-    'time="2026-12-14T10:00:00Z" level=info msg="core started"',
-    'time="2026-12-14T10:00:01Z" level=warning msg="slow upstream"',
+test("the logs page filters by level and category, searches, copies, pauses and clears", async () => {
+  const LOG_ENTRIES = [
+    { time: "2026-12-14T10:00:00Z", level: "debug", msg: "core started", kind: "core" },
+    {
+      time: "2026-12-14T10:00:01Z",
+      level: "info",
+      msg: "[TCP] 127.0.0.1:1 --> example.com:443 match Match using DIRECT",
+      kind: "connection",
+    },
+    { time: "2026-12-14T10:00:02Z", level: "warning", msg: "slow upstream", kind: "proxy" },
+    { time: "2026-12-14T10:00:03Z", level: "error", msg: "rule failed", kind: "rule" },
   ];
   const app = await open("./App.tsx", {
     ...DESKTOP,
-    modules: modules({ "Native.coreLogs": LOG_LINES }),
+    modules: modules({ "Native.coreLogs": LOG_ENTRIES }),
   });
 
   await app.press("id:route-logs");
   await app.waitFor("id:logs-page");
-  expect(app.texts()).toContain(LOG_LINES[0]);
-  expect(app.texts()).toContain(LOG_LINES[1]);
+  expect(app.shows("id:connections-page")).toBe(false);
+  for (const entry of LOG_ENTRIES) expect(app.texts()).toContain(entry.msg);
+  expect(app.texts()).toContain("DEBUG");
+  expect(app.texts()).toContain("WARNING");
+
+  await app.press("id:logs-level");
+  await app.press("text:Warning");
+  await app.waitUntil(() => !app.shows("text:core started"));
+  expect(app.shows("text:slow upstream")).toBe(true);
+  expect(app.shows("text:rule failed")).toBe(false);
+
+  await app.press("id:logs-level");
+  await app.press("text:Error");
+  await app.waitUntil(() => !app.shows("text:slow upstream"));
+  expect(app.shows("text:rule failed")).toBe(true);
+  expect(app.shows("text:core started")).toBe(false);
+
+  await app.press("id:logs-level");
+  await app.press("text:All levels");
+  await app.waitUntil(() => app.shows("text:core started"));
+
+  await app.press("id:logs-kind");
+  await app.press("text:Connection");
+  await app.waitUntil(() => !app.shows("text:slow upstream"));
+  expect(app.shows("text:[TCP] 127.0.0.1:1 --> example.com:443 match Match using DIRECT")).toBe(true);
+  expect(app.shows("text:core started")).toBe(false);
+
+  await app.press("id:logs-kind");
+  await app.press("text:All categories");
+  await app.waitUntil(() => app.shows("text:slow upstream"));
 
   await app.type("id:logs-search", "slow");
-  await app.waitUntil(() => !app.texts().includes(LOG_LINES[0]));
-  expect(app.texts()).toContain(LOG_LINES[1]);
+  await app.waitUntil(() => !app.shows("text:core started"));
+  expect(app.shows("text:slow upstream")).toBe(true);
 
   await app.press("id:logs-copy");
-  await app.waitUntil(() => app.clipboard() === LOG_LINES[1]);
+  await app.waitUntil(() =>
+    app.clipboard() === "2026-12-14T10:00:02Z [WARNING] slow upstream",
+  );
 
   await app.press("id:logs-pause");
   expect(app.accessibility("id:logs-pause")?.label).toBe("Resume");
@@ -875,7 +912,7 @@ test("the logs page filters, copies, pauses and clears the local view", async ()
   await app.clear("id:logs-search");
   await app.press("id:logs-clear");
   await app.waitFor("text:Nothing yet: the core writes here once it starts.");
-  await app.wait(1100);
+  await app.wait(700);
   expect(app.shows("text:Nothing yet: the core writes here once it starts.")).toBe(true);
 });
 

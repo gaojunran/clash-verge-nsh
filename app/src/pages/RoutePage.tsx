@@ -66,15 +66,19 @@ export function RoutePage(props: { route: () => Route; onNavigate: (id: RouteId)
           <If
             when={id() === "profiles"}
             else={
-              <If when={id() === "rules"} else={<ConnectionsPage />}>
+              <If
+                when={id() === "rules"}
+                else={
+                  <If when={id() === "connections"} else={<CoreLogs />}>
+                    <ConnectionsPage />
+                  </If>
+                }
+              >
                 <RulesPage />
               </If>
             }
           >
             <ProfilesPage />
-          </If>
-          <If when={id() === "logs"}>
-            <CoreLogs />
           </If>
         </If>
       }

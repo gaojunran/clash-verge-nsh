@@ -146,12 +146,20 @@ unix socket 上的明文 HTTP，本来就不需要任何证书。所以这个 cl
 
 ### 日志
 
-- `LogRing`（`clash_verge_logging`）是 `coreLogs()` 的来源；容量是 crate 写死的 **100 行**。
-- 同时逐行写 `logs/sidecar/sidecar_latest.log`，**每次 start 清空**（这个文件是"这一次运行"的日志，
+- `core/logs.rs` 把内核 stdout/stderr 的每行解析成结构化 `LogEntry { time, level, msg, kind }`，
+  存入容量 **1000** 的 ring；`coreLogs()` 返回它（oldest first）。logrus 行解析
+  `time`/`level`/`msg`（支持引号、`\"`、`\\`、`\n` 等转义及裸值），`level` 归一化
+  （`warn`→`warning`、`err`→`error`、`panic`→`fatal`）；非 logrus 的 stderr 行整行保留为 `msg`，
+  `level` 为 `unknown`、`time` 为空。
+- `kind` 由 `classify(msg)` 按真实 mihomo 日志形状分类：`connection`（`[TCP]`/`[UDP]` 或
+  ` --> ` 隧道行）、`rule`（`[Rule]`）、`dns`（`[DNS]`）、`proxy`（provider/proxy/dial/tunnel）、
+  `core`（启动/配置/监听/geodata/关闭）、`other`。
+- 同时逐行写 `logs/sidecar/sidecar_latest.log`（原始行），**每次 start 清空**（这个文件是"这一次运行"的日志，
   历史靠 app 自己的日志轮转，P2-D 之后再接）。
 - 空行不写。
-- 日志页（`app/src/pages/CoreLogs.tsx`）显示 `coreLogs()` 的尾巴：每秒重读一次（reader task 在后台
-  填环，页面不会自己刷新），高度限制 360pt 的可滚动区，行可选中复制。
+- 日志页（`app/src/pages/CoreLogs.tsx`）每 500ms 重读 `coreLogs()`，按精确级别（全部/debug/info/
+  warning/error/silent）与类别筛选（连接/代理/规则/DNS/内核/其他），带搜索、暂停、复制与本地清空。
+  级别过滤不做源头过滤（订阅 ws `/logs` 留待以后），因此 `silent` 等不存在的级别会得到空列表。
 
 ## module 函数（TSX 侧）
 
@@ -161,7 +169,7 @@ await Native.coreStart()        // 起内核并等到 /version 应答；失败 r
 await Native.coreStop()         // 停内核，等到进程真的没了
 await Native.coreRestart()
 await Native.coreReload()       // 热载配置，内核拒绝才重启
-Native.coreLogs()               // 同步：string[]（最近 100 行）
+Native.coreLogs()               // 同步：LogEntry[]（time/level/msg/kind，最近 1000 条）
 Native.corePath()               // 同步：解析出的内二进制路径（找不到时是"将要放的位置"）
 await Native.coreVersion()      // <core> -v；内核没跑时也能回答
 await Native.coreDownload()     // 下载最新 mihomo 到 <home>/core，resolve 版本
@@ -169,7 +177,7 @@ await Native.coreDownload()     // 下载最新 mihomo 到 <home>/core，resolve
 
 UI 在 `app/src/pages/CorePanel.tsx`：首页与设置页各一块（状态徽标、内核路径、版本、pid、错误、
 启动/重启/停止/下载）。状态每秒重新读一次，因为内核也可能自己退出。日志页（`CoreLogs.tsx`）显示
-`coreLogs()` 的最近 100 行。
+`coreLogs()` 的最近 1000 条结构化日志。
 
 错误文案：**"被占用"用上游 i18n 的 `core.alreadyRunning`**（跟随系统语言，与 Tauri 版同一句话），
 其余是英文短句（找不到二进制时给出三个位置、配置缺失时给出路径、就绪失败带最后一条内核日志）。
@@ -179,8 +187,9 @@ UI 在 `app/src/pages/CorePanel.tsx`：首页与设置页各一块（状态徽�
 
 1. **`CoreManager` 在 `core/manager.rs`，不在 `core/mod.rs`。** `mod.rs` 只做门面与类型；`Manager`
    与 `supervise`、测试放在一起才读得下去。
-2. **`coreLogs()` 是 100 行，不是 200。** `clash_verge_logging::LogRing` 的容量写死为
-   `LOGS_QUEUE_LEN = 100`，文档 §3 的复用表也把它列为复用项；自己再写一个 200 行的环没有别的用处。
+2. **`coreLogs()` 原为 `LogRing` 的 100 行；P3 起改为容量 1000 的结构化 ring**（对齐上游
+   `MAX_LOG_NUM = 1000`），因为按级别/类别过滤需要保留 `time/level/msg/kind` 字段；
+   原始行仍逐行写入 `sidecar_latest.log`。
 3. **配置文件会回退到 `config.yaml`。** P2-B 才生成 `clash-verge.yaml`；在那之前文档要求的
    `-f <home>/clash-verge.yaml` 会让内核起不来（文件不存在）。所以 `CoreManager::config()` 的规则是：
    `clash-verge.yaml` 存在就用它，否则用 `config.yaml`（它本身是一份完整的 mihomo 配置）。
