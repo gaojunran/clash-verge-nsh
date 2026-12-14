@@ -280,6 +280,95 @@ const FILTERED_VIEW = {
   },
 };
 
+/** A view for the proxies toolbar: icons, hidden groups, three node delays and GLOBAL. */
+const TOOLS_VIEW = {
+  ...VIEW,
+  global: {
+    name: "GLOBAL",
+    type: "Selector",
+    now: "Select",
+    history: [],
+    udp: false,
+    xudp: false,
+    tfo: false,
+    mptcp: false,
+    smux: false,
+    members: [
+      { kind: "node" as const, name: "node-a", recordId: "r-a" },
+      { kind: "node" as const, name: "node-b", recordId: "r-b" },
+      { kind: "group" as const, name: "Select" },
+      { kind: "group" as const, name: "HiddenGroup" },
+    ],
+  },
+  groups: [
+    {
+      ...VIEW.groups[0],
+      name: "Select",
+      now: "node-a",
+      icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Crect width='32' height='32' fill='%2300ff00'/%3E%3C/svg%3E",
+      members: [
+        { kind: "node" as const, name: "node-a", recordId: "r-a" },
+        { kind: "node" as const, name: "node-b", recordId: "r-b" },
+        { kind: "node" as const, name: "node-c", recordId: "r-c" },
+        { kind: "node" as const, name: "hidden-node", recordId: "r-hidden" },
+      ],
+    },
+    {
+      ...VIEW.groups[0],
+      name: "Other",
+      now: "node-b",
+      icon: "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32' fill='#007aff'/></svg>",
+      members: [
+        { kind: "node" as const, name: "node-b", recordId: "r-b" },
+        { kind: "node" as const, name: "node-a", recordId: "r-a" },
+      ],
+    },
+    {
+      ...VIEW.groups[0],
+      name: "Plain",
+      now: "node-a",
+      members: [{ kind: "node" as const, name: "node-a", recordId: "r-a" }],
+    },
+    {
+      ...VIEW.groups[0],
+      name: "HiddenGroup",
+      now: "node-a",
+      hidden: true,
+      members: [{ kind: "node" as const, name: "node-a", recordId: "r-a" }],
+    },
+  ],
+  records: {
+    "r-a": {
+      ...VIEW.records["r-a"],
+      history: [{ time: "2026-12-14T10:00:00Z", delay: 300 }],
+    },
+    "r-b": {
+      ...VIEW.records["r-b"],
+      history: [{ time: "2026-12-14T10:00:00Z", delay: 20 }],
+    },
+    "r-c": {
+      recordId: "r-c",
+      name: "node-c",
+      type: "Http",
+      history: [{ time: "2026-12-14T10:00:00Z", delay: 500 }],
+      udp: false,
+      xudp: false,
+      tfo: false,
+      mptcp: false,
+      smux: false,
+      source: { kind: "core", proxyName: "node-c" },
+    },
+    "r-hidden": {
+      ...VIEW.records["r-a"],
+      recordId: "r-hidden",
+      name: "hidden-node",
+      hidden: true,
+    },
+  },
+  standalone: [],
+  providers: [],
+};
+
 const RUNNING_CORE = { mode: "sidecar", pid: 4242, since: 1797240000, version: "v1.19.35", lastError: "" };
 
 test("the tests page draws latencies and websites and runs single and batch tests", async () => {
@@ -1308,6 +1397,153 @@ test("the proxies page drops hidden entries, shows GLOBAL only in global mode, a
   await app.press("id:proxies-mode-direct");
   await app.waitFor("text:Direct Mode");
   expect(app.shows("id:group-Select")).toBe(false);
+});
+
+test("the proxies toolbar searches groups and nodes, sorts members and reveals hidden groups", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () => JSON.stringify(TOOLS_VIEW),
+    }),
+  });
+
+  await app.press("id:route-proxies");
+  await app.waitFor("id:group-Select");
+  expect(app.shows("id:group-HiddenGroup")).toBe(false);
+  expect(app.shows("id:group-icon-Select")).toBe(true);
+  expect(app.layout("id:group-icon-Select")?.width).toBe(32);
+  expect(app.layout("id:group-icon-Select")?.height).toBe(32);
+  expect(app.shows("id:group-icon-Other")).toBe(true);
+  expect(app.shows("id:group-icon-Plain")).toBe(false);
+
+  await app.press("id:proxies-show-hidden");
+  await app.waitFor("id:group-HiddenGroup");
+  await app.press("id:proxies-show-hidden");
+  await app.waitUntil(() => !app.shows("id:group-HiddenGroup"));
+
+  await app.press("id:group-Select");
+  await app.waitFor("id:member-Select-node-c");
+  const top = (id: string) => app.layout(id)!.y;
+  expect(top("id:member-Select-node-a")).toBeLessThan(top("id:member-Select-node-b"));
+  expect(top("id:member-Select-node-b")).toBeLessThan(top("id:member-Select-node-c"));
+
+  await app.press("id:proxies-sort");
+  await app.press("text:Sort by delay");
+  await app.waitUntil(() => top("id:member-Select-node-b") < top("id:member-Select-node-a"));
+  expect(top("id:member-Select-node-a")).toBeLessThan(top("id:member-Select-node-c"));
+
+  await app.press("id:proxies-sort");
+  await app.press("text:Sort by name");
+  await app.waitUntil(() => top("id:member-Select-node-a") < top("id:member-Select-node-b"));
+  expect(top("id:member-Select-node-b")).toBeLessThan(top("id:member-Select-node-c"));
+
+  await app.type("id:proxies-search", "node-a");
+  await app.waitUntil(() => !app.shows("id:member-Select-node-b"));
+  expect(app.shows("id:member-Select-node-a")).toBe(true);
+  expect(app.shows("id:member-Select-hidden-node")).toBe(false);
+
+  await app.clear("id:proxies-search");
+  await app.type("id:proxies-search", "Other");
+  await app.waitUntil(() => !app.shows("id:group-Select"));
+  expect(app.shows("id:group-Other")).toBe(true);
+  expect(app.shows("id:member-Other-node-b")).toBe(true);
+  expect(app.shows("id:member-Other-node-a")).toBe(true);
+
+  await app.clear("id:proxies-search");
+  await app.type("id:proxies-search", "nothing-here");
+  await app.waitFor("text:No matching proxies");
+
+  const hidden = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({ start_page: "/", enable_group_icon: false }),
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () => JSON.stringify(TOOLS_VIEW),
+    }),
+  });
+  await hidden.press("id:route-proxies");
+  await hidden.waitFor("id:group-Select");
+  expect(hidden.shows("id:group-icon-Select")).toBe(false);
+});
+
+test("the proxies group header tests all nodes through delayNodes and recolors the latency pills", async () => {
+  let current = TOOLS_VIEW;
+  const groupCalls: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () => JSON.stringify(current),
+      "Native.delayNodes": async (group: string) => {
+        groupCalls.push(group);
+        const replace = (id: string, delay: number) => ({
+          ...current.records[id as keyof typeof current.records],
+          history: [{ time: "2026-12-14T10:00:01Z", delay }],
+        });
+        current = {
+          ...current,
+          records: {
+            ...current.records,
+            "r-a": replace("r-a", 80),
+            "r-b": replace("r-b", 450),
+            "r-c": replace("r-c", 0),
+          },
+        };
+        return [
+          { name: "node-a", proxyName: "node-a", provider: "", delay: 80, error: "" },
+          { name: "node-b", proxyName: "node-b", provider: "", delay: 450, error: "" },
+          { name: "node-c", proxyName: "node-c", provider: "", delay: 0, error: "" },
+        ];
+      },
+    }),
+  });
+
+  await app.press("id:route-proxies");
+  await app.waitFor("id:group-Select");
+  await app.press("id:group-Select");
+  await app.waitFor("id:node-delay-Select-node-a");
+  expect(app.spanStyle("text:300").color).toBe("#007affff");
+
+  await app.press("id:delay-Select");
+  await app.waitUntil(() => groupCalls.length === 1);
+  expect(groupCalls).toEqual(["Select"]);
+  await app.waitFor("text:80");
+  expect(app.spanStyle("text:80").color).toBe("#06943dff");
+  expect(app.spanStyle("text:450").color).toBe("#ff9500ff");
+  expect(app.spanStyle("text:Timeout").color).toBe("#ff3b30ff");
+  expect(app.texts()).toContain("Timeout");
+});
+
+test("the proxies GLOBAL flat list follows the page search and sort, and group icons obey enable_group_icon", async () => {
+  let mode = "global";
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode, mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () => JSON.stringify(TOOLS_VIEW),
+    }),
+  });
+
+  await app.press("id:route-proxies");
+  await app.waitFor("id:member-GLOBAL-node-a");
+  expect(app.shows("id:group-GLOBAL")).toBe(false);
+  const top = (id: string) => app.layout(id)!.y;
+  expect(top("id:member-GLOBAL-node-a")).toBeLessThan(top("id:member-GLOBAL-node-b"));
+
+  await app.press("id:proxies-sort");
+  await app.press("text:Sort by delay");
+  await app.waitUntil(() => top("id:member-GLOBAL-node-b") < top("id:member-GLOBAL-node-a"));
+
+  await app.type("id:proxies-search", "node-a");
+  await app.waitUntil(() => !app.shows("id:member-GLOBAL-node-b"));
+  expect(app.shows("id:member-GLOBAL-node-a")).toBe(true);
+  expect(app.shows("id:member-Select-node-a")).toBe(true);
+  expect(app.shows("id:member-Select-node-b")).toBe(false);
 });
 
 test("the rules page lists the core's rules and filters them by payload", async () => {
