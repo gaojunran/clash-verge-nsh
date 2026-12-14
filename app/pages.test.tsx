@@ -153,7 +153,8 @@ test("the home profile card's profiles button opens the profiles page", async ()
   });
 
   await app.press("id:home-profile-open");
-  await app.waitFor("text:profiles.yaml");
+  await app.waitFor("id:profiles-page");
+  await app.waitFor("text:No subscriptions yet");
 });
 
 test("the current-proxy card's node select chooses a member of the group it shows", async () => {
@@ -297,7 +298,7 @@ test("unbuilt pages explain what they will do rather than showing development no
   await app.waitFor("text:Check and configure streaming service unlocking.");
 });
 
-test("the settings page writes the appearance and start page it changes and keeps the language local", async () => {
+test("the settings page writes the appearance, start page and language it changes", async () => {
   const patches: string[] = [];
   const app = await open("./App.tsx", {
     ...DESKTOP,
@@ -355,7 +356,111 @@ test("the settings page writes the appearance and start page it changes and keep
   await app.press("id:setting-language");
   await app.press("text:简体中文");
   await app.waitFor("text:外观与启动");
-  expect(patches.some((patch) => patch.includes("language"))).toBe(false);
+  expect(patches).toContain('{"language":"zh-CN"}');
+});
+
+test("a language chosen on one launch starts the next one", async () => {
+  let saved = JSON.stringify({ start_page: "/", theme_mode: "light", language: "en" });
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    colorScheme: "light",
+    modules: modules({
+      "Native.verge": saved,
+      "Native.systemLanguage": "en",
+      "Native.patchVerge": async (patch: string) => {
+        saved = JSON.stringify({ ...JSON.parse(saved), ...JSON.parse(patch) });
+        return saved;
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.press("id:setting-language");
+  await app.press("text:简体中文");
+  await app.waitFor("text:外观与启动");
+  expect(JSON.parse(saved).language).toBe("zh-CN");
+
+  const next = await open("./App.tsx", {
+    ...DESKTOP,
+    colorScheme: "light",
+    modules: modules({
+      "Native.verge": saved,
+      "Native.systemLanguage": "en",
+    }),
+  });
+  await next.press("id:route-settings");
+  await next.waitFor("text:外观与启动");
+});
+
+test("the profiles page lists subscriptions and generates and reloads the runtime config", async () => {
+  const calls: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.profileSummary": {
+        current: "demo",
+        items: [
+          { uid: "Merge", name: "", type: "merge", updated: null },
+          { uid: "Script", name: "", type: "script", updated: null },
+          { uid: "demo", name: "Demo Subscription", type: "remote", updated: 1797244232 },
+        ],
+        chain: { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" },
+      },
+      "Native.generateConfig": async () => {
+        calls.push("generate");
+        return { path: "/home/demo/clash-verge.yaml", keys: ["proxies", "rules"], logs: {} };
+      },
+      "Native.reloadConfig": async () => {
+        calls.push("reload");
+      },
+    }),
+  });
+
+  await app.press("id:route-profiles");
+  await app.waitFor("id:profile-demo");
+  await app.waitFor("text:Configuration generated");
+  expect(app.texts()).toContain("Demo Subscription");
+  expect(app.texts().some((text) => text.startsWith("Remote"))).toBe(true);
+  expect(app.shows("id:profile-Merge")).toBe(false);
+  expect(app.texts()).toContain("/home/demo/clash-verge.yaml");
+  expect(app.texts()).toContain("2");
+  expect(calls).toEqual(["generate"]);
+
+  await app.press("id:profiles-reload");
+  await app.waitFor("text:Configuration generated");
+  expect(calls).toEqual(["generate", "reload", "generate"]);
+});
+
+test("the logs page filters, copies, pauses and clears the local view", async () => {
+  const LOG_LINES = [
+    'time="2026-12-14T10:00:00Z" level=info msg="core started"',
+    'time="2026-12-14T10:00:01Z" level=warning msg="slow upstream"',
+  ];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({ "Native.coreLogs": LOG_LINES }),
+  });
+
+  await app.press("id:route-logs");
+  await app.waitFor("id:logs-page");
+  expect(app.texts()).toContain(LOG_LINES[0]);
+  expect(app.texts()).toContain(LOG_LINES[1]);
+
+  await app.type("id:logs-search", "slow");
+  await app.waitUntil(() => !app.texts().includes(LOG_LINES[0]));
+  expect(app.texts()).toContain(LOG_LINES[1]);
+
+  await app.press("id:logs-copy");
+  await app.waitUntil(() => app.clipboard() === LOG_LINES[1]);
+
+  await app.press("id:logs-pause");
+  expect(app.accessibility("id:logs-pause")?.label).toBe("Resume");
+
+  await app.clear("id:logs-search");
+  await app.press("id:logs-clear");
+  await app.waitFor("text:Nothing yet: the core writes here once it starts.");
+  await app.wait(1100);
+  expect(app.shows("text:Nothing yet: the core writes here once it starts.")).toBe(true);
 });
 
 test("the proxies page drops hidden entries, shows GLOBAL only in global mode, and is empty in direct mode", async () => {

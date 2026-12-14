@@ -1,7 +1,8 @@
 // The window and the frame around every page: the app's own title bar, the
 // sidebar of the eight routes, and the tray icon that keeps the app running
 // with no window (`application.quitMode: "explicit"` in nsh.json).
-import { cleanup, effect, signal, View } from "nsh";
+import { cleanup, colorScheme, effect, signal, View } from "nsh";
+import { Scrollbar } from "nsh/base";
 import { Application, Tray, currentWindow, isAvailable } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
@@ -44,6 +45,21 @@ export function Shell() {
     });
   });
   cleanup(() => Tray.set(null));
+
+  effect(() => {
+    const thumb = colorScheme() === "dark" ? "bg-[#555555]" : "bg-[#90939980]";
+    Scrollbar.setTheme({
+      vertical: {
+        class: "absolute inset-y-0 right-0 w-2",
+        thumbClass: `w-full rounded-full ${thumb}`,
+      },
+      horizontal: {
+        class: "absolute inset-x-0 bottom-0 h-2",
+        thumbClass: `h-full rounded-full ${thumb}`,
+      },
+    });
+  });
+  cleanup(() => Scrollbar.setTheme(null));
 
   return (
     <View class="flex-1 bg-sidebar">

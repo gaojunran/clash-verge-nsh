@@ -25,7 +25,13 @@ const names: Record<string, string> = {
 };
 
 /** Upstream's tag (which spells Japanese `jp` and Traditional Chinese `zhtw`) as a BCP 47 one. */
-const bcp47 = (tag: string) => ({ jp: "ja", zhtw: "zh-TW", zh: "zh-CN" })[tag] ?? tag;
+const bcp47 = (tag: string) => {
+  const normalized = tag.toLowerCase();
+  if (normalized === "jp" || normalized === "ja") return "ja";
+  if (normalized === "zhtw" || normalized === "zh-tw") return "zh-TW";
+  if (normalized === "zh" || normalized === "zh-cn") return "zh-CN";
+  return tag;
+};
 
 /** The languages the app has translations for, as the editor and the menu list them. */
 export const languages = () =>
@@ -37,14 +43,33 @@ export const languages = () =>
 export const language = signal("en");
 
 /** Shows the app in `tag`; the whole window follows at once. */
-export const setLanguage = (tag: string) => {
+export const applyLanguage = (tag: string) => {
   language.set(tag);
   setLocale(tag);
 };
 
-/** The language to start in: the system's, when the app has it (upstream falls back to Chinese too). */
+/** Shows the app in `tag` and keeps it in `verge.yaml` for the next launch. */
+export const setLanguage = (tag: string) => {
+  applyLanguage(tag);
+  Native.patchVerge(JSON.stringify({ language: tag })).catch((error) =>
+    console.warn(`language=${tag} is shown but not saved: ${error}`),
+  );
+};
+
+const savedLanguage = () => {
+  try {
+    const value = JSON.parse(Native.verge())?.language;
+    return typeof value === "string" ? bcp47(value) : "";
+  } catch {
+    return "";
+  }
+};
+
+/** The language to start in: `verge.yaml`'s, else the system's (upstream falls back to Chinese too). */
 export const startupLanguage = () => {
-  const preferred = bcp47(Native.systemLanguage());
   const have = availableLocales();
+  const saved = savedLanguage();
+  if (have.includes(saved)) return saved;
+  const preferred = bcp47(Native.systemLanguage());
   return have.includes(preferred) ? preferred : have.includes("zh-CN") ? "zh-CN" : have[0];
 };

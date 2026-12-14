@@ -1,5 +1,6 @@
 // The page the sidebar selects: the built pages render their own content, and the
-// pages still under construction show what they will do.
+// pages still under construction show what they will do. Proxies, profiles and logs
+// carry their own page header with their actions; the rest share the header here.
 import { Scroll, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Empty } from "../components/Empty";
@@ -32,35 +33,38 @@ function ComingSoon(props: { route: () => Route }) {
 }
 
 export function RoutePage(props: { route: () => Route; onNavigate: (id: RouteId) => void }) {
-  const built = () => ["home", "profiles", "logs", "settings"].includes(props.route().id);
+  const id = () => props.route().id;
+  const builtHere = () => id() === "home" || id() === "settings";
+  const ownHeader = () => id() === "profiles" || id() === "logs";
   return (
     <If
-      when={props.route().id === "proxies"}
+      when={id() === "proxies"}
       else={
-        <View class="flex-1">
-          <PageHeader title={t(props.route().label)} />
-          <If when={built()} else={<ComingSoon route={() => props.route()} />}>
-            <Scroll class="flex-1 bg-background">
-              <View class="gap-3 px-2.5 py-2.5">
-                <If when={props.route().id === "home"}>
-                  <HomePage onOpenProfiles={() => props.onNavigate("profiles")} />
-                </If>
+        <If
+          when={ownHeader()}
+          else={
+            <View class="flex-1">
+              <PageHeader title={t(props.route().label)} />
+              <If when={builtHere()} else={<ComingSoon route={() => props.route()} />}>
+                <Scroll class="flex-1 bg-background">
+                  <View class="gap-3 px-2.5 py-2.5">
+                    <If when={id() === "home"}>
+                      <HomePage onOpenProfiles={() => props.onNavigate("profiles")} />
+                    </If>
 
-                <If when={props.route().id === "profiles"}>
-                  <ProfilesPage />
-                </If>
-
-                <If when={props.route().id === "logs"}>
-                  <CoreLogs />
-                </If>
-
-                <If when={props.route().id === "settings"}>
-                  <SettingsPage />
-                </If>
-              </View>
-            </Scroll>
+                    <If when={id() === "settings"}>
+                      <SettingsPage />
+                    </If>
+                  </View>
+                </Scroll>
+              </If>
+            </View>
+          }
+        >
+          <If when={id() === "profiles"} else={<CoreLogs />}>
+            <ProfilesPage />
           </If>
-        </View>
+        </If>
       }
     >
       <ProxiesPage />

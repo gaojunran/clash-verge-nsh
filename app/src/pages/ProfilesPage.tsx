@@ -1,122 +1,132 @@
-// The profiles page at its P2-B stage: what `profiles.yaml` holds — the current
-// profile and the chain it renders through — plus the one action this stage has,
-// rendering that profile into `<home>/clash-verge.yaml` (`docs/p2-runtime.md`
-// §2 P2-B). Adding and refreshing a subscription is P3, so nothing here writes
-// the index.
-import { effect, signal, Text, View } from "nsh";
-import { t } from "nsh/i18n";
+// The profiles page at design batch 3 (`docs/design-spec.md` §4.4): the
+// subscription entries of `profiles.yaml` as upstream's card list, the current one
+// marked with the primary bar, plus the runtime-config actions and their result.
+// Importing, updating or switching a subscription is P3, so no card action pretends
+// to do it.
+import { effect, Scroll, signal, Text, View } from "nsh";
+import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
-import { CardRow } from "../components/CardRow";
+import checkCircle from "../../assets/icons/ui/check-circle.svg";
+import generateIcon from "../../assets/icons/ui/generate.svg";
+import retry from "../../assets/icons/ui/retry.svg";
+import { Empty } from "../components/Empty";
+import { ErrorState } from "../components/ErrorState";
+import { Icon } from "../components/Icon";
+import { IconButton } from "../components/IconButton";
+import { Loading } from "../components/Loading";
+import { PageHeader } from "../components/PageHeader";
 
 type Summary = ReturnType<typeof Native.profileSummary>;
+type Entry = Summary["items"][number];
 type Generated = Awaited<ReturnType<typeof Native.generateConfig>>;
 
-// A pressable row in the card's footer: the app has no button component of its
-// own yet, and the sidebar's rows are the same shape.
-function Action(props: { label: string; disabled: boolean; onPress: () => void }) {
-  return (
-    <View
-      onPress={() => {
-        if (!props.disabled) props.onPress();
-      }}
-      class="flex-row items-center justify-center rounded-md border border-border px-3 py-1.5"
-      classList={{ "bg-primary/15": !props.disabled, "opacity-50": props.disabled }}
-    >
-      <Text class="text-sm text-card-foreground">{props.label}</Text>
-    </View>
-  );
+const TYPE_LABEL: Record<string, TranslationKey> = {
+  local: "profiles.modals.profileForm.types.local",
+  remote: "profiles.modals.profileForm.types.remote",
+};
+
+function typeLabel(type: string) {
+  const key = TYPE_LABEL[type];
+  return key ? t(key) : type;
 }
 
-// One entry of `profiles.yaml`: the type the renderer dispatches on, the name the
-// user gave it, and the uid it is known by.
-function Entry(props: { entry: () => Summary["items"][number]; current: () => boolean }) {
-  return (
-    <View class="flex-row items-center gap-3">
-      <Text
-        class="w-16 shrink-0 text-xs text-muted-foreground"
-        classList={{ "font-medium text-primary": props.current() }}
-      >
-        {props.entry().type}
-      </Text>
-      <Text class="flex-1 text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
-        {props.entry().name || props.entry().uid}
-      </Text>
-      <Text class="shrink-0 text-xs text-muted-foreground">{props.entry().uid}</Text>
-    </View>
-  );
+function formatTime(unixSeconds: number): string {
+  const date = new Date(unixSeconds * 1000);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function SummaryCard(props: { summary: Summary }) {
-  const current = () => props.summary.current;
-  const name = () =>
-    props.summary.items.find((item) => item.uid === current())?.name ?? current() ?? "";
-  return (
-    <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
-      {/* The file this card shows, as a name rather than a translation. */}
-      <Text class="text-sm font-medium text-card-foreground">profiles.yaml</Text>
-      <If
-        when={current() !== null}
-        else={<CardRow label={t("shell.profiles.current")} value={t("shell.profiles.empty")} />}
-      >
-        <CardRow label={t("shell.profiles.current")} value={name()} />
-        <CardRow
-          label={t("shell.profiles.chain")}
-          value={[
-            props.summary.chain.merge,
-            props.summary.chain.script,
-            props.summary.chain.rules,
-            props.summary.chain.proxies,
-            props.summary.chain.groups,
-          ].join(" · ")}
-        />
-        <View class="gap-1">
-          <Text class="text-xs text-muted-foreground">{t("shell.profiles.items")}</Text>
-          <Each of={props.summary.items}>
-            {(entry) => <Entry entry={entry} current={() => entry().uid === current()} />}
-          </Each>
-        </View>
-      </If>
-    </View>
-  );
-}
-
-// What the last render produced: the file the core reads, how many keys the
-// pipeline saw, and what the chain items said (a merge or script that sets an
-// app-owned key is noted there).
-function RuntimeCard(props: {
-  generated: () => Generated | null;
-  failure: () => string | null;
+function ProfileCard(props: {
+  entry: () => Entry;
+  selected: () => boolean;
   busy: () => boolean;
   onGenerate: () => void;
 }) {
-  const keyCount = () => props.generated()?.keys.length ?? 0;
+  const updated = () => {
+    const value = props.entry().updated;
+    return value && value > 0 ? formatTime(value) : "";
+  };
   return (
-    <View class="gap-2 rounded-(--radius) border border-border bg-card p-4">
-      <Text class="text-sm font-medium text-card-foreground">{t("shell.profiles.runtime")}</Text>
-      <CardRow label={t("shell.profiles.keys")} value={String(keyCount())} />
-      <If when={props.generated() !== null}>
-        <CardRow label={t("shell.profiles.path")} value={props.generated()?.path ?? "—"} />
-      </If>
-      <Each of={logsOf(props.generated())}>
-        {(line) => (
-          <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 2 }}>
-            {line()}
-          </Text>
-        )}
-      </Each>
-      <If when={props.failure() !== null}>
-        <Text class="text-xs text-destructive">{t("shell.profiles.failed")}</Text>
-        <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 3 }}>
-          {props.failure() ?? ""}
+    <View
+      testID={`profile-${props.entry().uid}`}
+      class="flex-row items-center gap-3 rounded-lg bg-card px-4 py-2"
+      classList={{ "-ml-[3px] border-l-[3px] border-primary": props.selected() }}
+    >
+      <View class="min-w-0 flex-1 gap-0.5">
+        <Text
+          class="text-lg font-medium"
+          classList={{
+            "text-primary": props.selected(),
+            "text-card-foreground": !props.selected(),
+          }}
+          style={{ numberOfLines: 1 }}
+        >
+          {props.entry().name || props.entry().uid}
         </Text>
-      </If>
-      <View class="flex-row pt-1">
-        <Action
+        <Text class="text-sm text-muted-foreground" style={{ numberOfLines: 1 }}>
+          {[typeLabel(props.entry().type), updated()].filter(Boolean).join(" · ")}
+        </Text>
+      </View>
+      <If when={props.selected()}>
+        <IconButton
+          testID="profile-generate"
+          icon={generateIcon}
           label={props.busy() ? t("shell.profiles.generating") : t("shell.profiles.generate")}
           disabled={props.busy()}
           onPress={props.onGenerate}
         />
-      </View>
+      </If>
+    </View>
+  );
+}
+
+function RuntimeStatus(props: {
+  busy: () => boolean;
+  generated: () => Generated | null;
+  failure: () => string | null;
+  onRetry: () => void;
+}) {
+  return (
+    <View testID="profiles-runtime" class="rounded-lg bg-card px-4 py-2">
+      <If when={props.busy()}>
+        <Loading label={t("shell.profiles.generating")} />
+      </If>
+      <If when={!props.busy() && props.failure() !== null}>
+        <ErrorState
+          title={t("shell.profiles.failed")}
+          message={props.failure() ?? ""}
+          onRetry={props.onRetry}
+        />
+      </If>
+      <If when={!props.busy() && props.failure() === null && props.generated() !== null}>
+        <View class="gap-1 py-1">
+          <View class="flex-row items-center gap-2">
+            <Icon src={checkCircle} size={16} class="tint-success" />
+            <Text class="text-sm font-medium text-success">{t("shell.profiles.generated")}</Text>
+          </View>
+          <View class="flex-row items-center gap-2">
+            <Text class="shrink-0 text-xs text-muted-foreground">{t("shell.profiles.path")}</Text>
+            <View class="flex-1" selectable>
+              <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                {props.generated()?.path ?? ""}
+              </Text>
+            </View>
+          </View>
+          <View class="flex-row items-center gap-2">
+            <Text class="shrink-0 text-xs text-muted-foreground">{t("shell.profiles.keys")}</Text>
+            <Text testID="profiles-keys" class="text-xs font-medium text-card-foreground">
+              {String(props.generated()?.keys.length ?? 0)}
+            </Text>
+          </View>
+          <Each of={logsOf(props.generated())}>
+            {(line) => (
+              <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 2 }}>
+                {line()}
+              </Text>
+            )}
+          </Each>
+        </View>
+      </If>
     </View>
   );
 }
@@ -131,16 +141,21 @@ function logsOf(generated: Generated | null) {
 }
 
 export function ProfilesPage() {
-  const summary = Native.profileSummary();
+  const summary = signal<Summary>(Native.profileSummary());
   const generated = signal<Generated | null>(null);
   const failure = signal<string | null>(null);
   const busy = signal(false);
 
+  const profiles = () =>
+    summary().items.filter((item) => item.type === "local" || item.type === "remote");
+
   const generate = async () => {
     busy.set(true);
     failure.set(null);
+    generated.set(null);
     try {
       generated.set(await Native.generateConfig());
+      summary.set(Native.profileSummary());
     } catch (error) {
       failure.set(error instanceof Error ? error.message : String(error));
     } finally {
@@ -148,22 +163,89 @@ export function ProfilesPage() {
     }
   };
 
+  const reload = async () => {
+    busy.set(true);
+    failure.set(null);
+    generated.set(null);
+    try {
+      await Native.reloadConfig();
+      summary.set(Native.profileSummary());
+    } catch (error) {
+      failure.set(error instanceof Error ? error.message : String(error));
+      busy.set(false);
+      return;
+    }
+    busy.set(false);
+    if (summary().current) await generate();
+  };
+
   // Rendering on arrival is what this stage's page is for, and the numbers it
   // shows are the ones the core would read. With no current profile there is
   // nothing to render — and on the web target there are no files at all.
+  let started = false;
   effect(() => {
-    if (summary.current) void generate();
+    if (!started && summary().current) {
+      started = true;
+      void generate();
+    }
   });
 
   return (
-    <View class="gap-4">
-      <SummaryCard summary={summary} />
-      <RuntimeCard
-        generated={generated}
-        failure={failure}
-        busy={busy}
-        onGenerate={() => void generate()}
-      />
+    <View testID="profiles-page" class="flex-1 bg-background">
+      <PageHeader title={t("layout.components.navigation.tabs.profiles")}>
+        <IconButton
+          testID="profiles-reload"
+          icon={retry}
+          label={t("shared.actions.refresh")}
+          disabled={busy()}
+          onPress={() => void reload()}
+        />
+        <IconButton
+          testID="profiles-generate"
+          icon={generateIcon}
+          label={busy() ? t("shell.profiles.generating") : t("shell.profiles.generate")}
+          disabled={busy() || summary().current === null}
+          onPress={() => void generate()}
+        />
+      </PageHeader>
+
+      <Scroll class="flex-1">
+        <View class="gap-3 px-2.5 py-2.5">
+          <If when={busy() || failure() !== null || generated() !== null}>
+            <RuntimeStatus
+              busy={busy}
+              generated={generated}
+              failure={failure}
+              onRetry={() => void generate()}
+            />
+          </If>
+
+          <If
+            when={profiles().length > 0}
+            else={
+              <View class="py-6">
+                <Empty
+                  text={t("shell.profiles.empty")}
+                  hint={t("shell.profiles.emptyHint")}
+                />
+              </View>
+            }
+          >
+            <View class="gap-3">
+              <Each of={profiles()} key={(item) => item.uid}>
+                {(entry) => (
+                  <ProfileCard
+                    entry={entry}
+                    selected={() => entry().uid === summary().current}
+                    busy={busy}
+                    onGenerate={() => void generate()}
+                  />
+                )}
+              </Each>
+            </View>
+          </If>
+        </View>
+      </Scroll>
     </View>
   );
 }

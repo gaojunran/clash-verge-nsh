@@ -2,12 +2,12 @@
 // pages, and the page the sidebar selects.
 import { mount, setColorScheme } from "nsh";
 import { Window } from "nsh/desktop";
-import { setLanguage, startupLanguage } from "./src/i18n";
+import { applyLanguage, startupLanguage } from "./src/i18n";
 import { Shell } from "./src/Shell";
 import { themeMode } from "./src/theme";
 
 // The user's language and appearance, or the system's, before the first frame.
-setLanguage(startupLanguage());
+applyLanguage(startupLanguage());
 setColorScheme(themeMode());
 
 mount(() => (
