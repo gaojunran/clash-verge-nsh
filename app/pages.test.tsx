@@ -939,6 +939,274 @@ test("the profiles page selects, updates and deletes cards through the native mo
   expect(app.shows("id:profile-demo")).toBe(false);
 });
 
+test("the profiles page imports a local YAML from a picked path and from a dropped file", async () => {
+  const imported: string[] = [];
+  const empty = {
+    current: null,
+    items: [],
+    chain: { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" },
+  };
+  const first = {
+    current: "Lpicked",
+    items: [
+      { uid: "Merge", name: "", type: "merge", updated: null },
+      { uid: "Script", name: "", type: "script", updated: null },
+      { uid: "Lpicked", name: "Picked Local", type: "local", updated: 1797244232 },
+    ],
+    chain: empty.chain,
+  };
+  const second = {
+    ...first,
+    current: "Ldropped",
+    items: [
+      ...first.items,
+      { uid: "Ldropped", name: "Dropped Local", type: "local", updated: 1797244240 },
+    ],
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    platform: "linux",
+    modules: modules({
+      "Native.profileSummary": empty,
+      "Native.pickProfileFile": async () => "/tmp/Picked.yaml",
+      "Native.importLocalProfile": async (path: string) => {
+        imported.push(path);
+        return path.includes("Dropped") ? second : first;
+      },
+    }),
+  });
+
+  await app.press("id:route-profiles");
+  await app.waitFor("text:No subscriptions yet");
+  expect(app.shows("id:profiles-chain")).toBe(false);
+  await app.press("id:profiles-import-local");
+  await app.waitFor("id:profile-local-dialog");
+  await app.press("id:profile-local-browse");
+  await app.waitUntil(() => app.accessibility("id:profile-local-submit")?.disabled === false);
+  await app.press("id:profile-local-submit");
+  await app.waitFor("id:profile-Lpicked");
+  expect(imported).toEqual(["/tmp/Picked.yaml"]);
+  expect(app.texts()).toContain("Picked Local");
+  expect(app.shows("id:profile-local-dialog")).toBe(false);
+
+  await app.dropFiles("id:profiles-page", ["file:///tmp/Dropped%20One.yaml"]);
+  await app.waitFor("id:profile-Ldropped");
+  expect(imported).toEqual(["/tmp/Picked.yaml", "file:///tmp/Dropped%20One.yaml"]);
+  expect(app.texts()).toContain("Dropped Local");
+});
+
+test("the profiles page updates every remote subscription and shows the failed ones", async () => {
+  const calls: string[] = [];
+  const chain = { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" };
+  const summary = {
+    current: "demo",
+    items: [
+      { uid: "Merge", name: "", type: "merge", updated: null },
+      { uid: "Script", name: "", type: "script", updated: null },
+      { uid: "demo", name: "Demo Subscription", type: "remote", updated: 1797244232 },
+      { uid: "other", name: "Other Subscription", type: "remote", updated: 1797244000 },
+    ],
+    chain,
+  };
+  const updated = {
+    ...summary,
+    items: summary.items.map((item) =>
+      item.uid === "demo"
+        ? {
+            ...item,
+            updated: 1797249999,
+            extra: { upload: 0, download: 1073741824, total: 10737418240, expire: 1800000000 },
+          }
+        : item,
+    ),
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.profileSummary": summary,
+      "Native.generateConfig": async () => ({
+        path: "/home/demo/clash-verge.yaml",
+        keys: ["proxies"],
+        logs: {},
+      }),
+      "Native.updateAllProfiles": async () => {
+        calls.push("updateAll");
+        return {
+          summary: updated,
+          failures: [{ uid: "other", name: "Other Subscription", message: "status 500" }],
+        };
+      },
+    }),
+  });
+
+  await app.press("id:route-profiles");
+  await app.waitFor("id:profile-demo");
+  await app.waitFor("text:Configuration generated");
+  await app.press("id:profiles-update-all");
+  await app.waitUntil(() => calls.length === 1);
+  await app.waitUntil(() => app.texts().includes("1.00 GB / 10.00 GB"));
+  expect(
+    app.texts().some(
+      (text) => text.includes("Other Subscription") && text.includes("status 500"),
+    ),
+  ).toBe(true);
+  expect(app.accessibility("id:profiles-update-all")?.disabled).toBe(false);
+});
+
+test("the profiles page moves a subscription up and down and saves the new order", async () => {
+  const moves: [string, string][] = [];
+  const chain = { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" };
+  const summary = {
+    current: "demo",
+    items: [
+      { uid: "Merge", name: "", type: "merge", updated: null },
+      { uid: "Script", name: "", type: "script", updated: null },
+      { uid: "demo", name: "Demo Subscription", type: "remote", updated: 1797244232 },
+      { uid: "other", name: "Other Subscription", type: "remote", updated: 1797244000 },
+    ],
+    chain,
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.profileSummary": summary,
+      "Native.generateConfig": async () => ({
+        path: "/home/demo/clash-verge.yaml",
+        keys: ["proxies"],
+        logs: {},
+      }),
+      "Native.reorderProfile": async (uid: string, overUid: string) => {
+        moves.push([uid, overUid]);
+        return { ...summary, items: [summary.items[0], summary.items[1], summary.items[3], summary.items[2]] };
+      },
+    }),
+  });
+
+  await app.press("id:route-profiles");
+  await app.waitFor("id:profile-demo");
+  await app.waitFor("text:Configuration generated");
+  expect(app.accessibility("id:profile-up-demo")?.disabled).toBe(true);
+  expect(app.accessibility("id:profile-down-demo")?.disabled).toBe(false);
+  expect(app.accessibility("id:profile-up-other")?.disabled).toBe(false);
+  expect(app.accessibility("id:profile-down-other")?.disabled).toBe(true);
+
+  await app.press("id:profile-down-demo");
+  await app.waitUntil(() => moves.length === 1);
+  expect(moves).toEqual([["demo", "other"]]);
+  await app.waitUntil(() => app.accessibility("id:profile-up-other")?.disabled === true);
+  expect(app.accessibility("id:profile-down-demo")?.disabled).toBe(true);
+});
+
+test("the profiles page edits a chain item in a textarea and rolls back a failed save", async () => {
+  const reads: string[] = [];
+  const saves: [string, string][] = [];
+  const chain = { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" };
+  const summary = {
+    current: "demo",
+    items: [
+      { uid: "Merge", name: "", type: "merge", updated: null },
+      { uid: "Script", name: "", type: "script", updated: null },
+      { uid: "demo", name: "Demo Subscription", type: "remote", updated: 1797244232 },
+    ],
+    chain,
+  };
+  let attempt = 0;
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.profileSummary": summary,
+      "Native.generateConfig": async () => ({
+        path: "/home/demo/clash-verge.yaml",
+        keys: ["proxies"],
+        logs: {},
+      }),
+      "Native.readProfileFile": async (uid: string) => {
+        reads.push(uid);
+        return "prepend: []\n";
+      },
+      "Native.saveProfileFile": async (uid: string, content: string) => {
+        saves.push([uid, content]);
+        attempt += 1;
+        if (attempt === 1) throw new Error("the rules file is not valid");
+        return {
+          summary,
+          generated: {
+            path: "/home/demo/updated.yaml",
+            keys: ["proxies", "rules"],
+            logs: {},
+          },
+        };
+      },
+    }),
+  });
+
+  await app.press("id:route-profiles");
+  await app.waitFor("id:profile-demo");
+  await app.waitFor("text:Configuration generated");
+  expect(app.shows("id:profiles-chain")).toBe(true);
+  await app.press("id:chain-edit-Rules");
+  await app.waitFor("id:chain-editor-dialog");
+  await app.waitFor("id:chain-editor-content");
+  expect(reads).toEqual(["Rules"]);
+
+  await app.clear("id:chain-editor-content");
+  await app.type("id:chain-editor-content", "rules-edited");
+  await app.press("id:chain-editor-save");
+  await app.waitFor("id:chain-editor-error");
+  expect(app.texts()).toContain("the rules file is not valid");
+  expect(app.shows("id:chain-editor-dialog")).toBe(true);
+
+  await app.press("id:chain-editor-save");
+  await app.waitUntil(() => saves.length === 2);
+  await app.waitUntil(() => !app.shows("id:chain-editor-dialog"));
+  await app.waitUntil(() => app.texts().includes("/home/demo/updated.yaml"));
+  expect(saves).toEqual([
+    ["Rules", "rules-edited"],
+    ["Rules", "rules-edited"],
+  ]);
+});
+
+test("profile cards show subscription usage and expiry only when the header has them", async () => {
+  const expire = 1893456000;
+  const date = new Date(expire * 1000);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const expires = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const chain = { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.profileSummary": {
+        current: "demo",
+        items: [
+          { uid: "Merge", name: "", type: "merge", updated: null },
+          { uid: "Script", name: "", type: "script", updated: null },
+          {
+            uid: "demo",
+            name: "Demo Subscription",
+            type: "remote",
+            updated: 1797244232,
+            extra: { upload: 1, download: 1073741824, total: 10737418240, expire },
+          },
+          { uid: "other", name: "Other Subscription", type: "remote", updated: 1797244000 },
+        ],
+        chain,
+      },
+      "Native.generateConfig": async () => ({
+        path: "/home/demo/clash-verge.yaml",
+        keys: ["proxies"],
+        logs: {},
+      }),
+    }),
+  });
+
+  await app.press("id:route-profiles");
+  await app.waitFor("id:profile-demo");
+  expect(app.texts()).toContain("1.00 GB / 10.00 GB");
+  expect(app.texts()).toContain(`Expires ${expires}`);
+  expect(app.shows("id:profile-usage-other")).toBe(false);
+  expect(app.shows("id:profile-expire-other")).toBe(false);
+});
+
 test("the logs page filters by level and category, searches, copies, pauses and clears", async () => {
   const LOG_ENTRIES = [
     { time: "2026-12-14T10:00:00Z", level: "debug", msg: "core started", kind: "core" },

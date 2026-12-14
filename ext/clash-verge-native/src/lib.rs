@@ -193,6 +193,50 @@ impl Native {
         store::delete_profile(uid).await
     }
 
+    /// Copies a local YAML file (a path or a `file:` URL) into `profiles/`, adds a
+    /// local entry and resolves with the updated summary. The first profile
+    /// becomes current and is rendered, like a remote import.
+    pub async fn import_local_profile(path: String) -> Result<render::ProfileSummary, String> {
+        store::import_local_profile(path).await
+    }
+
+    /// Shows the desktop's file dialog for a local profile YAML and resolves with
+    /// the chosen path, or `None` when the dialog is cancelled or unavailable.
+    pub async fn pick_profile_file() -> Result<Option<String>, String> {
+        store::pick_profile_file().await
+    }
+
+    /// Re-downloads every remote profile in order; resolves with the refreshed
+    /// summary and the list of subscriptions that could not be updated.
+    pub async fn update_all_profiles() -> Result<render::ProfileUpdateAll, String> {
+        store::update_all_profiles().await
+    }
+
+    /// Moves `uid` to `over_uid`'s place in `profiles.yaml` and resolves with the
+    /// updated summary.
+    pub async fn reorder_profile(
+        uid: String,
+        over_uid: String,
+    ) -> Result<render::ProfileSummary, String> {
+        store::reorder_profile(uid, over_uid).await
+    }
+
+    /// Reads the text of the chain item `uid`'s file under `profiles/` (a
+    /// missing default chain entry answers with its template).
+    pub async fn read_profile_file(uid: String) -> Result<String, String> {
+        store::read_profile_file(uid).await
+    }
+
+    /// Writes `content` to the chain item `uid`'s file, validates it by type,
+    /// creates a known default chain entry when needed, and renders/hot-reloads
+    /// when it takes part in the current profile.
+    pub async fn save_profile_file(
+        uid: String,
+        content: String,
+    ) -> Result<render::ProfileFileSaved, String> {
+        store::save_profile_file(uid, content).await
+    }
+
     /// `GET /version`: the version of the core the app runs, which is what the home
     /// page's clash-info card shows. Rejects when the core is not running.
     pub async fn mihomo_version() -> Result<api::ApiVersion, String> {
