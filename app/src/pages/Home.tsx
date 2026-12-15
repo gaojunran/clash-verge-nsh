@@ -15,6 +15,7 @@ import { HomeCardsDialog } from "../components/HomeCardsDialog";
 import { IconButton } from "../components/IconButton";
 import { PageHeader } from "../components/PageHeader";
 import { type HomeCardKey, parseHomeCards } from "../home-cards";
+import { coreStartVersion } from "../core-start";
 import { profileSummaryVersion } from "../profile-summary";
 import { type ProxyGroup, type ProxyView } from "../proxy-view";
 import { enterLightweightMode } from "../window";
@@ -113,6 +114,7 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
   });
   effect(() => {
     profileSummaryVersion();
+    coreStartVersion();
     void load();
   });
 

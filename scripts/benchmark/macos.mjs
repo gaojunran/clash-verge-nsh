@@ -7,6 +7,7 @@
 // Measurements use external observation only: ScreenCaptureKit frame hashes for
 // startup/click/scrolling, ps + footprint for memory, and ps CPU-time deltas for CPU.
 import { spawn, spawnSync } from "node:child_process";
+import http from "node:http";
 import {
   cpSync,
   existsSync,
@@ -429,6 +430,43 @@ function saveShot(target, name) {
 
 const WINDOW_TARGET = { x: 42, y: 31, w: 940, h: 677 };
 
+function coreProxyLoaded(app) {
+  return new Promise((resolve) => {
+    const request = http.get(
+      { socketPath: socketPath(app), path: "/proxies", timeout: 2000 },
+      (response) => {
+        let body = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => {
+          body += chunk;
+        });
+        response.on("end", () => {
+          try {
+            const proxies = JSON.parse(body).proxies ?? {};
+            resolve(Boolean(proxies.Select?.now));
+          } catch {
+            resolve(false);
+          }
+        });
+      },
+    );
+    request.on("error", () => resolve(false));
+    request.on("timeout", () => {
+      request.destroy();
+      resolve(false);
+    });
+  });
+}
+
+async function waitForCoreData(app, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await coreProxyLoaded(app)) return;
+    await sleep(150);
+  }
+  throw new Error(`${app.id} core never loaded the proxy view`);
+}
+
 async function normalizeWindow(app, pid) {
   // Both apps are compared at the same 940x677 window (upstream's default on
   // this 1024x768 runner display); our default is wider and clamped to 1024.
@@ -817,6 +855,7 @@ async function runSample(app, sampleIndex, bigProfile) {
     await navigateSidebar(app, "home");
   }
   await waitFor(() => socketReady(app), { timeoutMs: 12_000, label: `${app.id} core socket` });
+  await waitForCoreData(app);
   pid = await waitFor(() => mainPid(app), { timeoutMs: 12_000, label: `${app.id} main process after relaunch` });
   await normalizeWindow(app, pid);
   await sleep(3500);
