@@ -10,6 +10,7 @@ on:
         options:
           - current
           - baseline
+          - probe
       smoke:
         description: "One short sample for validating the harness"
         type: boolean
@@ -22,7 +23,17 @@ env:
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
 
 jobs:
+  probe:
+    if: inputs.target == 'probe'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe events and footprint
+        run: bash scripts/benchmark/macos-probe9.sh
+
   measure:
+    if: inputs.target != 'probe'
     name: Measure on macOS arm64
     runs-on: macos-latest
     timeout-minutes: 180
