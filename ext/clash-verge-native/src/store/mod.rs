@@ -316,10 +316,9 @@ pub use web::{
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use std::{
-        collections::{HashMap, HashSet},
-        sync::OnceLock,
-    };
+    use std::collections::{HashMap, HashSet};
+    #[cfg(not(test))]
+    use std::sync::OnceLock;
 
     use clash_verge_draft::{Draft, DraftTransaction};
     use clash_verge_profile::{IProfiles, PrfItem};
@@ -368,7 +367,13 @@ mod native {
         CONFIG_WRITE_LOCK.lock().await
     }
 
+    #[cfg(not(test))]
     static CONFIG: OnceLock<Config> = OnceLock::new();
+    // Tests can point the process-wide store at another temporary home between
+    // cases (`--ignored live` runs several in one process); leaked values keep
+    // every `&'static Config` already handed out valid.
+    #[cfg(test)]
+    static CONFIG: std::sync::RwLock<Option<&'static Config>> = std::sync::RwLock::new(None);
 
     impl Config {
         /// A store for one app home: what `config()` builds once for the process,
@@ -521,15 +526,17 @@ mod native {
 
     /// Points the process-wide store at `paths`: a test's temporary home, so a test
     /// that needs the global — the core client, the shell's readers — touches nothing
-    /// of the real one. The first call wins, so a test that uses it runs alone
-    /// (`cargo test -- --ignored`).
+    /// of the real one. A later test in the same process can install its own home.
     #[cfg(test)]
     pub fn install_for_tests(paths: Paths) {
-        let _ = CONFIG.set(Config::at(paths));
+        let config: &'static Config = Box::leak(Box::new(Config::at(paths)));
+        *CONFIG.write().unwrap_or_else(|poison| poison.into_inner()) = Some(config);
+        crate::core::reset_for_tests();
     }
 
     /// The process's store: loaded from the app's data directory on first use,
     /// with the files created if this is the first launch.
+    #[cfg(not(test))]
     pub fn config() -> &'static Config {
         CONFIG.get_or_init(|| {
             let paths = Paths::production();
@@ -538,6 +545,22 @@ mod native {
             let _ = ensure_defaults(&paths);
             Config::at(paths)
         })
+    }
+
+    #[cfg(test)]
+    pub fn config() -> &'static Config {
+        if let Some(config) = *CONFIG.read().unwrap_or_else(|poison| poison.into_inner()) {
+            return config;
+        }
+        let mut slot = CONFIG.write().unwrap_or_else(|poison| poison.into_inner());
+        if let Some(config) = *slot {
+            return config;
+        }
+        let paths = Paths::production();
+        let _ = ensure_defaults(&paths);
+        let config: &'static Config = Box::leak(Box::new(Config::at(paths)));
+        *slot = Some(config);
+        config
     }
 
     /// Creates the data directory and the three config files, keeping any file

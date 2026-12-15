@@ -1,0 +1,59 @@
+name: macOS Live Core
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - openchamber/p10-macos-core
+
+permissions:
+  contents: read
+
+env:
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+
+jobs:
+  macos:
+    name: macOS live core (unix socket + client)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@v4
+
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          rustc --version
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch the bundled mihomo release for the runner architecture
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp/core "$HOME/.cache/clash-verge-nsh/mihomo"
+          case "$(uname -m)" in
+            arm64) ASSET="mihomo-darwin-arm64-go122-v1.19.35.gz" ;;
+            x86_64) ASSET="mihomo-darwin-amd64-v2-go122-v1.19.35.gz" ;;
+            *) echo "unsupported macOS architecture $(uname -m)" >&2; exit 1 ;;
+          esac
+          url="https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/$ASSET"
+          curl -fsSL --retry 3 -o "$HOME/.cache/clash-verge-nsh/mihomo/$ASSET" "$url"
+          gzip -dc "$HOME/.cache/clash-verge-nsh/mihomo/$ASSET" > .tmp/core/verge-mihomo
+          chmod 0755 .tmp/core/verge-mihomo
+          .tmp/core/verge-mihomo -v
+
+      - name: Compile the test targets with the bundled core
+        env:
+          NSH_BUNDLED_CORE: "1"
+        run: cargo test --manifest-path ext/clash-verge-native/Cargo.toml --no-run
+
+      - name: Check the macOS sidecar socket path unit test
+        env:
+          NSH_BUNDLED_CORE: "1"
+        run: cargo test --manifest-path ext/clash-verge-native/Cargo.toml --lib store::dirs::tests -- --nocapture
+
+      - name: Run the live core tests and the macOS socket assertion
+        env:
+          NSH_BUNDLED_CORE: "1"
+        run: cargo test --manifest-path ext/clash-verge-native/Cargo.toml -- --ignored live --nocapture --test-threads=1

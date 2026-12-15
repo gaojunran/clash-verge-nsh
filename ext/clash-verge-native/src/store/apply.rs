@@ -1213,7 +1213,14 @@ rules:
             core.display()
         );
 
-        let home = project().join(".tmp/settings-live");
+        let local = project().join(".tmp/settings-live");
+        // A long worktree path makes Unix's socket path exceed sun_path; use a
+        // short temp home there (macOS resolves its own short socket anyway).
+        let home = if local.join("verge-mihomo.sock").as_os_str().len() < 100 {
+            local
+        } else {
+            std::env::temp_dir().join("clash-verge-nsh-settings-live")
+        };
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).expect("a home");
         let home = std::fs::canonicalize(&home).expect("a canonical home");

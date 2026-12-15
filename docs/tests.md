@@ -75,8 +75,8 @@
    - `api/test.rs`：URL 解析（默认/显式端口、非法 URL）、HTTP 状态行解析、静态根 TLS 配置
      可构建、`SiteTestResult` / `NodeDelay` 的 camelCase JSON 形状与 `ProxyDelay` 解析、
      `collect_targets` 去重/隐藏过滤/按组筛选。
-   - `cargo test -- --ignored api::endpoints::live`（真内核；与设置页的 live 测试共进程会
-     争 `CONFIG`，需分开跑）：原有全部端点断言之外，新增 `delay_nodes("Select")` 返回三个
+   - `cargo test -- --ignored api::endpoints::live`（真内核；现在可与设置页 live 测试同进程串行跑，
+     `install_for_tests` 会切换全局 store/manager）：原有全部端点断言之外，新增 `delay_nodes("Select")` 返回三个
      节点且 DIRECT 延迟 > 0，以及 `test_delay` 经混合端口访问本地 HTTP 200 服务返回
      `status == 200`、`delayMs` 在 1..10000 且 `error` 为空。
 2. `nsh test`（`app/pages.test.tsx`）：

@@ -15,8 +15,11 @@
 | `runtime_config` | `<home>/clash-verge.yaml` | 内核要读的配置，P2-B 生成 |
 | `core` | `<home>/core` | 内核二进制，P2-C0 放 `verge-mihomo` 在这里 |
 
-`verge()` / `clash()` / `profiles_index()` / `core_ipc()`（`<home>/verge-mihomo.sock`，即
-`external-controller-unix`）/ `core_binary(name)` 由 `home` 派生，与上游 `utils/dirs.rs` 同名同义。
+`verge()` / `clash()` / `profiles_index()` / `core_binary(name)` 由 `home` 派生，与上游 `utils/dirs.rs`
+同名同义。`core_ipc()`（即 `external-controller-unix`）Linux 是 `<home>/verge-mihomo.sock`，macOS 是
+系统每用户临时目录（`confstr(_CS_DARWIN_USER_TEMP_DIR)`）下的 `verge-mihomo.sock`（debug 为
+`verge-mihomo-dev.sock`，避开 104 字节的 `sun_path` 上限），Windows 是每用户命名管道；详见
+`docs/core.md`。
 
 `<data dir>` 优先取 `nsh_core::data_dir()`（与 `process.dataDir` 同一个答案，覆盖 Android 的
 `filesDir/nsh/<id>`）；没有原生目录时（引擎线程之外）回退到 P1 手算的 `XDG_DATA_HOME`/`HOME`/

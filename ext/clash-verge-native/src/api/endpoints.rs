@@ -331,8 +331,8 @@ mod live {
     //!
     //! It needs the core `.tmp/core/verge-mihomo` (P2-C0's downloader puts it there)
     //! or `NSH_CLASH_CORE`, and it runs in `.tmp/api-live` (or a short temp home
-    //! when a worktree path exceeds Unix's 108-byte socket limit), its own home,
-    //! which is also the socket the client dials (`store::install_for_tests`).
+    //! when a worktree path exceeds Unix's socket limit), its own home. The socket
+    //! the client dials comes from `Paths::core_ipc()` (`store::install_for_tests`).
 
     use std::{
         path::{Path, PathBuf},
@@ -389,7 +389,7 @@ mod live {
     /// The core's own config: two nodes of its own, one group over them, and a rule that
     /// sends traffic out directly so nothing depends on a server.
     /// The live test's home: `.tmp/api-live` when its socket path fits Unix's
-    /// 108-byte limit, else a short temp directory (a long worktree path does not).
+    /// limit, else a short temp directory (a long worktree path does not).
     fn live_home() -> PathBuf {
         let local = project().join(".tmp/api-live");
         if local.join("verge-mihomo.sock").as_os_str().len() < 100 {
@@ -447,6 +447,8 @@ mod live {
         )
         .expect("a provider file");
         let socket = paths.core_ipc();
+        // The macOS/Unix-sidecar socket can be shared by successive live runs.
+        let _ = std::fs::remove_file(&socket);
         std::fs::write(
             paths.clash(),
             format!(
@@ -692,6 +694,7 @@ mod live {
 
         let _ = child.kill();
         let _ = child.wait();
+        let _ = std::fs::remove_file(&socket);
     }
 
     /// A `CONNECT` tunnel through the mixed port, held open by the caller;

@@ -1234,6 +1234,7 @@ mod tests {
 
     /// Run explicitly under an isolated D-Bus session and `HOME`:
     /// `dbus-run-session -- env HOME=$tmp XDG_CONFIG_HOME=$tmp/config PATH=/usr/bin:... cargo test ... -- --ignored`
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     #[ignore = "writes the live gsettings/dconf session; run only inside dbus-run-session with a private HOME"]
     async fn the_live_dconf_session_round_trip_reads_back_through_sysproxy() {

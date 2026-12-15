@@ -8,13 +8,15 @@
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, OnceLock,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use tokio::{process::Child, sync::Notify, task::JoinHandle};
+#[cfg(not(test))]
+use std::sync::OnceLock;
 
 use super::{CoreStatus, apply, binary, guard, ready, spawn};
 use super::{download as installer, logs as ring};
@@ -140,11 +142,35 @@ pub struct CoreManager {
     lifecycle: tokio::sync::Mutex<()>,
 }
 
+#[cfg(not(test))]
 static CORE: OnceLock<CoreManager> = OnceLock::new();
+#[cfg(test)]
+static CORE: std::sync::RwLock<Option<&'static CoreManager>> = std::sync::RwLock::new(None);
 
 /// The process's manager: the app's own home, the core `verge.yaml` names.
+#[cfg(not(test))]
 fn global() -> &'static CoreManager {
     CORE.get_or_init(|| CoreManager::new(store::paths()))
+}
+
+#[cfg(test)]
+fn global() -> &'static CoreManager {
+    if let Some(manager) = *CORE.read().unwrap_or_else(|poison| poison.into_inner()) {
+        return manager;
+    }
+    let mut slot = CORE.write().unwrap_or_else(|poison| poison.into_inner());
+    if let Some(manager) = *slot {
+        return manager;
+    }
+    let manager: &'static CoreManager = Box::leak(Box::new(CoreManager::new(store::paths())));
+    *slot = Some(manager);
+    manager
+}
+
+/// Lets the next test install a different app home (`store::install_for_tests`).
+#[cfg(test)]
+pub(crate) fn reset_for_tests() {
+    *CORE.write().unwrap_or_else(|poison| poison.into_inner()) = None;
 }
 
 impl CoreManager {
@@ -914,6 +940,223 @@ mod tests {
         manager.start().await.expect("a stopped core starts again");
         println!("start again → mode={}", manager.report().mode);
         manager.stop().await.expect("and stops again");
+    }
+
+    /// macOS's `sockaddr_un.sun_path` is 104 bytes, and the real data directory
+    /// `<home>/verge-mihomo.sock` is already 104 bytes for a nine-character user
+    /// name. Proves the kernel rejects that legacy path, then serves the short
+    /// per-user sidecar socket through both clients, including `update_socket_path`.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "starts a real mihomo core: run with `--ignored live`"]
+    async fn live_macos_sidecar_core_binds_a_sun_path_sized_socket() {
+        use std::{
+            os::unix::{
+                ffi::OsStrExt as _,
+                fs::{MetadataExt as _, PermissionsExt as _},
+            },
+            time::Duration,
+        };
+        use tokio::io::{AsyncBufReadExt as _, BufReader};
+
+        let _exclusive = exclusive();
+
+        let production = Paths::production();
+        let production_legacy = production.home.join("verge-mihomo.sock");
+        let production_socket = production.core_ipc();
+        println!(
+            "production data dir: {} ({} bytes)\nlegacy socket: {} ({} bytes)\nsidecar socket: {} ({} bytes)",
+            production.home.display(),
+            production.home.as_os_str().as_bytes().len(),
+            production_legacy.display(),
+            production_legacy.as_os_str().as_bytes().len(),
+            production_socket.display(),
+            production_socket.as_os_str().as_bytes().len(),
+        );
+        assert!(production_socket.as_os_str().as_bytes().len() < 104);
+
+        // A home shaped like the real data directory, padded so the legacy
+        // `<home>/verge-mihomo.sock` is exactly at the 104-byte sun_path boundary
+        // (or longer when the runner's own user name is longer).
+        let application_support = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp"))
+            .join("Library/Application Support");
+        let base = application_support.join(crate::store::dirs::APP_ID);
+        let legacy_base_len = base.join("verge-mihomo.sock").as_os_str().as_bytes().len();
+        let home = application_support.join(format!(
+            "{}{}",
+            crate::store::dirs::APP_ID,
+            "x".repeat(104usize.saturating_sub(legacy_base_len))
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let paths = Paths::at(&home);
+        crate::store::ensure_defaults(&paths).expect("the first launch creates its files");
+
+        let legacy = paths.home.join("verge-mihomo.sock");
+        let legacy_len = legacy.as_os_str().as_bytes().len();
+        println!(
+            "test data dir: {}\nlegacy socket: {} ({legacy_len} bytes)",
+            paths.home.display(),
+            legacy.display()
+        );
+        assert!(legacy_len >= 104, "got {legacy_len} bytes");
+
+        let core = super::binary::resolve(&paths, "verge-mihomo")
+            .expect("the bundled (or named) real core resolves");
+        let core_version = super::binary::version(&core).expect("the extracted core runs -v");
+        println!("core: {} ({core_version})", core.display());
+
+        let legacy_config = paths.home.join("legacy.yaml");
+        std::fs::write(
+            &legacy_config,
+            format!(
+                "mixed-port: 0\nmode: rule\nlog-level: info\nexternal-controller-unix: {}\nrules:\n  - MATCH,DIRECT\n",
+                legacy.display()
+            ),
+        )
+        .expect("a legacy config");
+        let mut child = tokio::process::Command::new(&core)
+            .arg("-d")
+            .arg(&paths.home)
+            .arg("-f")
+            .arg(&legacy_config)
+            .arg("-ext-ctl-unix")
+            .arg(&legacy)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("the core starts with the legacy path");
+        let mut stderr = BufReader::new(child.stderr.take().expect("stderr")).lines();
+        let mut captured = String::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while let Ok(Ok(Some(line))) = tokio::time::timeout_at(deadline, stderr.next_line()).await {
+            captured.push_str(&line);
+            captured.push('\n');
+            if line.contains("External controller unix listen error") {
+                break;
+            }
+        }
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        println!("legacy-path core stderr:\n{captured}");
+        assert!(
+            captured.contains("External controller unix listen error")
+                && captured.contains("bind:"),
+            "the kernel must reject a {legacy_len}-byte sun_path: {captured}"
+        );
+        assert!(!legacy.exists(), "the legacy socket must not be created");
+
+        let socket = paths.core_ipc();
+        let socket_len = socket.as_os_str().as_bytes().len();
+        println!("sidecar socket: {} ({socket_len} bytes)", socket.display());
+        assert!(socket_len < 104, "got {socket_len} bytes");
+        assert!(!socket.starts_with(&paths.home));
+        let directory = socket.parent().expect("a parent directory");
+        let metadata = std::fs::metadata(directory).expect("the socket directory exists");
+        assert_eq!(metadata.uid(), unsafe { libc::geteuid() });
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
+
+        let _ = std::fs::remove_file(&socket);
+        std::fs::write(
+            &paths.runtime_config,
+            format!(
+                "mixed-port: 0\nmode: rule\nlog-level: info\nexternal-controller-unix: {}\nrules:\n  - MATCH,DIRECT\n",
+                socket.display()
+            ),
+        )
+        .expect("the runtime config");
+
+        let manager = CoreManager::with_core(paths.clone(), core);
+        manager
+            .start()
+            .await
+            .expect("the core starts on its short socket");
+        let started = manager.report();
+        println!(
+            "start → mode={} pid={} version={:?} last_error={:?}",
+            started.mode, started.pid, started.version, started.last_error
+        );
+        assert_eq!(started.mode, "sidecar");
+        assert!(started.pid > 0);
+        assert!(!started.version.is_empty());
+
+        let client = crate::core::ready::client(&socket).expect("the readiness client builds");
+        let version_body: serde_json::Value = client
+            .get("http://localhost/version")
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .expect("GET /version")
+            .error_for_status()
+            .expect("200 /version")
+            .json()
+            .await
+            .expect("version JSON");
+        println!("GET /version → {version_body}");
+        assert!(
+            version_body["version"]
+                .as_str()
+                .is_some_and(|version| version.starts_with('v'))
+        );
+        let proxies: serde_json::Value = client
+            .get("http://localhost/proxies")
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .expect("GET /proxies")
+            .error_for_status()
+            .expect("200 /proxies")
+            .json()
+            .await
+            .expect("proxies JSON");
+        println!(
+            "GET /proxies → keys {:?}",
+            proxies["proxies"]
+                .as_object()
+                .map(|map| map.keys().cloned().collect::<Vec<_>>())
+        );
+        assert!(proxies["proxies"].get("DIRECT").is_some());
+
+        let wrong = socket.with_file_name("not-the-socket.sock");
+        let wrong_socket = wrong.to_string_lossy().into_owned();
+        let initial_client = crate::mihomo::MihomoContext::build_client(
+            &crate::mihomo::models::Protocol::LocalSocket,
+            Some(&wrong_socket),
+        )
+        .expect("a unix-socket client builds on macOS");
+        let mihomo = crate::mihomo::Mihomo::new(crate::mihomo::MihomoContext::new(
+            crate::mihomo::models::Protocol::LocalSocket,
+            None,
+            None,
+            None,
+            Some(wrong_socket),
+            Duration::from_secs(5),
+            initial_client,
+        ));
+        mihomo
+            .update_socket_path(socket.to_string_lossy().into_owned())
+            .expect("update_socket_path rebuilds the client");
+        let reported = tokio::time::timeout(Duration::from_secs(5), mihomo.get_version())
+            .await
+            .expect("version within 5s")
+            .expect("Mihomo client GET /version");
+        println!(
+            "Mihomo update_socket_path get_version → {:?}",
+            reported.version
+        );
+        assert!(reported.version.starts_with('v'));
+        let listed = mihomo
+            .get_proxies()
+            .await
+            .expect("Mihomo client GET /proxies");
+        println!("Mihomo GET /proxies → {} proxies", listed.proxies.len());
+        assert!(listed.proxies.contains_key("DIRECT"));
+
+        manager.stop().await.expect("the core stops");
+        let _ = std::fs::remove_file(&socket);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// The core to run: `NSH_CLASH_CORE` when set, else the copy this project keeps in

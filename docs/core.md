@@ -2,8 +2,30 @@
 
 `docs/p2-runtime.md` §2 的 C0 与 P2-C 的实现说明。代码在 `ext/clash-verge-native/src/core/`。
 
-内核 mihomo 是一个**子进程**，客户端和它的全部往来都走它自己开的 socket（`<home>/verge-mihomo.sock`）。
+内核 mihomo 是一个**子进程**，客户端和它的全部往来都走它自己开的 socket。
 这一层只负责：拿到二进制定位、把进程起在正确的位置、确认它真的能应答、把它停下并**保证系统级互斥锁不泄漏**。
+
+### 平台 socket 路径
+
+| 平台 | sidecar API socket (`Paths::core_ipc()`) | 说明 |
+|---|---|---|
+| Linux | `<home>/verge-mihomo.sock` | 行为不变 |
+| macOS | `<confstr(_CS_DARWIN_USER_TEMP_DIR)>/verge-mihomo.sock`（debug 为 `verge-mihomo-dev.sock`） | 典型为 `/var/folders/…/T/verge-mihomo.sock`，目录 0700、属于当前用户 |
+| Windows | `\\.\pipe\clash-verge-nsh-mihomo-<key>` | 与之前相同 |
+| service 模式 | `/run`（macOS `/var/run`）`/clash-verge-nsh-service/users/<uid>/verge-mihomo.sock` | 与之前相同 |
+
+macOS 的 `sockaddr_un.sun_path` 只有 104 字节（含结尾 NUL），而真实数据目录
+`/Users/<user>/Library/Application Support/io.github.clash-verge-rev.clash-verge-nsh/verge-mihomo.sock`
+的长度是 `95 + len(<user>)`：六字符用户名 `runner` 是 101 字节，九字符用户名（如 `gaojunran`）正好
+104 字节就会让 mihomo 绑定失败（`External controller unix listen error: listen unix …: bind: invalid
+argument`，内核随后仍在运行但不提供 socket）。所以 macOS 不再把 socket 放进应用数据目录，而是平移到
+每个用户的系统临时目录（`confstr(_CS_DARWIN_USER_TEMP_DIR)`，0700），与上游 `utils/dirs.rs`
+的 `sidecar_ipc_path_for` 一致；这样无论用户名多长路径都远小于 104 字节。debug 构建用
+`verge-mihomo-dev.sock` 以避开已安装 release 应用的 socket。
+
+客户端（`mihomo/mod.rs` 的 `build_client`、`core/ready.rs` 的 `client`）在 `cfg(unix)` 下统一调用
+`reqwest::ClientBuilder::unix_socket`，macOS 与 Linux 走同一条 Unix socket 路径；WebSocket 走
+`tokio::net::UnixStream`，同样没有平台差异。`update_socket_path` 重建 client 时会跟随新路径。
 
 ## 文件职责
 
@@ -130,7 +152,7 @@
 ### 起进程（参数与上游一致）
 
 ```
-<core> -d <home> -f <config> -ext-ctl-unix <home>/verge-mihomo.sock   # Windows: -ext-ctl-pipe
+<core> -d <home> -f <config> -ext-ctl-unix <Paths::core_ipc()>   # Windows: -ext-ctl-pipe
 ```
 
 - spawn 前后临时 `umask(0o077)`（上游 `state.rs:224`）：内核自己写出来的 `cache.db` 等文件只属于当前用户；
@@ -273,7 +295,7 @@ mise run screenshot                                               # web 快速�
 <core> -v → v1.19.35
 start → mode=sidecar pid=302459 version="v1.19.35" last_error=""
 second reserve_sidecar → refused: process verge-mihomo remains after IPC failure; refusing a second core
-curl --unix-socket <home>/verge-mihomo.sock http://localhost/version → {"meta":true,"version":"v1.19.35"}
+curl --unix-socket <Paths::core_ipc()> http://localhost/version → {"meta":true,"version":"v1.19.35"}
 reload → pid=302459 (was 302459), mode=sidecar
 stop → mode=notRunning pid=0 is_held=false process_alive=false
 start again → mode=sidecar
@@ -290,7 +312,7 @@ start again → mode=sidecar
 - **孤儿内核**：guard 的 `flock` 随持有进程死亡而释放，但 mihomo 可能还活着（宿主被 SIGKILL）。
   下一次 `start()` 会被 `check_sidecar_available()` 的 `ps` 扫描挡住，报"被占用"——这是**正确行为**
   （否则两个内核抢 7897）。P2-D 应该在设置页给一个"残留进程"提示与入口，复查方式：
-  `ps -axo comm= | grep verge-mihomo`、`curl --unix-socket <home>/verge-mihomo.sock http://localhost/version`、
+  `ps -axo comm= | grep verge-mihomo`、`curl --unix-socket <Paths::core_ipc()> http://localhost/version`、
   `lsof /tmp/clash-verge-service.core-execution.lock`。**不要**默认 `pkill verge-mihomo`（会误杀
   Tauri 版或 service 的内核，`docs/p2-runtime.md` R3）。
 - **guard 泄漏复查**：`CoreExecutionGuard::is_held()`（测试用）；命令行 `lsof /tmp/clash-verge-service.core-execution.lock`。

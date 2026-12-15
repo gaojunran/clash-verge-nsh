@@ -71,6 +71,8 @@ pub use manager::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use manager::{ipc_path, start_service_explicit, start_sidecar_explicit};
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) use manager::reset_for_tests;
 #[cfg(target_arch = "wasm32")]
 pub use web::{
     download, logs, path, reload, restart, resume_tun, start, status, stop, version,

@@ -1,8 +1,12 @@
 # 内核 API 模块（P2-D）
 
 P2 的第五步：让首页和代理页显示内核自己的数据；P3 连接页接入了完整连接流与关闭操作。
-内核（`verge-mihomo`）是一个独立进程，在 `<home>/verge-mihomo.sock` 上提供 mihomo 的
-REST API 和 WebSocket；这个模块是它在 Rust 侧的客户端，TSX 只经过 `Native` 的函数。
+内核（`verge-mihomo`）是一个独立进程，在 Unix socket 上提供 mihomo 的 REST API 和 WebSocket：
+Linux 是 `<home>/verge-mihomo.sock`，macOS 是每个用户的临时目录
+`<confstr(_CS_DARWIN_USER_TEMP_DIR)>/verge-mihomo.sock`（debug 构建为 `verge-mihomo-dev.sock`），
+Windows 是每用户命名管道。macOS 的 `sockaddr_un.sun_path` 只有 104 字节，应用数据目录下的路径
+在九字符用户名时就会超限，因此 socket 不放在 `<home>` 下（详见 `docs/core.md` 的“平台 socket 路径”）。
+这个模块是它在 Rust 侧的客户端，TSX 只经过 `Native` 的函数。
 
 规格见 `docs/p2-runtime.md` §1.5 与 §2 P2-D。本文只写实现里那些"看代码看不出来"的部分。
 
@@ -87,9 +91,16 @@ const snapshot = await Native.connections();
    连接页显示空态而不是假数字、连接页按 mock 快照渲染行并按 host/rule/chains 过滤、单条/全部关闭
    调用对应的 Native 函数、错误态显示 ErrorState。
 4. 人工 + 截图：`mise run screenshot:native`（真实内核在 app 的 socket 上），以及用 XTest
-   点代理页的节点后用 `curl --unix-socket <home>/verge-mihomo.sock http://localhost/proxies/Select`
+   点代理页的节点后用 `curl --unix-socket <Paths::core_ipc()> http://localhost/proxies/Select`
    看 `now` 已改；连接页截图里能看到真实 CONNECT 连接行，`DELETE` 后 `/connections` 里该 id 消失。
    `mise run screenshot`（web target）必须仍然可编译、可出图。
+5. 跨平台真实验证：`.github/workflows/macos-live.yml` 在 `macos-latest` 上设置 `NSH_BUNDLED_CORE=1`，
+   下载对应架构的 mihomo 资产并缓存给 `build.rs` 内嵌，运行 `cargo test -- --ignored live`：
+   `api::endpoints::live` 与 `store::apply::tests::patch_clash_live_changes_a_real_core` 经客户端访问
+   `/version`、`/proxies`，`live_macos_sidecar_core_binds_a_sun_path_sized_socket` 断言解出的内嵌内核在
+   104 字节旧路径上被 macOS 拒绝（stderr 有 `External controller unix listen error` / `bind:`），而在
+   `Paths::core_ipc()` 的短路径上启动成功并被 client 访问 `GET /version`、`GET /proxies`，同时验证
+   `update_socket_path` 跟随新路径。
 
 ## 与规格的偏差
 
