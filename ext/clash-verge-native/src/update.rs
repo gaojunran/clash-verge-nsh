@@ -215,7 +215,9 @@ mod native {
         kind: Option<InstallKind>,
     ) -> Result<Option<UpdateInfo>, String> {
         validate_url(manifest_url)?;
-        let client = client()?;
+        let client = nsh_core::element::blocking(client)
+            .await
+            .map_err(|error| format!("update: client task failed: {error}"))??;
         let body = fetch_limited(
             &client,
             manifest_url,

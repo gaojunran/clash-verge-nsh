@@ -150,25 +150,33 @@ pub async fn load(
     let (proxies, providers) = tokio::join!(proxies, providers);
     let proxies = proxies?;
 
-    Ok(ProxyViewInput {
-        runtime_group_order,
-        group_scopes,
-        proxies: proxies
-            .proxies
-            .into_iter()
-            .map(|(name, proxy)| (name.into(), proxy_snapshot(proxy)))
-            .collect(),
-        providers: providers.ok().map(|providers| {
-            providers
-                .providers
+    // Rearranging thousands of nodes into the view is CPU work; keep it off the
+    // engine thread so the page's first frame and clicks are not held up.
+    nsh_core::element::blocking(move || {
+        ProxyViewInput {
+            runtime_group_order,
+            group_scopes,
+            proxies: proxies
+                .proxies
                 .into_iter()
-                .filter_map(|(name, provider)| {
-                    provider_snapshot(provider).map(|snapshot| (name.into(), snapshot))
-                })
-                .collect()
-        }),
-    }
-    .into_view())
+                .map(|(name, proxy)| (name.into(), proxy_snapshot(proxy)))
+                .collect(),
+            providers: providers.ok().map(|providers| {
+                providers
+                    .providers
+                    .into_iter()
+                    .filter_map(|(name, provider)| {
+                        provider_snapshot(provider).map(|snapshot| (name.into(), snapshot))
+                    })
+                    .collect()
+            }),
+        }
+        .into_view()
+    })
+    .await
+    .map_err(|error| {
+        crate::mihomo::Error::FailedResponse(format!("the proxy view task failed: {error}"))
+    })
 }
 
 fn proxy_snapshot(proxy: ViewProxy) -> ProxySnapshot {

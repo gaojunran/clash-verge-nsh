@@ -84,50 +84,68 @@ const DESKTOP = { width: 1100, height: 720 };
  * name keeps the real Rust one — which is why every test stubs what it touches.
  */
 function modules(overrides: Record<string, unknown>): OpenOptions["modules"] {
-  return {
-    "clash-verge-native": {
-      "Native.verge": JSON.stringify({ start_page: "/" }),
-      "Native.coreStatus": NOT_RUNNING,
-      "Native.corePath": "/opt/verge-mihomo",
-      "Native.coreVersion": async () => "",
-      "Native.serviceStatus": async () => ({ state: "notInstalled", version: "", protocol: "", detail: "" }),
-      "Native.serviceRecovery": async () => ({
-        available: false,
-        desiredRunning: false,
-        lastRecoveryAt: 0,
-        detail: "",
-      }),
-      "Native.resumeTunCore": async () => {},
-      "Native.startCoreOnLaunch": async () => {},
-      "Native.enableTunMode": async () => {},
-      "Native.systemInfo": {
-        os: "Ubuntu 24.04 LTS",
-        kernel: "6.8.0-generic",
-        arch: "x86_64",
-        memoryUsed: 4294967296,
-        memoryTotal: 17179869184,
-        uptime: 90061,
-      },
-      "Native.ipInfo": async () => ({
-        ip: "203.0.113.7",
-        countryCode: "JP",
-        country: "Japan",
-        region: "Tokyo",
-        city: "Tokyo",
-        organization: "Example ISP",
-        asn: 64500,
-        asnOrganization: "Example Org",
-        longitude: 139.69,
-        latitude: 35.68,
-        timezone: "Asia/Tokyo",
-        lastFetchTs: 1797240000000,
-      }),
-      "Native.checkUpdate": async () => null,
-      "Native.proxyChain": [],
-      "Native.replayProxyChain": async () => {},
-      ...overrides,
+  const defaults: Record<string, unknown> = {
+    "Native.verge": JSON.stringify({ start_page: "/" }),
+    "Native.coreStatus": NOT_RUNNING,
+    "Native.corePath": "/opt/verge-mihomo",
+    "Native.coreVersion": async () => "",
+    "Native.serviceStatus": async () => ({ state: "notInstalled", version: "", protocol: "", detail: "" }),
+    "Native.serviceRecovery": async () => ({
+      available: false,
+      desiredRunning: false,
+      lastRecoveryAt: 0,
+      detail: "",
+    }),
+    "Native.resumeTunCore": async () => {},
+    "Native.startCoreOnLaunch": async () => {},
+    "Native.enableTunMode": async () => {},
+    "Native.systemInfo": {
+      os: "Ubuntu 24.04 LTS",
+      kernel: "6.8.0-generic",
+      arch: "x86_64",
+      memoryUsed: 4294967296,
+      memoryTotal: 17179869184,
+      uptime: 90061,
     },
+    "Native.ipInfo": async () => ({
+      ip: "203.0.113.7",
+      countryCode: "JP",
+      country: "Japan",
+      region: "Tokyo",
+      city: "Tokyo",
+      organization: "Example ISP",
+      asn: 64500,
+      asnOrganization: "Example Org",
+      longitude: 139.69,
+      latitude: 35.68,
+      timezone: "Asia/Tokyo",
+      lastFetchTs: 1797240000000,
+    }),
+    "Native.checkUpdate": async () => null,
+    "Native.proxyChain": [],
+    "Native.replayProxyChain": async () => {},
   };
+  const base = { ...defaults, ...overrides };
+  const loaders: Record<string, unknown> = {};
+  const pairs: [string, string][] = [
+    ["Native.verge", "Native.loadVerge"],
+    ["Native.appInfo", "Native.loadAppInfo"],
+    ["Native.clashConfig", "Native.loadClashConfig"],
+    ["Native.corePath", "Native.loadCorePath"],
+    ["Native.systemInfo", "Native.loadSystemInfo"],
+    ["Native.profileSummary", "Native.loadProfileSummary"],
+    ["Native.systemLanguage", "Native.loadSystemLanguage"],
+  ];
+  for (const [syncName, loadName] of pairs) {
+    if (loadName in overrides) continue;
+    const value = base[syncName];
+    if (value === undefined) continue;
+    loaders[loadName] =
+      typeof value === "function"
+        ? async (...args: unknown[]) => (value as (...args: unknown[]) => unknown)(...args)
+        : async () => value;
+  }
+  return { "clash-verge-native": { ...base, ...loaders } } as OpenOptions["modules"];
 }
 
 test("the cards say the core is not running rather than show numbers it never gave", async () => {
@@ -1012,6 +1030,7 @@ test("a language chosen on one launch starts the next one", async () => {
   });
 
   await app.press("id:route-settings");
+  await app.waitFor("id:setting-language");
   await app.press("id:setting-language");
   await app.press("text:简体中文");
   await app.waitFor("text:外观与启动");
@@ -3920,4 +3939,96 @@ test("the Clash card updates GeoData and shows its success and failure messages"
   await app.waitFor("id:clash-geo-error");
   expect(app.texts().some((text) => text.includes("the server returned HTTP 404"))).toBe(true);
   expect(app.shows("id:clash-geo-success")).toBe(false);
+});
+
+test("switching to settings and home reads page data through the async loaders, not the sync readers", async () => {
+  const verge = JSON.stringify({ start_page: "/" });
+  const appInfo = {
+    dataDir: "/tmp/async-home",
+    profilesDir: "/tmp/async-home/profiles",
+    logsDir: "/tmp/async-home/logs",
+    runtimeConfig: "/tmp/async-home/clash-verge.yaml",
+    mixedPort: 7890,
+    externalController: "127.0.0.1:9097",
+    secret: "",
+    clashCore: "verge-mihomo",
+    logLevel: "info",
+  };
+  const clash = JSON.stringify({ "mixed-port": 7890, "log-level": "info" });
+  const systemInfo = {
+    os: "Ubuntu 24.04 LTS",
+    kernel: "6.8.0-generic",
+    arch: "x86_64",
+    memoryUsed: 4294967296,
+    memoryTotal: 17179869184,
+    uptime: 90061,
+  };
+  const summary = {
+    current: null,
+    items: [],
+    chain: { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" },
+  };
+  const loadCalls: string[] = [];
+  const loader = (name: string, value: unknown) => async () => {
+    loadCalls.push(name);
+    return value;
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      // If a page calls one of these sync readers again, its distinct value shows
+      // up in the cards and the assertions below fail.
+      "Native.verge": JSON.stringify({ start_page: "/", home_cards: { profile: false, clashinfo: false } }),
+      "Native.appInfo": { ...appInfo, dataDir: "/tmp/sync-home", mixedPort: 1111 },
+      "Native.clashConfig": JSON.stringify({ "mixed-port": 1111, "log-level": "sync-level" }),
+      "Native.corePath": "/sync/core",
+      "Native.systemInfo": { ...systemInfo, os: "SyncOS" },
+      "Native.profileSummary": {
+        ...summary,
+        current: "SyncProfile",
+        items: [{ uid: "SyncProfile", name: "Sync Profile", type: "local", updated: 1 }],
+      },
+      "Native.systemLanguage": "en",
+      "Native.loadVerge": loader("loadVerge", verge),
+      "Native.loadAppInfo": loader("loadAppInfo", appInfo),
+      "Native.loadClashConfig": loader("loadClashConfig", clash),
+      "Native.loadCorePath": loader("loadCorePath", "/opt/verge-mihomo"),
+      "Native.loadSystemInfo": loader("loadSystemInfo", systemInfo),
+      "Native.loadProfileSummary": loader("loadProfileSummary", summary),
+      "Native.loadSystemLanguage": loader("loadSystemLanguage", "AsyncLangMarker"),
+    }),
+  });
+
+  await app.waitFor("id:home-profile");
+  expect(app.texts()).toContain("No subscription yet");
+  expect(app.texts()).not.toContain("Sync Profile");
+  expect(app.texts()).toContain("Ubuntu 24.04 LTS");
+  expect(app.texts()).not.toContain("SyncOS");
+  expect(app.texts()).toContain("/opt/verge-mihomo");
+  expect(app.texts()).not.toContain("/sync/core");
+  expect(loadCalls).toContain("loadVerge");
+  expect(loadCalls).toContain("loadProfileSummary");
+
+  loadCalls.length = 0;
+  await app.press("id:route-settings");
+  await app.waitFor("id:settings-system");
+  expect(app.value("id:clash-mixed-port")).toBe("7890");
+  expect(app.texts()).toContain("info");
+  expect(app.texts()).not.toContain("sync-level");
+  expect(app.texts()).toContain("/opt/verge-mihomo");
+  expect(app.texts()).not.toContain("/sync/core");
+  expect(app.texts()).toContain("AsyncLangMarker");
+  expect(loadCalls).toContain("loadVerge");
+  expect(loadCalls).toContain("loadAppInfo");
+  expect(loadCalls).toContain("loadClashConfig");
+  expect(loadCalls).toContain("loadCorePath");
+  expect(loadCalls).toContain("loadSystemLanguage");
+
+  loadCalls.length = 0;
+  await app.press("id:route-home");
+  await app.waitFor("id:home-profile");
+  expect(app.texts()).toContain("No subscription yet");
+  expect(loadCalls).toContain("loadVerge");
+  expect(loadCalls).toContain("loadProfileSummary");
+  expect(loadCalls).toContain("loadSystemInfo");
 });

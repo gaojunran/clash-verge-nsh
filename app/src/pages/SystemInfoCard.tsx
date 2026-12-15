@@ -44,9 +44,13 @@ function memoryText(info: Info): string {
   return `${formatBytes(info.memoryUsed)} / ${formatBytes(info.memoryTotal)} (${percent}%)`;
 }
 
-export function SystemInfoCard(props: { onOpenSettings: () => void }) {
-  const info = signal<Info>(Native.systemInfo());
-  const tick = setInterval(() => info.set(Native.systemInfo()), 2000);
+export function SystemInfoCard(props: { info: Info; onOpenSettings: () => void }) {
+  const info = signal<Info>(props.info);
+  const tick = setInterval(() => {
+    void Native.loadSystemInfo()
+      .then((next) => info.set(next))
+      .catch(() => {});
+  }, 2000);
   cleanup(() => clearInterval(tick));
 
   return (

@@ -693,17 +693,21 @@ pub fn logs() -> Vec<super::LogEntry> {
 pub fn path() -> String {
     let paths = store::paths();
     let name = store::core_name();
-    let resolved = binary::resolve(&paths, &name).unwrap_or_else(|_| paths.core_binary(&name));
+    // The panel only displays where the core is; use the non-materializing lookup
+    // so opening a page never unpacks the bundled binary on the engine thread.
+    let resolved = binary::locate(&paths, &name).unwrap_or_else(|_| paths.core_binary(&name));
     text(&resolved)
 }
 
 /// The version the binary on disk reports (`<core> -v`); `status().version` is what the
 /// running core answered on its socket.
 pub async fn version() -> Result<String, String> {
-    let path = binary::resolve(&store::paths(), &store::core_name())?;
-    tokio::task::spawn_blocking(move || binary::version(&path))
-        .await
-        .map_err(|error| format!("the version probe failed: {error}"))?
+    tokio::task::spawn_blocking(|| {
+        let path = binary::resolve(&store::paths(), &store::core_name())?;
+        binary::version(&path)
+    })
+    .await
+    .map_err(|error| format!("the version probe failed: {error}"))?
 }
 
 /// Installs the latest release of the core `verge.yaml` names under `<home>/core`, and

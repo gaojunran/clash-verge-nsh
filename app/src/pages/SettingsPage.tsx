@@ -131,6 +131,7 @@ function CoreButton(props: {
 }
 
 type AppInfo = ReturnType<typeof Native.appInfo>;
+type ClashConfig = Record<string, unknown>;
 
 type ServiceState = {
   state: string;
@@ -216,7 +217,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
 
   const syncTunFromVerge = async () => {
     try {
-      const latest = parseObject(await Native.verge());
+      const latest = parseObject(await Native.loadVerge());
       if ("enable_tun_mode" in latest) tunEnabled.set(latest.enable_tun_mode === true);
       else if (service()?.state !== "installed") tunEnabled.set(false);
     } catch {
@@ -289,7 +290,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
   const openTunAdvanced = async () => {
     tunAdvancedError.set("");
     try {
-      const clash = parseObject(await Native.clashConfig());
+      const clash = parseObject(await Native.loadClashConfig());
       tunAdvanced.set(parseTunAdvanced(clash));
       tunAdvancedOpen.set(true);
     } catch (failure) {
@@ -766,7 +767,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
   );
 }
 
-function CoreCard(props: { info: AppInfo }) {
+function CoreCard(props: { info: AppInfo; corePath: string }) {
   const status = signal(Native.coreStatus());
   const installed = signal("");
   const failure = signal("");
@@ -821,7 +822,7 @@ function CoreCard(props: { info: AppInfo }) {
     >
       <SettingGroups>
         <SettingList title={t("shell.core.title")}>
-          <SettingItem label={t("shell.core.path")} value={Native.corePath() || "—"} />
+          <SettingItem label={t("shell.core.path")} value={props.corePath || "—"} />
           <SettingItem
             label={t("shell.core.version")}
             value={(running() ? status().version : installed()) || "—"}
@@ -876,8 +877,8 @@ function CoreCard(props: { info: AppInfo }) {
   );
 }
 
-function ClashConfigCard(props: { verge: Record<string, unknown> }) {
-  const initial = parseObject(Native.clashConfig());
+function ClashConfigCard(props: { verge: Record<string, unknown>; initial: ClashConfig }) {
+  const initial = props.initial;
   const config = signal(initial);
   const userVerge = signal(props.verge);
   const portText = signal(String(initial["mixed-port"] ?? ""));
@@ -1346,7 +1347,12 @@ function formatWebdavSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function AboutCard(props: { info: AppInfo; verge: Record<string, unknown> }) {
+function AboutCard(props: {
+  info: AppInfo;
+  verge: Record<string, unknown>;
+  corePath: string;
+  systemLanguage: string;
+}) {
   const backupBusy = signal(false);
   const backupMessage = signal("");
   const backupError = signal("");
@@ -1519,10 +1525,10 @@ function AboutCard(props: { info: AppInfo; verge: Record<string, unknown> }) {
     >
       <SettingList title={t("shell.settings.about")}>
         <SettingItem label={t("shell.native.version")} value={Native.version()} />
-        <SettingItem label={t("shell.native.systemLanguage")} value={Native.systemLanguage()} />
+        <SettingItem label={t("shell.native.systemLanguage")} value={props.systemLanguage || "—"} />
         <SettingItem label={t("shell.native.upstream")} value={Native.upstream()} />
         <SettingItem label={t("shell.native.dataDir")} value={props.info.dataDir || "—"} />
-        <SettingItem label={t("shell.core.path")} value={Native.corePath() || "—"} />
+        <SettingItem label={t("shell.core.path")} value={props.corePath || "—"} />
         <SettingItem label={t("shell.settings.thirdPartyLicenses")}>
           <CoreButton
             testID="third-party-licenses"
@@ -1797,20 +1803,112 @@ function AboutCard(props: { info: AppInfo; verge: Record<string, unknown> }) {
   );
 }
 
-export function SettingsPage() {
-  const info = Native.appInfo();
-  const verge = parseObject(Native.verge());
+type SettingsData = {
+  info: AppInfo;
+  verge: Record<string, unknown>;
+  clash: ClashConfig;
+  corePath: string;
+  systemLanguage: string;
+};
+
+function SettingsSkeleton() {
   return (
-    <View class="flex-row items-start gap-3">
+    <View testID="settings-loading" class="flex-row items-start gap-3">
       <View class="flex-1 gap-3">
-        <SystemCard verge={verge} />
-        <CoreCard info={info} />
+        <View class="h-72 rounded-xl border border-border bg-card" />
+        <View class="h-56 rounded-xl border border-border bg-card" />
       </View>
       <View class="flex-1 gap-3">
-        <ClashConfigCard verge={verge} />
-        <DisplayCard verge={verge} />
-        <AboutCard info={info} verge={verge} />
+        <View class="h-64 rounded-xl border border-border bg-card" />
+        <View class="h-48 rounded-xl border border-border bg-card" />
+        <View class="h-56 rounded-xl border border-border bg-card" />
       </View>
     </View>
+  );
+}
+
+const EMPTY_SETTINGS_DATA: SettingsData = {
+  info: {
+    dataDir: "",
+    profilesDir: "",
+    logsDir: "",
+    runtimeConfig: "",
+    mixedPort: 0,
+    externalController: "",
+    secret: null,
+    clashCore: "",
+    logLevel: "",
+  },
+  verge: {},
+  clash: {},
+  corePath: "",
+  systemLanguage: "",
+};
+
+export function SettingsPage() {
+  const data = signal<SettingsData>(EMPTY_SETTINGS_DATA);
+  const ready = signal(false);
+  const failure = signal("");
+  let active = true;
+
+  const load = async () => {
+    try {
+      const [info, verge, clash, corePath, systemLanguage] = await Promise.all([
+        Native.loadAppInfo(),
+        Native.loadVerge(),
+        Native.loadClashConfig(),
+        Native.loadCorePath(),
+        Native.loadSystemLanguage(),
+      ]);
+      if (!active) return;
+      data.set({
+        info,
+        verge: parseObject(verge),
+        clash: parseObject(clash),
+        corePath,
+        systemLanguage,
+      });
+      ready.set(true);
+    } catch (error) {
+      if (active) failure.set(error instanceof Error ? error.message : String(error));
+    }
+  };
+  const timer = setTimeout(() => void load(), 0);
+  cleanup(() => {
+    active = false;
+    clearTimeout(timer);
+  });
+
+  return (
+    <If
+      when={ready()}
+      else={
+        <View class="gap-3">
+          <SettingsSkeleton />
+          <If when={failure() !== ""}>
+            <Text class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
+              {failure()}
+            </Text>
+          </If>
+        </View>
+      }
+    >
+      <View class="flex-row items-start gap-3">
+        <View class="flex-1 gap-3">
+          <SystemCard verge={data().verge} />
+          <CoreCard info={data().info} corePath={data().corePath} />
+        </View>
+        <View class="flex-1 gap-3">
+          <ClashConfigCard verge={data().verge} initial={data().clash} />
+          <DisplayCard verge={data().verge} />
+          <AboutCard
+            info={data().info}
+            verge={data().verge}
+            corePath={data().corePath}
+            systemLanguage={data().systemLanguage}
+          />
+        </View>
+      </View>
+    </If>
   );
 }
