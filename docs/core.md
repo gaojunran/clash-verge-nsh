@@ -11,7 +11,7 @@
 |---|---|---|
 | Linux | `<home>/verge-mihomo.sock` | 行为不变 |
 | macOS | `<confstr(_CS_DARWIN_USER_TEMP_DIR)>/verge-mihomo.sock`（debug 为 `verge-mihomo-dev.sock`） | 典型为 `/var/folders/…/T/verge-mihomo.sock`，目录 0700、属于当前用户 |
-| Windows | `\\.\pipe\clash-verge-nsh-mihomo-<key>` | 与之前相同 |
+| Windows | `\\.\pipe\clash-verge-nsh-mihomo-<key>` | `<key>` 为当前用户 SID 的 SHA-256（`owner_key`），取不到 SID 时回退 `pid-<pid>`；命名管道无文件系统 inode |
 | service 模式 | `/run`（macOS `/var/run`）`/clash-verge-nsh-service/users/<uid>/verge-mihomo.sock` | 与之前相同 |
 
 macOS 的 `sockaddr_un.sun_path` 只有 104 字节（含结尾 NUL），而真实数据目录
@@ -27,6 +27,52 @@ argument`，内核随后仍在运行但不提供 socket）。所以 macOS 不再
 `reqwest::ClientBuilder::unix_socket`，macOS 与 Linux 走同一条 Unix socket 路径；WebSocket 走
 `tokio::net::UnixStream`，同样没有平台差异。`update_socket_path` 重建 client 时会跟随新路径。
 
+### Windows 命名管道
+
+- **两端同一个名字**：`Paths::core_ipc()` 在 Windows 返回 `\\.\pipe\clash-verge-nsh-mihomo-<key>`，
+  `<key>` 来自 `clash_verge_service_ipc::owner_key(OwnerIdentity::Windows { sid })`（SID 的 SHA-256 十六
+  进制；`current_sid()` 失败时回退 `pid-<pid>`）。内核 spawn 的 `-ext-ctl-pipe` 与 `config.yaml` 的
+  `external-controller-pipe` 都写这个值，`ready::client` 与应用 client 也从同一个函数取，不存在两端
+  各自拼路径的偏差。
+- **内核参数**：mihomo 的 Windows 命名管道参数就是 `external-controller-pipe`（`hub/hub.go`
+  的 `WithExternalControllerPipe`，YAML 键同名）；`spawn.rs` 的 `controller_flag()` 在 Windows 返回
+  `-ext-ctl-pipe`，其余平台为 `-ext-ctl-unix`。mihomo 对 Unix socket 与命名管道都使用空 secret 的路由
+  （`hub/route/server.go` 的 `startUnix`/`startPipe` 调 `router(..., "", ...)`），所以本地 client 不带
+  secret 是正确的。
+- **管道 ACL**：`spawn.rs` 在 Windows 上把 `LISTEN_NAMEDPIPE_SDDL` 设为
+  `owner_pipe_sddl(&sid)` = `D:P(A;;GA;;;<sid>)(A;;GA;;;SY)(A;;GA;;;BA)`，只允许当前用户、SYSTEM 与
+  Administrators 访问；这是 P9 加上的，不再是早期文档说的“未实现”。
+- **客户端传输**：`reqwest` 0.13 的 `ClientBuilder::windows_named_pipe(path)` 走 hyper-util 的本地管道
+  连接器（`tokio::net::windows::named_pipe::ClientOptions::open`），`no_proxy()` + 空信任库；WebSocket
+  走 `tokio::net::windows::named_pipe` 的流。`ready::wait()` 在 Windows 同样发 `GET /version`，只是
+  管道不存在时 `ready::client` 的连接错误会显示为 `error sending request for url (...)`。
+- **没有可删的旧文件**：Windows 管道随最后一个句柄关闭而消失，`start_sidecar_locked` 里的
+  `remove_file(core_ipc())` 在 Windows 上必然失败并被忽略，不会影响启动。
+- **路径与后缀**：`Paths::core_binary()` 在 Windows 加 `.exe`；`bundled::unpack` 的 zip 分支释放到
+  `<home>/core/verge-mihomo.exe` 后先跑 `-v` 校验版本；`tokio::process::Command` 通过 CreateProcessW
+  传 `-d <home> -f <config>`，空格与中文路径按宽字符原样传递。
+- **启动路径（v0.2.1 的真实根因）**：v0.2.1 的 `App.tsx` 只调 `Native.resumeTunCore()`（仅当 TUN 开启
+  且 service 已安装时才恢复内核），**没有**在应用启动时调用 `coreStart`。因此全新安装后内核从未被
+  spawn，代理页第一次调 `/proxies` 时管道不存在，`reqwest` 只展示
+  `error sending request for url (http://localhost/proxies)`，看起来像管道/平台故障。`main` 上的
+  `b63b690`（经 p10-benchmark 合入 `42a78d6`，晚于 v0.2.1 标签 `817b0db`）加入
+  `Native.startCoreOnLaunch()`：先 `render::generate()` 渲染 `clash-verge.yaml`，再 `resume_tun()` 与
+  `core::start()`；`App.tsx` 在启动时调用它，完成后 `bumpCoreStart()` 让代理页重新加载。
+- **Windows 真实验证**：`.github/workflows/windows-live.yml` 在 `windows-latest` 上设置
+  `NSH_BUNDLED_CORE=1` 与 `NSH_MIHOMO_CACHE`，下载 `mihomo-windows-amd64-v2-v1.19.35.zip` 给
+  `build.rs` 内嵌，运行 `cargo test -- --ignored live --nocapture --test-threads=1`。除通用的
+  `api::endpoints::live` 与 `store::apply::tests::patch_clash_live_changes_a_real_core` 外，两条
+  Windows 专属 live 测试覆盖：
+  - `live_windows_sidecar_core_serves_its_named_pipe_from_a_spaced_path`：内嵌内核解压到
+    `C:\Program Files\Clash Verge\data\core\verge-mihomo.exe`（路径含空格），以
+    `-ext-ctl-pipe <Paths::core_ipc()>` 启动，断言 `CoreManager` 就绪、`GET /version` 返回
+    `v1.19.35`、`GET /proxies` 含 `DIRECT`，并通过 `api::proxy_view()` 走应用 client 再读一次。
+  - `live_windows_start_core_on_launch_serves_the_app_clients`：在
+    `%TEMP%\Clash Verge 测试\data`（空格 + 中文）建全新 home，`ensure_defaults` → `patch_clash`
+    设随机 mixed-port → `render::generate()` → `core::start()`（`service_enabled = true`，走真实
+    `service_status()` 的 notInstalled → sidecar 决策），断言 `coreStatus().mode == "sidecar"`、
+    `api::version()` 与 `api::proxy_view()` 均成功。
+
 ## 文件职责
 
 | 文件 | 职责 |
@@ -39,7 +85,7 @@ argument`，内核随后仍在运行但不提供 socket）。所以 macOS 不再
 | `core/guard.rs` | 系统级互斥：`reserve_sidecar()`、`release_after_exit()` |
 | `core/manager.rs` | `CoreManager` 单例：状态机、生命周期锁、退出监视、`start/stop/restart/reload` |
 | `core/spawn.rs` | 起进程：参数、`umask`、**立刻排空 stdout/stderr** |
-| `core/ready.rs` | 就绪探测：UDS 上的 `GET /version`（30×100ms，单次 400ms） |
+| `core/ready.rs` | 就绪探测：Unix socket / Windows 命名管道上的 `GET /version`（30×100ms，单次 400ms） |
 | `core/apply.rs` | 热载：`PUT /configs?force=true` |
 | `core/logs.rs` | 日志：`clash_verge_logging::LogRing` + `logs/sidecar/sidecar_latest.log` |
 | `core/web.rs` | wasm32 替身：同签名的 9 个函数，明确拒绝 |
@@ -159,8 +205,8 @@ argument`，内核随后仍在运行但不提供 socket）。所以 macOS 不再
 - `stdin` 关、`stdout`/`stderr` 都 piped，并且**spawn 之后马上各起一个 reader 逐行读**（上游
   `state.rs:286` 注释里的坑：管道满时内核会卡在建 socket 之前）；
 - 重启前先删掉旧 socket 文件：被 SIGKILL 的内核不会清理它，留下来的文件会让"探测"连到一个没人监听的 inode；
-- Windows 分支保留 `-ext-ctl-pipe` 与 zip 解包，但**没有** `LISTEN_NAMEDPIPE_SDDL` 与 Job Object
-  （见"偏离"）。
+- Windows 分支用 `-ext-ctl-pipe`、zip 解包并通过 `LISTEN_NAMEDPIPE_SDDL` 收紧管道 ACL；仍**没有**
+  Job Object（见"偏离"）。
 
 ### 就绪
 
@@ -254,9 +300,8 @@ UI 在 `app/src/pages/CorePanel.tsx`：首页与设置页各一块（状态徽�
    下载器）。文档给的 7 个都在。
 5. **`Paths` 由 store 提供**（`store::paths()`），内核不自己解析数据目录：一个进程只应该有一个
    app home，否则 store 写 `verge.yaml` 的地方和内核读配置的地方可能不是同一个。
-6. **Windows 的命名管道 ACL 与 Job Object 没做**：上游用 `LISTEN_NAMEDPIPE_SDDL` 收紧管道权限、
-   用 Job Object 保证内核随宿主一起死（`state.rs:634`）。这两个都在 Windows 上才生效，本机无法验证，
-   没有照抄。Windows 的启动参数（`-ext-ctl-pipe`）与 zip 解包分支已经写好。
+6. **Windows 的 Job Object 没做**：上游用 Job Object 保证内核随宿主一起死（`state.rs:634`），
+   本实现还没有加；管道 ACL（`LISTEN_NAMEDPIPE_SDDL`）已在 P9 补上并在 Windows live CI 跑通。
 7. **上游的 module 块只有一个。** nsh 的 `#[module]` 在 `impl` 上生成 `impl Module for Native`，同一
    类型只能有一个，所以 9 个 `coreXxx` 函数是 `lib.rs` 里的一行行委派（每个一行，逻辑在 `core/`）；
    `lib.rs` 多出来的只有 `mod core;` 这一行和这些委派。

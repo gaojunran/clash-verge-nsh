@@ -1204,19 +1204,24 @@ rules:
     #[tokio::test]
     #[ignore = "starts a real core: run with `--ignored patch_clash_live` alone"]
     async fn patch_clash_live_changes_a_real_core() {
+        let core_name = if cfg!(windows) {
+            "verge-mihomo.exe"
+        } else {
+            "verge-mihomo"
+        };
         let core = std::env::var("NSH_CLASH_CORE")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| project().join(".tmp/core/verge-mihomo"));
+            .unwrap_or_else(|_| project().join(".tmp/core").join(core_name));
         assert!(
             core.is_file(),
-            "no core at {}: put one in .tmp/core/verge-mihomo or set NSH_CLASH_CORE",
+            "no core at {}: put one in .tmp/core or set NSH_CLASH_CORE",
             core.display()
         );
 
         let local = project().join(".tmp/settings-live");
         // A long worktree path makes Unix's socket path exceed sun_path; use a
         // short temp home there (macOS resolves its own short socket anyway).
-        let home = if local.join("verge-mihomo.sock").as_os_str().len() < 100 {
+        let home = if cfg!(windows) || local.join("verge-mihomo.sock").as_os_str().len() < 100 {
             local
         } else {
             std::env::temp_dir().join("clash-verge-nsh-settings-live")
@@ -1295,9 +1300,22 @@ rules:
             assert_eq!(restarted.mode, "sidecar");
             let after_port = crate::api::configs().await?;
             assert_eq!(after_port.mixed_port, port);
-            tokio::net::TcpStream::connect(("127.0.0.1", port))
-                .await
-                .map_err(|error| format!("the new mixed port {port} refused: {error}"))?;
+            let mut last = String::new();
+            let mut reachable = false;
+            for _ in 0..50 {
+                match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+                    Ok(_) => {
+                        reachable = true;
+                        break;
+                    }
+                    Err(error) => last = error.to_string(),
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            assert!(
+                reachable,
+                "the new mixed port {port} refused: {last}"
+            );
             let text = std::fs::read_to_string(&paths.runtime_config)
                 .map_err(|error| error.to_string())?;
             assert!(

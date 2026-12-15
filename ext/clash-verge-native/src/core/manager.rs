@@ -946,6 +946,189 @@ mod tests {
         manager.stop().await.expect("and stops again");
     }
 
+    /// Windows sidecar: the bundled core is unpacked into an installation path
+    /// containing spaces, starts on `Paths::core_ipc()`'s owner-scoped named pipe,
+    /// and both the readiness client and the app client read `/version` and
+    /// `/proxies` through it. Ignored by default; the Windows live workflow runs it
+    /// with `NSH_BUNDLED_CORE=1`.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "starts a real mihomo core: run with `--ignored live`"]
+    async fn live_windows_sidecar_core_serves_its_named_pipe_from_a_spaced_path() {
+        let _exclusive = exclusive();
+
+        // Prefer a real Program Files path; fall back to a temp directory with a
+        // space when the runner cannot write there.
+        let mut candidates = vec![PathBuf::from(r"C:\Program Files\Clash Verge\data")];
+        candidates.push(std::env::temp_dir().join("Clash Verge").join("data"));
+        let home = candidates
+            .into_iter()
+            .find(|home| std::fs::create_dir_all(home).is_ok())
+            .expect("a home path containing spaces");
+        assert!(
+            home.to_string_lossy().contains(' '),
+            "the installation path must contain a space: {}",
+            home.display()
+        );
+        let _ = std::fs::remove_dir_all(home.join("core"));
+        let paths = Paths::at(&home);
+        std::fs::write(
+            &paths.runtime_config,
+            format!(
+                "mixed-port: 0\nmode: rule\nlog-level: silent\nexternal-controller-pipe: '{}'\nrules:\n  - MATCH,DIRECT\n",
+                paths.core_ipc().display()
+            ),
+        )
+        .expect("a runtime config");
+        let core = super::binary::resolve(&paths, "verge-mihomo")
+            .expect("the bundled core unpacks into the spaced home");
+        assert!(
+            core.to_string_lossy().contains(' '),
+            "the core lives under the spaced path: {}",
+            core.display()
+        );
+        println!(
+            "core: {} ({})",
+            core.display(),
+            super::binary::version(&core).expect("the core reports a version")
+        );
+
+        let manager = CoreManager::with_core(paths.clone(), core);
+        manager
+            .start()
+            .await
+            .expect("the core starts on its named pipe");
+        let running = manager.report();
+        println!(
+            "start → mode={} pid={} version={:?} last_error={:?}",
+            running.mode, running.pid, running.version, running.last_error
+        );
+        assert_eq!(running.mode, "sidecar");
+        assert!(!running.version.is_empty());
+
+        let client = crate::core::ready::client(&paths.core_ipc()).expect("the pipe client builds");
+        let version_body: serde_json::Value = client
+            .get("http://localhost/version")
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .expect("GET /version")
+            .error_for_status()
+            .expect("200 /version")
+            .json()
+            .await
+            .expect("version JSON");
+        println!("GET /version → {version_body}");
+        assert!(version_body["version"].is_string());
+        let proxies: serde_json::Value = client
+            .get("http://localhost/proxies")
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .expect("GET /proxies")
+            .error_for_status()
+            .expect("200 /proxies")
+            .json()
+            .await
+            .expect("proxies JSON");
+        println!(
+            "GET /proxies keys → {:?}",
+            proxies["proxies"]
+                .as_object()
+                .map(|m| m.keys().cloned().collect::<Vec<_>>())
+        );
+        assert!(proxies["proxies"].get("DIRECT").is_some());
+
+        crate::store::install_for_tests(paths.clone());
+        let version = crate::api::version()
+            .await
+            .expect("the app client reads /version");
+        assert!(!version.version.is_empty());
+        let view = crate::api::proxy_view()
+            .await
+            .expect("the app client reads /proxies");
+        assert!(
+            view.contains("DIRECT"),
+            "the proxy view comes from the core"
+        );
+        println!(
+            "app client → version={} proxy_view_bytes={}",
+            version.version,
+            view.len()
+        );
+
+        manager.stop().await.expect("the core stops");
+        assert_eq!(manager.report().mode, "notRunning");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The exact path the Windows app takes on launch: a fresh home under a path
+    /// containing spaces and Chinese characters, the renderer writing the runtime
+    /// config, the real startup decision (`service_enabled` on, SCM probe returning
+    /// not installed), and the bundled core extracted and served over its named pipe.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "starts a real mihomo core: run with `--ignored live`"]
+    async fn live_windows_start_core_on_launch_serves_the_app_clients() {
+        let _exclusive = exclusive();
+
+        let home = std::env::temp_dir().join("Clash Verge 测试").join("data");
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).expect("a home path with spaces and Chinese");
+        assert!(
+            home.to_string_lossy().contains(' ') && home.to_string_lossy().contains('测'),
+            "the launch home exercises spaces and non-ASCII: {}",
+            home.display()
+        );
+        let paths = Paths::at(&home);
+        crate::store::ensure_defaults(&paths).expect("a fresh first launch");
+        crate::store::install_for_tests(paths.clone());
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("a free port");
+        let mixed = listener.local_addr().expect("an address").port();
+        drop(listener);
+        crate::store::patch_clash(serde_json::json!({ "mixed-port": mixed }).to_string())
+            .await
+            .expect("the first render on a free port");
+
+        let generated = crate::render::generate()
+            .await
+            .expect("the launch renderer writes clash-verge.yaml");
+        println!("rendered {}", generated.path);
+        let rendered = std::fs::read_to_string(&paths.runtime_config).expect("runtime config");
+        assert!(rendered.contains("external-controller-pipe"), "{rendered}");
+
+        crate::core::start()
+            .await
+            .expect("start_core_on_launch's core start succeeds");
+        let status = crate::core::status();
+        println!(
+            "launch start → mode={} pid={} version={:?} last_error={:?}",
+            status.mode, status.pid, status.version, status.last_error
+        );
+        assert_eq!(status.mode, "sidecar");
+        assert_eq!(status.last_error, "");
+        assert!(!status.version.is_empty());
+        let version = crate::api::version().await.expect("app client /version");
+        assert_eq!(version.version, status.version);
+        let view = crate::api::proxy_view()
+            .await
+            .expect("app client /proxies through the client cache");
+        assert!(view.contains("DIRECT"), "{view}");
+        let core = crate::core::path();
+        assert!(core.contains("Clash Verge 测试"), "{core}");
+        println!(
+            "launch app clients → version={} proxy_view_bytes={} core={core}",
+            version.version,
+            view.len()
+        );
+
+        crate::core::stop().await.expect("the core stops");
+        assert_eq!(crate::core::status().mode, "notRunning");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     /// macOS's `sockaddr_un.sun_path` is 104 bytes, and the real data directory
     /// `<home>/verge-mihomo.sock` is already 104 bytes for a nine-character user
     /// name. Proves the kernel rejects that legacy path, then serves the short

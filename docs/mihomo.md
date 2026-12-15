@@ -4,8 +4,10 @@ P2 的第五步：让首页和代理页显示内核自己的数据；P3 连接�
 内核（`verge-mihomo`）是一个独立进程，在 Unix socket 上提供 mihomo 的 REST API 和 WebSocket：
 Linux 是 `<home>/verge-mihomo.sock`，macOS 是每个用户的临时目录
 `<confstr(_CS_DARWIN_USER_TEMP_DIR)>/verge-mihomo.sock`（debug 构建为 `verge-mihomo-dev.sock`），
-Windows 是每用户命名管道。macOS 的 `sockaddr_un.sun_path` 只有 104 字节，应用数据目录下的路径
-在九字符用户名时就会超限，因此 socket 不放在 `<home>` 下（详见 `docs/core.md` 的“平台 socket 路径”）。
+Windows 是每用户命名管道 `\\.\pipe\clash-verge-nsh-mihomo-<key>`（`<key>` 为当前用户 SID 的
+SHA-256，取不到 SID 时回退 `pid-<pid>`）。macOS 的 `sockaddr_un.sun_path` 只有 104 字节，应用数据目录下的路径
+在九字符用户名时就会超限，因此 socket 不放在 `<home>` 下（详见 `docs/core.md` 的“平台 socket 路径”与
+“Windows 命名管道”）。
 这个模块是它在 Rust 侧的客户端，TSX 只经过 `Native` 的函数。
 
 规格见 `docs/p2-runtime.md` §1.5 与 §2 P2-D。本文只写实现里那些"看代码看不出来"的部分。
@@ -14,7 +16,7 @@ Windows 是每用户命名管道。macOS 的 `sockaddr_un.sun_path` 只有 104 �
 
 | 文件 | 内容 |
 |---|---|
-| `mihomo/` | `tauri-plugin-mihomo` 0.7.1（commit `7e4fa86`）的 `mihomo.rs` / `models.rs` / `stream.rs` / `error.rs` 分叉，保留 GPL-3.0 头。改动只有三处：去掉 Tauri（`InvokeResponseBody`、`tauri::async_runtime`）、WebSocket 回调改成 `Fn(&str)`、`build_client` 不加载任何 CA（见下）。 |
+| `mihomo/` | `tauri-plugin-mihomo` 0.7.1（commit `7e4fa86`）的 `mihomo.rs` / `models.rs` / `stream.rs` / `error.rs` 分叉，保留 GPL-3.0 头。改动只有三处：去掉 Tauri（`InvokeResponseBody`、`tauri::async_runtime`）、WebSocket 回调改成 `Fn(&str)`、`build_client` 不加载任何 CA（见下）。Windows 的 `build_client` 用 `reqwest::ClientBuilder::windows_named_pipe(path)`（hyper-util 本地管道传输），WebSocket 用 `tokio::net::windows::named_pipe`。 |
 | `api/mod.rs` | TSX 看到的类型（`ApiVersion` / `ApiConfigs` / `Traffic` / `Memory` / `ConnectionRow` / `ConnectionsSnapshot` / `NodeDelay` / `SiteTestResult`）与两套实现的 `cfg` 分派。 |
 | `api/endpoints.rs` | 一次请求一个函数：`version` / `configs` / `proxy_view` / `rules` / `rule_providers` / `update_rule_provider` / `delay` / `select` / `patch_config` / `close_connection` / `close_all_connections`；`load_view` 与 `measure`/`latency_settings` 供测试页复用。 |
 | `api/test.rs` | 测试页后端（`docs/tests.md`）：经混合端口的网站连通性探测（静态 webpki 根 TLS）与按组/全部节点并发延迟测量。 |
@@ -31,8 +33,9 @@ Windows 是每用户命名管道。macOS 的 `sockaddr_un.sun_path` 只有 104 �
 
 `reqwest` 的 TLS 配置在 `Client::build()` 里就构建，没有系统 CA 的机器（最小容器、chroot、
 两个截图脚本跑的那个 prefix）会以 `No CA certificates were loaded from the system` 失败。
-这个客户端只走明文 HTTP 的 unix socket，所以它诚实的配置是一个信任锚都不装：
-`tls_certs_only(empty())`（与 `core/ready.rs` 同一个理由，见 `docs/core.md` C0）。
+这个客户端只走明文 HTTP 的 unix socket / Windows 命名管道，所以它诚实的配置是一个信任锚都不装：
+`tls_certs_only(empty())`（与 `core/ready.rs` 同一个理由，见 `docs/core.md` C0）。本地 IPC 也不带
+secret：mihomo 的 `startUnix` 与 `startPipe` 都用空 secret 的路由（`hub/route/server.go`）。
 
 ## 三条流：为什么中间要过一个 channel
 
@@ -101,6 +104,13 @@ const snapshot = await Native.connections();
    104 字节旧路径上被 macOS 拒绝（stderr 有 `External controller unix listen error` / `bind:`），而在
    `Paths::core_ipc()` 的短路径上启动成功并被 client 访问 `GET /version`、`GET /proxies`，同时验证
    `update_socket_path` 跟随新路径。
+6. 跨平台 Windows 验证：`.github/workflows/windows-live.yml` 在 `windows-latest` 上以
+   `NSH_BUNDLED_CORE=1` 内嵌 `mihomo-windows-amd64-v2-v1.19.35.zip` 并运行
+   `cargo test -- --ignored live`：除 `api::endpoints::live` 与 `store::apply::tests::patch_clash_live_changes_a_real_core`
+   外，`live_windows_sidecar_core_serves_its_named_pipe_from_a_spaced_path` 验证
+   `C:\Program Files\Clash Verge\data` 下解出的 `verge-mihomo.exe` 经命名管道应答 `/version`、`/proxies`，
+   `live_windows_start_core_on_launch_serves_the_app_clients` 验证 `%TEMP%\Clash Verge 测试\data`
+   （空格 + 中文）的启动路径（`render::generate()` → `core::start()` → 应用 client）。
 
 ## 与规格的偏差
 

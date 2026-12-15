@@ -1,0 +1,94 @@
+name: Windows Live Core
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - openchamber/p12-windows-core
+
+permissions:
+  contents: read
+
+env:
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+
+jobs:
+  windows:
+    name: Windows live core (named pipe + client)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@v4
+
+      - name: Install the Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          rustc --version
+          "$env:USERPROFILE\.cargo\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Fetch the bundled mihomo release for Windows
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:RUNNER_TEMP 'clash-verge-nsh-mihomo'
+          New-Item -ItemType Directory -Force -Path $cache, .tmp/core | Out-Null
+          $asset = 'mihomo-windows-amd64-v2-v1.19.35.zip'
+          $zip = Join-Path $cache $asset
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/$asset" -OutFile $zip
+          $unpack = Join-Path $env:RUNNER_TEMP 'mihomo-unpack'
+          Expand-Archive -Path $zip -DestinationPath $unpack -Force
+          $exe = Get-ChildItem $unpack -Filter '*.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'no executable inside the mihomo zip' }
+          Copy-Item $exe.FullName .tmp/core/verge-mihomo.exe -Force
+          & .tmp/core/verge-mihomo.exe -v
+
+      - name: Run the live core tests (bundled core + named pipe)
+        env:
+          NSH_BUNDLED_CORE: "1"
+          NSH_MIHOMO_CACHE: ${{ runner.temp }}\clash-verge-nsh-mihomo
+        run: cargo test --manifest-path ext/clash-verge-native/Cargo.toml -- --ignored live --nocapture --test-threads=1
+
+      - name: Run the launch test as a non-admin local user
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $user = 'cvtest'
+          $pass = 'Xk9!mQp2&Lr7zW4v'
+          $bin = 'C:\cvtestbin'
+          $out = 'C:\cvtestout'
+          $tmp = 'C:\cvtesttmp'
+          New-Item -ItemType Directory -Force -Path $bin, $out, $tmp | Out-Null
+          $target = (cargo metadata --manifest-path ext/clash-verge-native/Cargo.toml --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+          $test = Get-ChildItem $target -Recurse -Filter 'clash_verge_native-*.exe' |
+            Where-Object { $_.Name -notlike '*.d' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $test) { throw 'no test binary' }
+          Copy-Item $test.FullName (Join-Path $bin 'clash-verge-native-tests.exe') -Force
+          $securePass = ConvertTo-SecureString $pass -AsPlainText -Force
+          New-LocalUser -Name $user -Password $securePass -PasswordNeverExpires -AccountNeverExpires | Out-Null
+          Add-LocalGroupMember -Group Users -Member $user
+          $sid = (Get-LocalUser $user).Sid.Value
+          icacls $bin /grant "*${sid}:(OI)(CI)RX" /T /Q | Out-Null
+          icacls $out /grant "*${sid}:(OI)(CI)F" /T /Q | Out-Null
+          icacls $tmp /grant "*${sid}:(OI)(CI)F" /T /Q | Out-Null
+          $qual = ".\$user"
+          $cred = New-Object System.Management.Automation.PSCredential($qual, $securePass)
+          $cmd = Start-Process cmd.exe -ArgumentList '/c', "whoami /groups > $out\whoami.txt" -Credential $cred -Wait -PassThru
+          if ($cmd.ExitCode -ne 0) { throw "could not run as ${user}: exit $($cmd.ExitCode)" }
+          Get-Content "$out\whoami.txt"
+          $script = Join-Path $bin 'run.cmd'
+          @"
+          @echo off
+          set TEMP=$tmp
+          set TMP=$tmp
+          set USERPROFILE=C:\Users\$user
+          "$bin\clash-verge-native-tests.exe" --ignored live_windows_start_core_on_launch --nocapture --test-threads=1
+          "@ | Set-Content -Path $script -Encoding ASCII
+          $proc = Start-Process cmd.exe -ArgumentList '/c', $script `
+            -Credential $cred -WorkingDirectory $bin `
+            -RedirectStandardOutput "$out\stdout.txt" -RedirectStandardError "$out\stderr.txt" -Wait -PassThru
+          Get-Content "$out\stdout.txt"
+          Get-Content "$out\stderr.txt"
+          if ($proc.ExitCode -ne 0) { throw "non-admin launch test failed: exit $($proc.ExitCode)" }
+          exit 0

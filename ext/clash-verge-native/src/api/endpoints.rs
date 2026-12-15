@@ -331,10 +331,11 @@ mod live {
     //!
     //!   cargo test --manifest-path ext/clash-verge-native/Cargo.toml -- --ignored live
     //!
-    //! It needs the core `.tmp/core/verge-mihomo` (P2-C0's downloader puts it there)
-    //! or `NSH_CLASH_CORE`, and it runs in `.tmp/api-live` (or a short temp home
-    //! when a worktree path exceeds Unix's socket limit), its own home. The socket
-    //! the client dials comes from `Paths::core_ipc()` (`store::install_for_tests`).
+    //! It needs the core `.tmp/core/verge-mihomo` (`.exe` on Windows; P2-C0's
+    //! downloader puts it there) or `NSH_CLASH_CORE`, and it runs in `.tmp/api-live`
+    //! (or a short temp home when a worktree path exceeds Unix's socket limit), its
+    //! own home. The endpoint the client dials comes from `Paths::core_ipc()`
+    //! (`store::install_for_tests`): a unix socket on Unix, a named pipe on Windows.
 
     use std::{
         path::{Path, PathBuf},
@@ -347,12 +348,38 @@ mod live {
     use super::*;
     use crate::store::Paths;
 
-    const CORE: &str = ".tmp/core/verge-mihomo";
+    fn core_name() -> &'static str {
+        if cfg!(windows) {
+            "verge-mihomo.exe"
+        } else {
+            "verge-mihomo"
+        }
+    }
 
     /// The project root: `cargo test` runs in the crate's directory, and the core the
     /// app would use lives at the root's `.tmp`.
     fn project() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn default_core() -> PathBuf {
+        project().join(".tmp/core").join(core_name())
+    }
+
+    fn ipc_flag() -> &'static str {
+        if cfg!(windows) {
+            "-ext-ctl-pipe"
+        } else {
+            "-ext-ctl-unix"
+        }
+    }
+
+    fn ipc_config_key() -> &'static str {
+        if cfg!(windows) {
+            "external-controller-pipe"
+        } else {
+            "external-controller-unix"
+        }
     }
 
     /// A port nothing is listening on: bound to find it, then released for the core.
@@ -394,7 +421,7 @@ mod live {
     /// limit, else a short temp directory (a long worktree path does not).
     fn live_home() -> PathBuf {
         let local = project().join(".tmp/api-live");
-        if local.join("verge-mihomo.sock").as_os_str().len() < 100 {
+        if cfg!(windows) || local.join("verge-mihomo.sock").as_os_str().len() < 100 {
             local
         } else {
             std::env::temp_dir().join("clash-verge-nsh-api-live")
@@ -406,7 +433,7 @@ mod live {
             "mixed-port: {mixed}\n\
              mode: rule\n\
              log-level: silent\n\
-             external-controller-unix: {}\n\
+             {}: '{}'\n\
              proxies:\n\
              \x20 - {{name: node-a, type: http, server: 127.0.0.1, port: {page}}}\n\
              \x20 - {{name: node-b, type: socks5, server: 127.0.0.1, port: 1080}}\n\
@@ -414,6 +441,7 @@ mod live {
              \x20 - {{name: Select, type: select, proxies: [node-a, node-b, DIRECT]}}\n\
              rules:\n\
              \x20 - MATCH,DIRECT\n",
+            ipc_config_key(),
             socket.display()
         )
     }
@@ -423,10 +451,10 @@ mod live {
     async fn the_pages_calls_change_the_core_and_the_streams_feed() {
         let core = std::env::var("NSH_CLASH_CORE")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| project().join(CORE));
+            .unwrap_or_else(|_| default_core());
         assert!(
             core.is_file(),
-            "no core at {}: P2-C0's downloader puts one in {CORE}, or set NSH_CLASH_CORE",
+            "no core at {}: P2-C0's downloader puts one in .tmp/core, or set NSH_CLASH_CORE",
             core.display()
         );
 
@@ -470,17 +498,29 @@ mod live {
             .arg(&home)
             .arg("-f")
             .arg(paths.clash())
+            .arg(ipc_flag())
+            .arg(&socket)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .expect("the core starts");
-        for _ in 0..100 {
-            if socket.exists() {
-                break;
+        #[cfg(not(windows))]
+        {
+            for _ in 0..100 {
+                if socket.exists() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(socket.exists(), "no socket at {}", socket.display());
         }
-        assert!(socket.exists(), "no socket at {}", socket.display());
+        #[cfg(windows)]
+        {
+            let client = crate::core::ready::client(&socket).expect("the pipe client builds");
+            crate::core::ready::wait(&client)
+                .await
+                .expect("the core answers on its named pipe");
+        }
 
         // `GET /version` and `GET /configs`: what the clash-info and mode cards show.
         let version = version().await.expect("a version");
@@ -696,7 +736,10 @@ mod live {
 
         let _ = child.kill();
         let _ = child.wait();
+        #[cfg(not(windows))]
         let _ = std::fs::remove_file(&socket);
+        #[cfg(windows)]
+        let _ = &socket;
     }
 
     /// A `CONNECT` tunnel through the mixed port, held open by the caller;
