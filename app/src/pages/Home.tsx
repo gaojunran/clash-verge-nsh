@@ -5,9 +5,19 @@
 // Every number comes from the core's own API through the Rust extension. The web
 // target has no core at all, so the calls reject there and the cards keep their dashes
 // rather than printing zeroes as if they were measurements.
-import { cleanup, effect, signal, View } from "nsh";
+import { cleanup, effect, openUrl, Scroll, signal, View } from "nsh";
+import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import lightweightIcon from "../../assets/icons/ui/lightweight.svg";
+import helpIcon from "../../assets/icons/ui/help.svg";
+import settingsIcon from "../../assets/icons/nav/settings.svg";
+import { HomeCardsDialog } from "../components/HomeCardsDialog";
+import { IconButton } from "../components/IconButton";
+import { PageHeader } from "../components/PageHeader";
+import { type HomeCardKey, parseHomeCards } from "../home-cards";
+import { profileSummaryVersion } from "../profile-summary";
 import { type ProxyGroup, type ProxyView } from "../proxy-view";
+import { enterLightweightMode } from "../window";
 import { ClashInfoCard } from "./ClashInfoCard";
 import { ClashModeCard } from "./ClashModeCard";
 import { CurrentProxyCard } from "./CurrentProxyCard";
@@ -23,6 +33,10 @@ type Version = Awaited<ReturnType<typeof Native.mihomoVersion>>;
 type Configs = Awaited<ReturnType<typeof Native.mihomoConfigs>>;
 type Status = ReturnType<typeof Native.coreStatus>;
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: () => void }) {
   const version = signal<Version | null>(null);
   const configs = signal<Configs | null>(null);
@@ -31,6 +45,10 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
   const profiles = signal(Native.profileSummary());
   const failure = signal("");
   const busy = signal(false);
+  const cards = signal(parseHomeCards(Native.verge()));
+  const cardsOpen = signal(false);
+  const cardsBusy = signal(false);
+  const cardsError = signal("");
 
   const load = async () => {
     // profiles.yaml can change on the profiles page while this page is mounted.
@@ -47,7 +65,7 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
       status.set(Native.coreStatus());
       failure.set("");
     } catch (error) {
-      failure.set(error instanceof Error ? error.message : String(error));
+      failure.set(errorMessage(error));
     }
   };
 
@@ -55,7 +73,10 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
   // page is the one that says what it is doing, so the read follows it.
   const tick = setInterval(() => void load(), 2000);
   cleanup(() => clearInterval(tick));
-  effect(() => void load());
+  effect(() => {
+    profileSummaryVersion();
+    void load();
+  });
 
   const switchMode = async (mode: string) => {
     busy.set(true);
@@ -65,13 +86,31 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
       await Native.mihomoPatchConfig(JSON.stringify({ mode }));
       await load();
     } catch (error) {
-      failure.set(error instanceof Error ? error.message : String(error));
+      failure.set(errorMessage(error));
     } finally {
       busy.set(false);
     }
   };
 
   const mode = () => configs()?.mode ?? "";
+  const shows = (key: HomeCardKey) => cards()[key] === true;
+
+  const toggleCard = async (key: HomeCardKey, checked: boolean) => {
+    if (cardsBusy()) return;
+    const previous = cards();
+    const next = { ...previous, [key]: checked };
+    cards.set(next);
+    cardsBusy.set(true);
+    cardsError.set("");
+    try {
+      await Native.patchVerge(JSON.stringify({ home_cards: next }));
+    } catch (error) {
+      cards.set(previous);
+      cardsError.set(errorMessage(error));
+    } finally {
+      cardsBusy.set(false);
+    }
+  };
 
   // Measuring writes the history the delays come from, so the card re-reads the view
   // afterwards. Upstream's button measures the whole group in view; each node is
@@ -94,7 +133,7 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
       );
       await load();
     } catch (error) {
-      failure.set(error instanceof Error ? error.message : String(error));
+      failure.set(errorMessage(error));
     } finally {
       busy.set(false);
     }
@@ -106,60 +145,124 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
       await Native.mihomoSelect(group, node);
       await load();
     } catch (error) {
-      failure.set(error instanceof Error ? error.message : String(error));
+      failure.set(errorMessage(error));
     } finally {
       busy.set(false);
     }
   };
 
+  const openManual = async () => {
+    try {
+      const result = await openUrl("https://clash-verge-rev.github.io/index.html");
+      if (!result.opened) console.warn("manual: no browser handled the URL");
+    } catch (error) {
+      console.warn(`manual: ${errorMessage(error)}`);
+    }
+  };
+
   return (
-    <View class="grid grid-cols-12 gap-3">
-      <View class="col-span-12">
-        <UpdateCard />
-      </View>
-      <View class="col-span-6">
-        <HomeProfileCard summary={profiles} onOpenProfiles={props.onOpenProfiles} />
-      </View>
-      <View class="col-span-6">
-        <CurrentProxyCard
-          view={view()}
-          mode={mode()}
-          busy={busy()}
-          onSelect={(group, node) => void select(group, node)}
-          onMeasure={(group) => void measure(group)}
+    <View testID="home-page" class="flex-1 bg-background">
+      <PageHeader title={t("layout.components.navigation.tabs.home")}>
+        <IconButton
+          testID="home-lightweight"
+          icon={lightweightIcon}
+          label={t("home.page.tooltips.lightweightMode")}
+          onPress={enterLightweightMode}
         />
-      </View>
-
-      <View class="col-span-6">
-        <NetworkCard />
-      </View>
-      <View class="col-span-6">
-        <ClashModeCard mode={mode()} busy={busy()} onSwitch={(next) => void switchMode(next)} />
-      </View>
-
-      <View class="col-span-12">
-        <TrafficStatsCard />
-      </View>
-
-      <View class="col-span-6">
-        <TestCard />
-      </View>
-      <View class="col-span-6">
-        <IpInfoCard />
-      </View>
-
-      <View class="col-span-6">
-        <ClashInfoCard
-          version={version()}
-          configs={configs()}
-          status={status()}
-          failure={failure()}
-          onReload={() => void load()}
+        <IconButton
+          testID="home-manual"
+          icon={helpIcon}
+          label={t("home.page.tooltips.manual")}
+          onPress={() => void openManual()}
         />
-      </View>
-      <View class="col-span-6">
-        <SystemInfoCard onOpenSettings={props.onOpenSettings} />
-      </View>
+        <IconButton
+          testID="home-cards-settings"
+          icon={settingsIcon}
+          label={t("home.page.tooltips.settings")}
+          onPress={() => {
+            cardsError.set("");
+            cardsOpen.set(true);
+          }}
+        />
+      </PageHeader>
+      <Scroll class="flex-1 bg-background">
+        <View class="gap-3 px-2.5 py-2.5">
+          <View class="grid grid-cols-12 gap-3">
+            <View class="col-span-12">
+              <UpdateCard />
+            </View>
+            <If when={shows("profile")}>
+              <View class="col-span-6">
+                <HomeProfileCard summary={profiles} onOpenProfiles={props.onOpenProfiles} />
+              </View>
+            </If>
+            <If when={shows("proxy")}>
+              <View class="col-span-6">
+                <CurrentProxyCard
+                  view={view()}
+                  mode={mode()}
+                  busy={busy()}
+                  onSelect={(group, node) => void select(group, node)}
+                  onMeasure={(group) => void measure(group)}
+                />
+              </View>
+            </If>
+
+            <If when={shows("network")}>
+              <View class="col-span-6">
+                <NetworkCard />
+              </View>
+            </If>
+            <If when={shows("mode")}>
+              <View class="col-span-6">
+                <ClashModeCard mode={mode()} busy={busy()} onSwitch={(next) => void switchMode(next)} />
+              </View>
+            </If>
+
+            <If when={shows("traffic")}>
+              <View class="col-span-12">
+                <TrafficStatsCard />
+              </View>
+            </If>
+
+            <If when={shows("test")}>
+              <View class="col-span-6">
+                <TestCard />
+              </View>
+            </If>
+            <If when={shows("ip")}>
+              <View class="col-span-6">
+                <IpInfoCard />
+              </View>
+            </If>
+
+            <If when={shows("clashinfo")}>
+              <View class="col-span-6">
+                <ClashInfoCard
+                  version={version()}
+                  configs={configs()}
+                  status={status()}
+                  failure={failure()}
+                  onReload={() => void load()}
+                />
+              </View>
+            </If>
+            <If when={shows("systeminfo")}>
+              <View class="col-span-6">
+                <SystemInfoCard onOpenSettings={props.onOpenSettings} />
+              </View>
+            </If>
+          </View>
+        </View>
+      </Scroll>
+      <HomeCardsDialog
+        open={cardsOpen}
+        cards={cards}
+        busy={cardsBusy}
+        error={cardsError}
+        onClose={() => cardsOpen.set(false)}
+        onToggle={(key, checked) => void toggleCard(key, checked)}
+      />
     </View>
   );
 }

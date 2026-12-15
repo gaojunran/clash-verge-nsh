@@ -85,7 +85,7 @@ export function TrafficStatsCard() {
   const peak = () => Math.max(1024, ...samples().flatMap((sample) => [sample.up, sample.down]));
 
   return (
-    <Card title={t("home.page.cards.trafficStats")} icon={speed} tone="secondary">
+    <Card testID="home-traffic" title={t("home.page.cards.trafficStats")} icon={speed} tone="secondary">
       <View class="gap-2">
         <If when={trafficGraph()}>
           <View class="h-[130px] overflow-hidden rounded-2xl border border-border bg-accent">

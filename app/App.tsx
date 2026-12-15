@@ -1,10 +1,11 @@
 // The app shell: a window of the app's own title bar, the sidebar of the eight
 // pages, and the page the sidebar selects.
-import { cleanup, effect, mount, setColorScheme, signal, Clipboard, Notifications } from "nsh";
+import { cleanup, effect, mount, setColorScheme, signal, Clipboard, Notifications, UrlScheme } from "nsh";
 import { Application, Tray, Window } from "nsh/desktop";
 import { Native } from "clash-verge-native";
 import trayIcon from "./assets/icons/tray.svg";
 import { applyLanguage, language, startupLanguage } from "./src/i18n";
+import { receiveDeepLink } from "./src/deep-link";
 import { clearHotkeys, hotkeysVersion, syncHotkeys } from "./src/hotkeys";
 import { Shell } from "./src/Shell";
 import { themeMode } from "./src/theme";
@@ -65,6 +66,11 @@ function AppRoot() {
   cleanup(() => Tray.set(null));
 
   Application.on("reopen", () => showMainWindow());
+
+  const stopLinks = UrlScheme.on("open", ({ url }) => {
+    receiveDeepLink(url);
+  });
+  cleanup(stopLinks);
 
   effect(() => {
     hotkeysVersion();

@@ -5,6 +5,7 @@ import { cleanup, colorScheme, effect, signal, View } from "nsh";
 import { Scrollbar } from "nsh/base";
 import { currentWindow, isAvailable } from "nsh/desktop";
 import { Native } from "clash-verge-native";
+import { DeepLinkImportDialog } from "./components/DeepLinkImportDialog";
 import { RoutePage } from "./pages/RoutePage";
 import { routes, type RouteId } from "./routes";
 import { Sidebar } from "./sidebar/Sidebar";
@@ -57,6 +58,7 @@ export function Shell() {
           onNavigate={(id) => route.set(id)}
         />
       </View>
+      <DeepLinkImportDialog />
     </View>
   );
 }

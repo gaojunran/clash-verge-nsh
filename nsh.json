@@ -8,7 +8,7 @@
   "theme": "theme.json",
   "icon": "app/assets/logo/icon.png",
   "appearance": "system",
-  "schemes": ["clash"],
+  "schemes": ["clash", "clash-verge"],
   "singleInstance": true,
   "window": {
     "title": "Clash Verge",

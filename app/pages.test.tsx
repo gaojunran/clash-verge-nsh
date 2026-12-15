@@ -6,6 +6,7 @@
 import { expect, open, test } from "nsh/test";
 import type { OpenOptions } from "nsh/test";
 import type { MenuItem } from "nsh/desktop";
+import { decodeSubscriptionLink } from "./src/deep-link";
 import { buildTrayMenu, createTrayModel, type TrayEnvironment } from "./src/tray";
 
 /** One group with two nodes, the shape `ProxyViewV1` serializes to. */
@@ -2671,4 +2672,186 @@ test("the home test card tests one website and all websites through testDelay", 
     "https://www.youtube.com",
   ]);
   await app.waitUntil(() => app.texts().includes("200 · 240 ms"));
+});
+
+test("deep link parsing matches upstream subscription link decoding", () => {
+  expect(
+    decodeSubscriptionLink("clash://install-config?name=Work%20VPN&url=https://example.invalid/sub?a=1&b=2"),
+  ).toEqual({ url: "https://example.invalid/sub?a=1&b=2", name: "Work VPN" });
+  expect(
+    decodeSubscriptionLink("clash://install-config?url=https%3A%2F%2Fexample.invalid/a&b/file?token=abc"),
+  ).toEqual({ url: "https://example.invalid/a&b/file?token=abc", name: null });
+  expect(decodeSubscriptionLink("clash://install-config?name=myurl=notes")).toBeNull();
+  expect(
+    decodeSubscriptionLink("clash://install-config?name=myurl=notes&url=https://example.invalid/work"),
+  ).toEqual({ url: "https://example.invalid/work", name: "myurl=notes" });
+  expect(
+    decodeSubscriptionLink(
+      "clash-verge://install-config?url=https%253A%252F%252Fexample.invalid%252Fsub&name=Work",
+    ),
+  ).toEqual({ url: "https://example.invalid/sub", name: "Work" });
+  expect(decodeSubscriptionLink("https://example.invalid/sub?url=https://example.invalid/a")).toBeNull();
+});
+
+test("a deep link prefills the import dialog and imports after confirmation", async () => {
+  const imported: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    urlScheme: "clash://install-config?url=http%3A%2F%2F127.0.0.1%3A9000%2Fsub.yaml&name=Work%20VPN",
+    modules: modules({
+      "Native.importProfile": async (url: string) => {
+        imported.push(url);
+        return {
+          current: "Rimported",
+          items: [],
+          chain: { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" },
+        };
+      },
+    }),
+  });
+
+  await app.waitFor("id:deep-link-import-dialog");
+  expect(app.value("id:deep-link-import-url")).toBe("http://127.0.0.1:9000/sub.yaml");
+  await app.press("id:deep-link-import-submit");
+  await app.waitUntil(() => imported.length === 1);
+  expect(imported).toEqual(["http://127.0.0.1:9000/sub.yaml"]);
+  expect(app.shows("id:deep-link-import-dialog")).toBe(false);
+});
+
+test("a deep link wakes a silent window and cancellation imports nothing", async () => {
+  const imported: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    platform: "linux",
+    modules: modules({
+      "Native.verge": JSON.stringify({ start_page: "/", enable_silent_start: true }),
+      "Native.importProfile": async (url: string) => {
+        imported.push(url);
+        return {};
+      },
+    }),
+  });
+
+  expect(app.window("main").state()).toBeNull();
+  await app.openWithUrl("clash-verge://install-config?url=https%3A%2F%2Fexample.invalid%2Fwake.yaml");
+  await app.waitFor("id:deep-link-import-dialog");
+  expect(app.window("main").state()?.visible).toBe(true);
+  expect(app.value("id:deep-link-import-url")).toBe("https://example.invalid/wake.yaml");
+  await app.press("id:deep-link-import-cancel");
+  expect(app.shows("id:deep-link-import-dialog")).toBe(false);
+  expect(imported).toEqual([]);
+});
+
+test("a deep link import error stays in the dialog", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    urlScheme: "clash://install-config?url=http%3A%2F%2F127.0.0.1%3A9000%2Fmissing.yaml",
+    modules: modules({
+      "Native.importProfile": async () => {
+        throw new Error("failed to fetch subscription with status 404 Not Found");
+      },
+    }),
+  });
+
+  await app.waitFor("id:deep-link-import-dialog");
+  await app.press("id:deep-link-import-submit");
+  await app.waitFor("id:deep-link-import-error");
+  expect(app.texts().some((text) => text.includes("404 Not Found"))).toBe(true);
+  expect(app.shows("id:deep-link-import-dialog")).toBe(true);
+});
+
+test("the home settings dialog toggles cards and writes home_cards to verge.yaml", async () => {
+  const patches: Record<string, unknown>[] = [];
+  const verge = {
+    start_page: "/",
+    home_cards: {
+      info: false,
+      profile: true,
+      proxy: true,
+      network: true,
+      mode: true,
+      traffic: false,
+      test: true,
+      ip: true,
+      clashinfo: true,
+      systeminfo: true,
+      legacy: true,
+    },
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify(verge),
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () => JSON.stringify(VIEW),
+      "Native.patchVerge": async (patch: string) => {
+        const parsed = JSON.parse(patch);
+        patches.push(parsed);
+        Object.assign(verge, parsed);
+        return JSON.stringify(verge);
+      },
+    }),
+  });
+
+  await app.waitFor("id:home-cards-settings");
+  expect(app.shows("id:home-traffic")).toBe(false);
+  expect(app.shows("id:home-profile")).toBe(true);
+  await app.press("id:home-cards-settings");
+  await app.waitFor("id:home-cards-dialog");
+  expect(app.accessibility("id:home-card-traffic")?.checked).toBe("false");
+
+  await app.press("id:home-card-traffic");
+  await app.waitUntil(() => patches.length === 1);
+  expect(patches[0]).toEqual({
+    home_cards: {
+      info: false,
+      profile: true,
+      proxy: true,
+      network: true,
+      mode: true,
+      traffic: true,
+      test: true,
+      ip: true,
+      clashinfo: true,
+      systeminfo: true,
+      legacy: true,
+    },
+  });
+  await app.waitFor("id:home-traffic");
+
+  await app.press("id:home-card-profile");
+  await app.waitUntil(() => patches.length === 2);
+  expect((patches[1].home_cards as Record<string, boolean>).profile).toBe(false);
+  expect(app.shows("id:home-profile")).toBe(false);
+  await app.press("id:home-cards-close");
+  expect(app.shows("id:home-cards-dialog")).toBe(false);
+});
+
+test("the home header's lightweight button closes the window and reopen brings it back", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    platform: "linux",
+    modules: modules({}),
+  });
+
+  await app.waitFor("id:home-lightweight");
+  expect(app.window("main").state()?.visible).toBe(true);
+  await app.press("id:home-lightweight");
+  await app.waitUntil(() => app.window("main").state() === null);
+  expect(app.window("main").state()).toBeNull();
+  await app.reopen();
+  await app.waitFor("id:home-page");
+  expect(app.window("main").state()?.visible).toBe(true);
+});
+
+test("the home header's manual button opens the upstream documentation", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({}),
+  });
+
+  await app.waitFor("id:home-manual");
+  await app.press("id:home-manual");
+  await app.waitUntil(() => app.openedUrls().includes("https://clash-verge-rev.github.io/index.html"));
 });
