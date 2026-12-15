@@ -99,7 +99,6 @@ function SettingSelect(props: {
 
 function CoreButton(props: {
   label: string;
-  primary?: boolean;
   disabled?: boolean;
   testID?: string;
   onPress: () => void;
@@ -108,7 +107,7 @@ function CoreButton(props: {
     <Button
       testID={props.testID}
       accessibilityLabel={props.label}
-      variant={props.primary ? "primary" : "secondary"}
+      variant="secondary"
       label={props.label}
       disabled={props.disabled}
       onPress={props.onPress}
@@ -684,7 +683,6 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
             <CoreButton
               testID="setting-service-install"
               label={t("shell.settings.service.install")}
-              primary
               disabled={serviceBusy()}
               onPress={() => { void runService(() => Native.installService(), true); }}
             />
@@ -824,7 +822,6 @@ function CoreCard(props: { info: AppInfo; corePath: string }) {
             <View class="flex-row items-center gap-2">
               <CoreButton
                 label={t("shell.core.start")}
-                primary
                 disabled={busy() || running()}
                 onPress={() => void run(() => Native.coreStart())}
               />
@@ -1142,7 +1139,6 @@ function ClashConfigCard(props: { verge: Record<string, unknown>; initial: Clash
             <CoreButton
               testID="clash-update-geo"
               label={geoBusy() ? t("shell.settings.geoData.updating") : t("settings.sections.clash.form.fields.updateGeoData")}
-              primary
               disabled={busy() || geoBusy()}
               onPress={() => void updateGeo()}
             />
@@ -1502,24 +1498,24 @@ function AboutCard(props: {
       icon={infoIcon}
       tone="warning"
     >
-      <SettingList title={t("shell.settings.about")}>
-        <SettingItem label={t("shell.native.version")} value={Native.version()} />
-        <SettingItem label={t("shell.native.systemLanguage")} value={props.systemLanguage || "—"} />
-        <SettingItem label={t("shell.native.upstream")} value={Native.upstream()} />
-        <SettingItem label={t("shell.native.dataDir")} value={props.info.dataDir || "—"} />
-        <SettingItem label={t("shell.core.path")} value={props.corePath || "—"} />
-        <SettingItem label={t("shell.settings.thirdPartyLicenses")}>
-          <CoreButton
-            testID="third-party-licenses"
-            label={t("shell.settings.thirdPartyLicenses")}
-            onPress={() => {
-              licensesText.set(Native.thirdPartyNotices());
-              licensesOpen.set(true);
-            }}
-          />
-        </SettingItem>
-      </SettingList>
-      <View class="mt-2">
+      <SettingGroups>
+        <SettingList title={t("shell.settings.about")}>
+          <SettingItem label={t("shell.native.version")} value={Native.version()} />
+          <SettingItem label={t("shell.native.systemLanguage")} value={props.systemLanguage || "—"} />
+          <SettingItem label={t("shell.native.upstream")} value={Native.upstream()} />
+          <SettingItem label={t("shell.native.dataDir")} value={props.info.dataDir || "—"} />
+          <SettingItem label={t("shell.core.path")} value={props.corePath || "—"} />
+          <SettingItem label={t("shell.settings.thirdPartyLicenses")}>
+            <CoreButton
+              testID="third-party-licenses"
+              label={t("shell.settings.thirdPartyLicenses")}
+              onPress={() => {
+                licensesText.set(Native.thirdPartyNotices());
+                licensesOpen.set(true);
+              }}
+            />
+          </SettingItem>
+        </SettingList>
         <SettingList title={t("shell.settings.backup")}>
           <SettingItem
             label={t("settings.components.verge.advanced.fields.backupSetting")}
@@ -1541,17 +1537,16 @@ function AboutCard(props: {
             </View>
           </SettingItem>
         </SettingList>
-      </View>
-      <If when={backupMessage() !== ""}>
-        <Text testID="backup-message" class="mt-3 text-xs text-primary" style={{ numberOfLines: 2 }}>
-          {backupMessage()}
-        </Text>
-      </If>
-      <If when={backupError() !== ""}>
-        <Text testID="backup-error" class="mt-3 text-xs text-destructive" style={{ numberOfLines: 3 }}>
-          {backupError()}
-        </Text>
-      </If>
+        <If when={backupMessage() !== ""}>
+          <Text testID="backup-message" class="text-xs text-primary" style={{ numberOfLines: 2 }}>
+            {backupMessage()}
+          </Text>
+        </If>
+        <If when={backupError() !== ""}>
+          <Text testID="backup-error" class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
+            {backupError()}
+          </Text>
+        </If>
       <Dialog
         testID="backup-restore-dialog"
         open={restorePath() !== ""}
@@ -1615,8 +1610,8 @@ function AboutCard(props: {
           </Text>
         </Scroll>
       </Dialog>
-      <View class="mt-2 gap-2">
-        <SettingList title={t("shell.settings.webdav")}>
+        <View class="gap-2">
+          <SettingList title={t("shell.settings.webdav")}>
           <SettingItem
             label={t("settings.modals.backup.fields.webdavUrl")}
             hint={t("shell.settings.webdav.hint")}
@@ -1659,43 +1654,44 @@ function AboutCard(props: {
             />
           </SettingItem>
         </SettingList>
-        <View class="flex-row flex-wrap items-center gap-2 pt-1">
-          <CoreButton
-            testID="webdav-save"
-            label={t("shared.actions.save")}
-            disabled={webdavBusy()}
-            onPress={() => void saveWebdav()}
-          />
-          <CoreButton
-            testID="webdav-test"
-            label={t("shell.settings.webdav.test")}
-            disabled={webdavBusy()}
-            onPress={() => void testWebdav()}
-          />
-          <CoreButton
-            testID="webdav-backup"
-            label={t("shell.settings.webdav.backup")}
-            disabled={webdavBusy()}
-            onPress={() => void backupWebdav()}
-          />
-          <CoreButton
-            testID="webdav-restore"
-            label={t("shell.settings.webdav.restore")}
-            disabled={webdavBusy()}
-            onPress={() => void openRemoteRestore()}
-          />
+          <View class="flex-row flex-wrap items-center gap-2">
+            <CoreButton
+              testID="webdav-save"
+              label={t("shared.actions.save")}
+              disabled={webdavBusy()}
+              onPress={() => void saveWebdav()}
+            />
+            <CoreButton
+              testID="webdav-test"
+              label={t("shell.settings.webdav.test")}
+              disabled={webdavBusy()}
+              onPress={() => void testWebdav()}
+            />
+            <CoreButton
+              testID="webdav-backup"
+              label={t("shell.settings.webdav.backup")}
+              disabled={webdavBusy()}
+              onPress={() => void backupWebdav()}
+            />
+            <CoreButton
+              testID="webdav-restore"
+              label={t("shell.settings.webdav.restore")}
+              disabled={webdavBusy()}
+              onPress={() => void openRemoteRestore()}
+            />
+          </View>
+          <If when={webdavMessage() !== ""}>
+            <Text testID="webdav-message" class="text-xs text-primary" style={{ numberOfLines: 2 }}>
+              {webdavMessage()}
+            </Text>
+          </If>
+          <If when={webdavError() !== ""}>
+            <Text testID="webdav-error" class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
+              {webdavError()}
+            </Text>
+          </If>
         </View>
-        <If when={webdavMessage() !== ""}>
-          <Text testID="webdav-message" class="text-xs text-primary" style={{ numberOfLines: 2 }}>
-            {webdavMessage()}
-          </Text>
-        </If>
-        <If when={webdavError() !== ""}>
-          <Text testID="webdav-error" class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
-            {webdavError()}
-          </Text>
-        </If>
-      </View>
+      </SettingGroups>
       <Dialog
         testID="webdav-restore-dialog"
         open={remoteOpen()}
@@ -1773,14 +1769,14 @@ type SettingsData = {
 function SettingsSkeleton() {
   return (
     <View testID="settings-loading" class="flex-row items-start gap-3">
-      <View class="flex-1 gap-3">
-        <View class="h-72 rounded-xl border border-border bg-card" />
-        <View class="h-56 rounded-xl border border-border bg-card" />
+      <View class="flex-1 gap-(--group-gap)">
+        <View class="h-72 rounded-(--radius-surface) bg-surface" />
+        <View class="h-56 rounded-(--radius-surface) bg-surface" />
       </View>
-      <View class="flex-1 gap-3">
-        <View class="h-64 rounded-xl border border-border bg-card" />
-        <View class="h-48 rounded-xl border border-border bg-card" />
-        <View class="h-56 rounded-xl border border-border bg-card" />
+      <View class="flex-1 gap-(--group-gap)">
+        <View class="h-64 rounded-(--radius-surface) bg-surface" />
+        <View class="h-48 rounded-(--radius-surface) bg-surface" />
+        <View class="h-56 rounded-(--radius-surface) bg-surface" />
       </View>
     </View>
   );
@@ -1852,12 +1848,12 @@ export function SettingsPage() {
         </View>
       }
     >
-      <View class="flex-row items-start gap-3">
-        <View class="flex-1 gap-3">
+      <View class="flex-row items-start gap-(--group-gap)">
+        <View class="flex-1 gap-(--group-gap)">
           <SystemCard verge={data().verge} />
           <CoreCard info={data().info} corePath={data().corePath} />
         </View>
-        <View class="flex-1 gap-3">
+        <View class="flex-1 gap-(--group-gap)">
           <ClashConfigCard verge={data().verge} initial={data().clash} />
           <DisplayCard verge={data().verge} />
           <AboutCard

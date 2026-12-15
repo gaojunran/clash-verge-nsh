@@ -153,3 +153,13 @@ applyTheme(); // setTheme(themeForPlatform()) then setColorScheme(themeMode())
 - 截图（Linux 原生 GTK，1100×720）：`.tmp/shots/b2/{light,dark}-controls.png`、`light-dialog.png`、`light/dark-controls-{hover,pressed,focus}.png`、`light/dark-{settings,proxies}.png`；暗色均来自应用内侧栏主题按钮切换；代理页截图由真实本地内核返回 Select 组。
 - 验证：`mise run check`、`nsh test`（337：332 passed / 5 skipped）、`cargo test`（236：231 passed / 5 ignored）、`mise run locales:check`、web target 构建均通过；控件五态、平台高度与 `motion-reduce` 有 class 断言和无头交互测试（`app/pages.test.tsx`、`app/src/platform.test.ts`）。
 - 未做/限制：页面级布局与卡片风格仍留给 B3/B4；仅 Linux 原生截图已验收，macOS/Windows 待真机截图；设置页控件行间距/信息层级按 B3 迁移。
+
+## 10. B3 首页 + 设置页迁移记录
+
+- `Card` 改为无外框分组表面：`surface` 底、`radius-surface`、无边框/阴影，标题前为单色 18px 图标，标题与内容靠间距分隔，移除彩色图标底板与标题分隔线。
+- `PageHeader` 从 58px 固定条降为 48px（20/600 标题、`page-padding` 内边距、无 border-b）；`PageContent`/`PageScroll` 使用 `page-padding` 与 `group-gap`。
+- 首页信息卡统一为无外框表面：`CardRow` 用「标签 + 值」行、`SettingItem` 用 `row-height`；`StatTile` 改无边框中性数字块；`CurrentProxyCard`/`IpInfoCard`/`ClashModeCard`/`TrafficStatsCard` 去掉蓝色底板、彩色徽标块与重边框；`Empty`/`ErrorState` 降密度并去掉大面积色块。
+- 设置页分组改为平铺表面与原生表单行：`SettingList` 标题 13/500 次级色，`SettingGroups` 间距 `group-gap`（12px）；`CoreButton` 全部为 secondary，设置页主操作按钮 ≤1（本页为 0，更新/保存主操作只保留在对应弹窗内）。
+- 弹窗清理：`TunAdvancedDialog` 复用 `SettingItem`，`BypassDialog` 去掉内部边框分隔，`Dialog` 表面改用 `popover` token。
+- 工具：`scripts/native-plan.py` 增加 `scroll X Y STEPS` 滚轮命令，用于设置页滚动截图。
+- 验收截图（Linux 原生 GTK，1100×720 与 880×560）：`.tmp/shots/p13b/`，含亮/暗首页、设置页顶部与滚动到下方分组；暗色由应用内侧栏主题按钮切换。

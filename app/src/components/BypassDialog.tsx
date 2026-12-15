@@ -58,7 +58,7 @@ export function BypassDialog(props: {
         </View>
       }
     >
-      <View class="flex-row items-center justify-between gap-3 border-b border-separator pb-3">
+      <View class="min-h-(--row-height) flex-row items-center justify-between gap-3">
         <View class="min-w-0 flex-1">
           <Text class="text-sm text-card-foreground">{t("shell.settings.bypass.useDefault")}</Text>
           <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 2 }}>

@@ -154,7 +154,7 @@ export function ClashInfoCard(props: {
         </If>
       </View>
 
-      <View class="mt-3 flex-row items-center gap-2 border-t border-border pt-3">
+      <View class="mt-3 flex-row items-center gap-2 border-t border-separator pt-3">
         <Button
           testID="core-download"
           variant="secondary"
@@ -165,7 +165,6 @@ export function ClashInfoCard(props: {
               installed.set(await Native.coreDownload());
             })
           }
-          class="gap-1.5"
         >
           <Icon src={cloudDownload} size={18} class="tint-foreground" />
           <Text class="text-sm font-medium text-foreground">

@@ -10,6 +10,7 @@ scrot. Plan lines (blank lines and # comments ignored):
     down
     up
     key KEYSYM
+    scroll X Y STEPS   # wheel down STEPS times (negative scrolls up)
     resize W H
     sleep SECONDS
     shot PATH
@@ -126,6 +127,17 @@ for raw in open(sys.argv[1], encoding="utf-8"):
         libXtst.XTestFakeKeyEvent(display, keycode, 0, 0)
         libX11.XFlush(display)
         time.sleep(0.1)
+    elif command == "scroll":
+        x, y, steps = int(args[0]), int(args[1]), int(args[2])
+        libXtst.XTestFakeMotionEvent(display, -1, x, y, 0)
+        libX11.XFlush(display)
+        time.sleep(0.05)
+        button = 5 if steps >= 0 else 4
+        for _ in range(abs(steps)):
+            libXtst.XTestFakeButtonEvent(display, button, 1, 0)
+            libXtst.XTestFakeButtonEvent(display, button, 0, 0)
+            libX11.XFlush(display)
+            time.sleep(0.04)
     elif command == "resize":
         libX11.XResizeWindow(display, wid, int(args[0]), int(args[1]))
         libX11.XFlush(display)

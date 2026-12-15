@@ -89,9 +89,9 @@ export function CurrentProxyCard(props: {
           </View>
         }
       >
-        <View class="mb-4 flex-row items-center rounded-lg border border-primary/10 bg-primary/5 p-2">
+        <View class="mb-4 flex-row items-center rounded-(--radius-control) bg-surface-2 p-3">
           <View class="min-w-0 flex-1 gap-0.5">
-            <Text class="text-base font-medium text-card-foreground" style={{ numberOfLines: 1 }}>
+            <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
               {node()?.name ?? t("home.components.currentProxy.labels.noActiveNode")}
             </Text>
             <View class="flex-row flex-wrap items-center gap-1">
@@ -138,7 +138,7 @@ export function CurrentProxyCard(props: {
             disabled={props.busy || group() === null}
             renderItem={(entry) => (
               <View class="flex-row items-center gap-2">
-                <Text class="flex-1 text-base text-popover-foreground" style={{ numberOfLines: 1 }}>
+                <Text class="flex-1 text-sm text-popover-foreground" style={{ numberOfLines: 1 }}>
                   {entry.title}
                 </Text>
                 <Chip label={formatDelay(memberDelay(entry.value))} tone={delayTone(memberDelay(entry.value))} />

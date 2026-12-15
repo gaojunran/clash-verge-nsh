@@ -290,7 +290,7 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
         />
       </PageHeader>
       <PageScroll>
-        <View class="grid grid-cols-12 gap-3">
+        <View class="grid grid-cols-12 gap-(--group-gap)">
             <View class="col-span-12">
               <UpdateCard />
             </View>

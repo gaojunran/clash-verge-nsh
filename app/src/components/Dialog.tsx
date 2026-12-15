@@ -25,11 +25,11 @@ export function Dialog(props: {
       accessibilityLabel={props.accessibilityLabel ?? props.title}
       onOpenChange={props.onOpenChange}
       backdropClass="bg-black/40"
-      class={`m-auto ${props.widthClass ?? "w-[440px]"} max-w-[92%] gap-0 overflow-hidden rounded-(--radius-surface) border border-separator bg-card ${chrome.popoverShadowClass}`}
+      class={`m-auto ${props.widthClass ?? "w-[440px]"} max-w-[92%] gap-0 overflow-hidden rounded-(--radius-surface) border border-separator bg-popover ${chrome.popoverShadowClass}`}
     >
       <View class="flex-row items-center gap-3 border-b border-separator px-5 py-3.5">
         <View class="min-w-0 flex-1 gap-0.5">
-          <Text class="text-base font-semibold text-card-foreground" style={{ numberOfLines: 1 }}>
+          <Text class="text-base font-semibold text-popover-foreground" style={{ numberOfLines: 1 }}>
             {props.title}
           </Text>
           <If when={props.subtitle}>

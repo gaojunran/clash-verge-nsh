@@ -1,28 +1,18 @@
 // The TUN advanced settings dialog (`docs/tun.md`): stack, device, routing and
 // MTU fields saved through the existing `patchClashConfig` pipeline.
-import { type JSX, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import type { TunAdvancedValues, TunStack } from "../tunAdvanced";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { Input } from "./Input";
 import { SegmentedControl } from "./SegmentedControl";
+import { SettingItem } from "./SettingItem";
 import { ToggleSwitch } from "./ToggleSwitch";
 
 const STACKS: TunStack[] = ["system", "gvisor", "mixed"];
 
 const INPUT_CLASS = "w-[190px]";
-
-function Row(props: { label: string; children: JSX.Element }) {
-  return (
-    <View class="flex-row items-center justify-between gap-3 border-t border-separator py-2 first:border-t-0">
-      <Text class="min-w-0 flex-1 text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
-        {props.label}
-      </Text>
-      <View class="shrink-0 flex-row items-center">{props.children}</View>
-    </View>
-  );
-}
 
 export function TunAdvancedDialog(props: {
   open: () => boolean;
@@ -63,7 +53,7 @@ export function TunAdvancedDialog(props: {
       }
     >
       <View>
-        <Row label={t("shell.settings.tunAdvanced.stack")}>
+        <SettingItem label={t("shell.settings.tunAdvanced.stack")}>
           <View class="w-[210px]">
             <SegmentedControl
               items={STACKS.map((stack) => ({
@@ -76,8 +66,8 @@ export function TunAdvancedDialog(props: {
               onChange={(stack) => props.update({ stack: stack as TunStack })}
             />
           </View>
-        </Row>
-        <Row label={t("shell.settings.tunAdvanced.device")}>
+        </SettingItem>
+        <SettingItem label={t("shell.settings.tunAdvanced.device")}>
           <Input
             testID="tun-advanced-device"
             accessibilityLabel={t("shell.settings.tunAdvanced.device")}
@@ -88,8 +78,8 @@ export function TunAdvancedDialog(props: {
             disabled={props.busy()}
             class={INPUT_CLASS}
           />
-        </Row>
-        <Row label={t("shell.settings.tunAdvanced.autoRoute")}>
+        </SettingItem>
+        <SettingItem label={t("shell.settings.tunAdvanced.autoRoute")}>
           <ToggleSwitch
             testID="tun-advanced-auto-route"
             label={t("shell.settings.tunAdvanced.autoRoute")}
@@ -97,8 +87,8 @@ export function TunAdvancedDialog(props: {
             disabled={props.busy()}
             onChange={(checked) => props.update({ autoRoute: checked })}
           />
-        </Row>
-        <Row label={t("shell.settings.tunAdvanced.autoDetectInterface")}>
+        </SettingItem>
+        <SettingItem label={t("shell.settings.tunAdvanced.autoDetectInterface")}>
           <ToggleSwitch
             testID="tun-advanced-auto-detect-interface"
             label={t("shell.settings.tunAdvanced.autoDetectInterface")}
@@ -106,8 +96,8 @@ export function TunAdvancedDialog(props: {
             disabled={props.busy()}
             onChange={(checked) => props.update({ autoDetectInterface: checked })}
           />
-        </Row>
-        <Row label={t("shell.settings.tunAdvanced.dnsHijack")}>
+        </SettingItem>
+        <SettingItem label={t("shell.settings.tunAdvanced.dnsHijack")}>
           <Input
             testID="tun-advanced-dns-hijack"
             accessibilityLabel={t("shell.settings.tunAdvanced.dnsHijack")}
@@ -119,8 +109,8 @@ export function TunAdvancedDialog(props: {
             disabled={props.busy()}
             class={INPUT_CLASS}
           />
-        </Row>
-        <Row label={t("shell.settings.tunAdvanced.strictRoute")}>
+        </SettingItem>
+        <SettingItem label={t("shell.settings.tunAdvanced.strictRoute")}>
           <ToggleSwitch
             testID="tun-advanced-strict-route"
             label={t("shell.settings.tunAdvanced.strictRoute")}
@@ -128,8 +118,8 @@ export function TunAdvancedDialog(props: {
             disabled={props.busy()}
             onChange={(checked) => props.update({ strictRoute: checked })}
           />
-        </Row>
-        <Row label={t("shell.settings.tunAdvanced.mtu")}>
+        </SettingItem>
+        <SettingItem label={t("shell.settings.tunAdvanced.mtu")}>
           <Input
             testID="tun-advanced-mtu"
             accessibilityLabel={t("shell.settings.tunAdvanced.mtu")}
@@ -141,7 +131,7 @@ export function TunAdvancedDialog(props: {
             disabled={props.busy()}
             class={INPUT_CLASS}
           />
-        </Row>
+        </SettingItem>
       </View>
       <If when={props.error() !== ""}>
         <Text testID="tun-advanced-error" class="text-xs text-destructive" style={{ numberOfLines: 3 }}>

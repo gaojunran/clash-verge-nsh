@@ -24,9 +24,9 @@ function errorMessage(error: unknown): string {
 
 function InfoLine(props: { label: string; value: string }) {
   return (
-    <View class="flex-row items-start gap-1 py-0.5">
-      <Text class="shrink-0 text-xs text-muted-foreground">{`${props.label}:`}</Text>
-      <Text class="min-w-0 flex-1 text-xs text-card-foreground" style={{ numberOfLines: 2 }}>
+    <View class="flex-row items-start gap-2 py-0.5">
+      <Text class="shrink-0 text-xs text-muted-foreground">{props.label}</Text>
+      <Text class="min-w-0 flex-1 text-xs text-foreground" style={{ numberOfLines: 2 }}>
         {props.value || t("home.components.ipInfo.labels.unknown")}
       </Text>
     </View>
@@ -90,40 +90,37 @@ export function IpInfoCard() {
         />
       </If>
       <If when={!loading() && failure() === "" && visible() !== null}>
-        <View class="gap-2">
-          <View class="flex-row items-start gap-3">
-            <View class="w-[40%] shrink-0 gap-1">
-              <View class="flex-row items-center gap-2">
-                <View class="size-7 shrink-0 items-center justify-center rounded-lg bg-info/12">
-                  <Text class="text-xs font-bold text-info">
+        <View class="gap-3">
+          <View class="flex-row items-start gap-4">
+            <View class="w-[40%] shrink-0 gap-2">
+              <View class="gap-0.5">
+                <View class="flex-row items-center gap-2">
+                  <Text class="shrink-0 text-xs text-muted-foreground">
                     {visible()?.countryCode || "—"}
                   </Text>
+                  <Text class="min-w-0 flex-1 text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                    {visible()?.country || t("home.components.ipInfo.labels.unknown")}
+                  </Text>
                 </View>
-                <Text
-                  class="min-w-0 flex-1 text-base font-medium text-card-foreground"
-                  style={{ numberOfLines: 1 }}
-                >
-                  {visible()?.country || t("home.components.ipInfo.labels.unknown")}
-                </Text>
-              </View>
-              <View class="flex-row items-center gap-1">
-                <Text class="shrink-0 text-xs text-muted-foreground">
-                  {`${t("home.components.ipInfo.labels.ip")}:`}
-                </Text>
-                <Text
-                  testID="ip-info-address"
-                  class="min-w-0 flex-1 font-mono text-xs text-card-foreground"
-                  style={{ numberOfLines: 1 }}
-                >
-                  {showIp() ? visible()?.ip || "" : "••••••••••"}
-                </Text>
-                <IconButton
-                  testID="ip-info-toggle"
-                  size="small"
-                  icon={showIp() ? eyeOff : eye}
-                  label={showIp() ? t("shell.ipInfo.hideIp") : t("shell.ipInfo.showIp")}
-                  onPress={() => showIp.update((value) => !value)}
-                />
+                <View class="flex-row items-center gap-1">
+                  <Text class="shrink-0 text-xs text-muted-foreground">
+                    {t("home.components.ipInfo.labels.ip")}
+                  </Text>
+                  <Text
+                    testID="ip-info-address"
+                    class="min-w-0 flex-1 font-mono text-xs text-foreground"
+                    style={{ numberOfLines: 1 }}
+                  >
+                    {showIp() ? visible()?.ip || "" : "••••••••••"}
+                  </Text>
+                  <IconButton
+                    testID="ip-info-toggle"
+                    size="small"
+                    icon={showIp() ? eyeOff : eye}
+                    label={showIp() ? t("shell.ipInfo.hideIp") : t("shell.ipInfo.showIp")}
+                    onPress={() => showIp.update((value) => !value)}
+                  />
+                </View>
               </View>
               <InfoLine
                 label={t("home.components.ipInfo.labels.asn")}
@@ -149,7 +146,7 @@ export function IpInfoCard() {
               />
             </View>
           </View>
-          <View class="mt-1 flex-row items-center justify-between border-t border-border pt-1.5">
+          <View class="flex-row items-center justify-between border-t border-separator pt-2">
             <Text class="text-[11px] text-muted-foreground">
               {`${visible()?.countryCode || "N/A"}, ${coordinate(visible()?.longitude ?? 0)}, ${coordinate(visible()?.latitude ?? 0)}`}
             </Text>

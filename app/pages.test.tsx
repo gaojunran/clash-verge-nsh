@@ -262,7 +262,7 @@ test("the sidebar's appearance switch shows the scheme at once and keeps it in v
   const light = app.viewStyle("id:current-proxy")?.backgroundColor;
   await app.press("id:theme-dark");
   expect(patches).toEqual(['{"theme_mode":"dark"}']);
-  // The card is `bg-card`: white in the light theme, #1B1C20 once dark is shown.
+  // The card is `bg-surface`: white in the light theme, #1B1C20 once dark is shown.
   expect(light).toBe("#ffffffff");
   expect(app.viewStyle("id:current-proxy")?.backgroundColor).toBe("#1b1c20ff");
   expect(app.accessibility("id:theme-dark")?.selected).toBe(true);
@@ -318,7 +318,7 @@ test("every page shares the route panel background, header metrics and unspaced 
       await app.waitFor("id:page-header");
       await app.waitUntil(() => app.texts().includes(title));
       expect(app.viewStyle("id:page-panel")?.backgroundColor).toBe(background);
-      expect(app.layout("id:page-header")?.height).toBe(58);
+      expect(app.layout("id:page-header")?.height).toBe(48);
     }
   };
 

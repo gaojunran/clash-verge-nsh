@@ -41,7 +41,6 @@ function UpdateButton(props: {
       label={props.label}
       disabled={props.disabled}
       onPress={props.onPress}
-      class="px-2.5"
     />
   );
 }

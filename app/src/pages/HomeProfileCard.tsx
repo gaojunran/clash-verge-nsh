@@ -42,7 +42,6 @@ export function HomeProfileCard(props: { summary: () => Summary; onOpenProfiles:
           variant="secondary"
           accessibilityLabel={t("shell.homeProfile.open")}
           onPress={props.onOpenProfiles}
-          class="gap-1.5 px-2.5"
         >
           <Text class="text-sm font-medium text-foreground">
             {t("shell.homeProfile.open")}

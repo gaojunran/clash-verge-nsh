@@ -24,7 +24,7 @@ export function ClashModeCard(props: { mode: string; busy: boolean; onSwitch: (m
 
   return (
     <Card title={t("home.page.cards.proxyMode")} icon={router} tone="info">
-      <View class="py-2">
+      <View class="gap-3">
         <SegmentedControl
           items={MODES.map((entry) => ({
             value: entry.mode,
@@ -36,11 +36,7 @@ export function ClashModeCard(props: { mode: string; busy: boolean; onSwitch: (m
           disabled={props.busy}
           onChange={props.onSwitch}
         />
-      </View>
-      <View class="my-2 items-center">
-        <View class="w-[95%] rounded-(--radius-control) border border-separator bg-surface-2 p-1.5">
-          <Text class="text-center text-xs text-muted-foreground">{description()}</Text>
-        </View>
+        <Text class="text-center text-xs text-muted-foreground">{description()}</Text>
       </View>
     </Card>
   );

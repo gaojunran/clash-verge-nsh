@@ -87,7 +87,7 @@ export function TrafficStatsCard() {
     <Card testID="home-traffic" title={t("home.page.cards.trafficStats")} icon={speed} tone="secondary">
       <View class="gap-2">
         <If when={trafficGraph()}>
-          <View class="h-[130px] overflow-hidden rounded-2xl border border-border bg-accent">
+          <View class="h-[130px] overflow-hidden rounded-(--radius-control) bg-surface-2">
             <Plot
               data={samples()}
               x="t"
