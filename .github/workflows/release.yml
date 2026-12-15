@@ -161,11 +161,18 @@ jobs:
             ${{ runner.temp }}/clash-verge-nsh-mihomo
           key: ${{ runner.os }}-${{ runner.arch }}-release-${{ hashFiles('ext/clash-verge-native/Cargo.lock', 'nsh.json', 'ext/clash-verge-native/build.rs') }}
 
-      - name: Set up mise
-        uses: jdx/mise-action@v2
-        with:
-          install: false
-          cache: true
+      - name: Install mise
+        shell: pwsh
+        run: |
+          $version = (Invoke-RestMethod https://mise.jdx.dev/VERSION).Trim()
+          $zip = Join-Path $env:RUNNER_TEMP 'mise.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'mise'
+          Invoke-WebRequest "https://github.com/jdx/mise/releases/download/v$version/mise-v$version-windows-x64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $exe = Get-ChildItem $dir -Recurse -Filter mise.exe | Select-Object -First 1
+          if (-not $exe) { throw 'mise.exe not found' }
+          $exe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & $exe.FullName --version
 
       - name: Install the project toolchain
         run: |
@@ -219,6 +226,9 @@ jobs:
     needs: [linux, macos, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      MISE_AUTO_INSTALL: "false"
+      MISE_EXEC_AUTO_INSTALL: "false"
     steps:
       - name: Check out the commit and full history
         uses: actions/checkout@v4
@@ -243,7 +253,7 @@ jobs:
           merge-multiple: true
 
       - name: Generate release notes from commits
-        run: scripts/release-notes.sh --out CHANGES.md
+        run: mise exec -- scripts/release-notes.sh --out CHANGES.md
 
       - name: Verify packaged artifacts include the bundled mihomo
         run: |

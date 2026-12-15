@@ -779,7 +779,8 @@ AppImage 是 static-pie ELF；deb `Installed-Size: 66211`、`Depends: libgtk-4-1
   `LOCALAPPDATA`；`NSH_BUNDLED_CORE=1` 时资产缺失/下载失败直接 panic（CI 的 macOS/Windows job 均设置），
   不会静默产出无内核的包。Windows 运行时由已有的 `bundled::unpack` zip 分支解包，并验证 `-v` 版本。
 - 本机无法对 macOS/Windows 目标完成含 C 依赖的 `cargo check --target`（aws-lc-sys 需对应平台编译器/头文件），
-  因此以 CI 实际打包验证。
+  因此以 CI 实际打包验证；本机额外用 `NSH_BUNDLED_CORE=1 mise run windows:package`（cargo-xwin 交叉编译）
+  构建成功：`Clash Verge.exe` 74,082,816 B、`Clash Verge.zip` 44,020,913 B，exe 中可检出 `v1.19.35`。
 
 ### 开机自启（macOS/Windows）
 
@@ -796,8 +797,10 @@ AppImage 是 static-pie ELF；deb `Installed-Size: 66211`、`Depends: libgtk-4-1
 
 ### 发布流水线（`.github/workflows/release.yml`）
 
-- 触发：push tag `v*`，以及 `workflow_dispatch`（不打 tag 也可手动出包；非默认分支 dispatch 的
-  说明/替代触发见下方 CI 记录）。
+- 触发：push tag `v*`，以及 `workflow_dispatch`（不打 tag 也可手动出包；在非默认分支上
+  `gh workflow run release.yml --ref <branch>` 可直接触发，无需临时加分支 push 触发）。
+- Windows job 的 mise 由 PowerShell 下载官方 zip 并用 `Expand-Archive` 解压加入 PATH：
+  `jdx/mise-action@v2` 在 windows-latest 上因找不到 `unzip` 命令失败（实测 `Unable to locate executable file: unzip`）。
 - 四个 job：
   1. `linux`（ubuntu-24.04）：`mise run package` → 上传 `linux` artifact（tar.gz/AppImage/deb）；
   2. `macos`（macos-latest，arm64）：`nsh package --target macos --arch arm64` → 校验 `.app` → 打
@@ -817,7 +820,11 @@ AppImage 是 static-pie ELF；deb `Installed-Size: 66211`、`Depends: libgtk-4-1
 
 ### CI 验证记录
 
-（待 CI run 完成后填入 run URL、各 job 结果、下载产物路径/大小/sha256/内嵌检查）
+本机验收（2026-12-15）：`mise run check` 通过；`cargo test` 211 passed / 0 failed / 5 ignored；
+`mise run test`（`nsh test`）293 tests，288 passed / 0 failed / 5 skipped；`locales:check` 通过；
+`actionlint 1.7.12 -shellcheck=` 通过。
+
+（待最终 CI run 完成后填入 run URL、各 job 结果、下载产物路径/大小/sha256/内嵌检查）
 
 ## 6. 待确认决策（给主会话）
 
