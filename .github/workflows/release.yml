@@ -236,6 +236,12 @@ jobs:
           # NSH 0.9 cannot declare an extra binary: add the privileged service
           # beside the main exe in both the portable zip and the Inno installer.
           $appDir = Join-Path $out "Clash Verge"
+          if (-not (Test-Path (Join-Path $appDir "Clash Verge.exe"))) {
+            Expand-Archive -Path $zip -DestinationPath $out -Force
+          }
+          if (-not (Test-Path (Join-Path $appDir "Clash Verge.exe"))) {
+            throw "missing unpacked app directory $appDir"
+          }
           $svcSource = "ext/clash-verge-native/target/release/clash-verge-nsh-service.exe"
           Copy-Item $svcSource (Join-Path $appDir "clash-verge-nsh-service.exe") -Force
           Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -249,7 +255,7 @@ jobs:
           $issText = Get-Content $iss -Raw
           $serviceLine = "Source: `"Clash Verge\clash-verge-nsh-service.exe`"; DestDir: `"{app}`"; Flags: ignoreversion`r`n"
           $issText = $issText -replace '(\[Files\]\r?\n)', "`$1$serviceLine"
-          Set-Content -Path $iss -Value $issText -Encoding Utf8
+          Set-Content -Path $iss -Value $issText -Encoding utf8BOM
           $iscc = Get-ChildItem `
             "C:\Program Files (x86)\Inno Setup 6\ISCC.exe", `
             "C:\Program Files\Inno Setup 6\ISCC.exe" `
@@ -331,12 +337,14 @@ jobs:
           test -s "$macos_exe"
           test "$(stat -c%s "$macos_exe")" -gt 20000000
           grep -a -q "v1.19.35" "$macos_exe"
+          test -s ".tmp/verify/macos/Clash Verge.app/Contents/MacOS/clash-verge-nsh-service"
 
           python3 -m zipfile -e "dist/Clash-Verge-$version-windows-x86_64.zip" .tmp/verify/windows
           windows_exe=".tmp/verify/windows/Clash Verge/Clash Verge.exe"
           test -s "$windows_exe"
           test "$(stat -c%s "$windows_exe")" -gt 20000000
           grep -a -q "v1.19.35" "$windows_exe"
+          test -s ".tmp/verify/windows/Clash Verge/clash-verge-nsh-service.exe"
 
           tar -xzf "dist/Clash-Verge-$version-linux-x86_64.tar.gz" -C .tmp/verify/linux
           linux_exe=".tmp/verify/linux/Clash Verge/ClashVerge"

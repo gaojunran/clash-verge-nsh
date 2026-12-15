@@ -297,6 +297,9 @@ ls -ld /etc/systemd/system/clash-verge-nsh-service.service /var/lib/clash-verge-
   仍为 `verge-mihomo`/`verge-mihomo-alpha`，Windows 文件名为 `verge-mihomo.exe`/`verge-mihomo-alpha.exe`
   （`service/runtime.rs::core_file_name`，manifest/`/installation` 用逻辑名）；应用侧 `Paths::core_binary`
   与 `Paths::core_ipc` 同步使用 `.exe` 与命名管道。
+- **应用侧状态探测**：macOS 仍检查 `/Library/LaunchDaemons/...plist` 存在且通过 Unix socket `/version`；
+  Windows 普通用户无法遍历 root/SYSTEM 所有的 ProgramData 状态目录，因此 `serviceStatus()` 改查 SCM
+  （`OpenSCManagerW`/`OpenServiceW` 的 `SERVICE_QUERY_STATUS`）判断是否注册，再经控制命名管道探测版本。
 - **服务二进制分发**：NSH 0.9 的 `nsh.json` 没有 `externalBin`/`resources` 字段，无法在 `nsh package`
   里声明额外二进制，因此发布流水线在打包前独立构建 `--features server --bin clash-verge-nsh-service`，
   再放进平台产物：macOS 复制到 `Clash Verge.app/Contents/MacOS/clash-verge-nsh-service`（并在之后
