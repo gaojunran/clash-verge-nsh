@@ -1,5 +1,6 @@
 // The app shell: a window of the app's own title bar, the sidebar of the eight
 // pages, and the page the sidebar selects.
+import { perfEnabled, perfMark } from "./src/perf";
 import { cleanup, effect, mount, setColorScheme, signal, Clipboard, UrlScheme } from "nsh";
 import { Application, Tray, Window } from "nsh/desktop";
 import { t } from "nsh/i18n";
@@ -22,10 +23,14 @@ import {
 } from "./src/tray";
 import { mainWindowOpen, showMainWindow } from "./src/window";
 
+perfMark("app-body-start");
 // The user's language and appearance, or the system's, before the first frame.
 applyLanguage(startupLanguage());
+perfMark("app-language-done");
 setColorScheme(themeMode());
+perfMark("app-theme-done");
 const traffic = await Native.traffic();
+perfMark("app-traffic-done");
 
 // What the tray reads and calls: the live core and the stored switches, so the
 // menu's check marks follow what the pages show.
@@ -48,13 +53,18 @@ function trayEnvironment(): TrayEnvironment {
 }
 
 function AppRoot() {
+  perfMark("approot-render-start");
   // The proxy guard runs in Rust; this starts its timer once per process, inside
   // the mounted tree so the spawned task has a reactive owner.
   effect(() => {
+    perfMark("launch-effect-start");
     Native.startProxyGuard();
     Native.startProfileAutoUpdate();
     void Native.startCoreOnLaunch()
-      .then(() => bumpCoreStart())
+      .then(() => {
+        perfMark("core-launch-js-resolved");
+        bumpCoreStart();
+      })
       .catch((error) => console.warn(`starting the core on launch failed: ${error}`));
     void Native.replayProxyChain().catch((error) =>
       console.warn(`replaying the persisted proxy chain failed: ${error}`),
@@ -66,10 +76,16 @@ function AppRoot() {
   const trayModel = createTrayModel(trayEnvironment(), () => showMainWindow());
   const trayState = signal(trayModel.state());
   cleanup(trayModel.subscribe((state) => trayState.set(state)));
-  const trayTick = setInterval(() => void trayModel.refresh(), 1000);
+  const trayTick = setInterval(() => {
+    perfMark("tray-tick");
+    void trayModel.refresh().then(() => perfMark("tray-refresh-done"));
+  }, 1000);
   cleanup(() => clearInterval(trayTick));
   void pollProfileAutoUpdate();
-  const autoUpdateTick = setInterval(() => void pollProfileAutoUpdate(), 1000);
+  const autoUpdateTick = setInterval(() => {
+    perfMark("autoupdate-tick");
+    void pollProfileAutoUpdate();
+  }, 1000);
   cleanup(() => clearInterval(autoUpdateTick));
   void trayModel.refresh();
 
@@ -127,4 +143,7 @@ function AppRoot() {
   );
 }
 
+perfMark("app-before-mount");
 mount(() => <AppRoot />);
+perfMark("mount-returned");
+if (perfEnabled) requestAnimationFrame(() => perfMark("first-raf"));

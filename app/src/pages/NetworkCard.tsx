@@ -5,6 +5,7 @@
 import { cleanup, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import { perfMark } from "../perf";
 import dns from "../../assets/icons/ui/dns.svg";
 import { Card } from "../components/Card";
 import { notifyEvent } from "../notify";
@@ -35,6 +36,7 @@ function errorMessage(error: unknown): string {
 }
 
 export function NetworkCard() {
+  perfMark("network-render-start");
   const verge = parseObject(Native.verge());
   const systemProxy = signal(verge.enable_system_proxy === true);
   const tunEnabled = signal(verge.enable_tun_mode === true);

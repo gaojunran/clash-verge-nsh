@@ -14,6 +14,18 @@ on:
         description: "One short sample for validating the harness"
         type: boolean
         default: false
+      open_env:
+        description: "Extra KEY=VALUE env for our app (comma-separated, passed via open --env)"
+        type: string
+        default: ""
+      scroll_shot:
+        description: "Capture a screenshot during the scroll (for the NSH_FPS panel)"
+        type: boolean
+        default: false
+      scroll_seconds:
+        description: "Override the scroll duration in seconds (empty keeps the default/smoke value)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -103,6 +115,9 @@ jobs:
         env:
           TARGET: ${{ inputs.target }}
           SMOKE: ${{ inputs.smoke }}
+          OPEN_ENV: ${{ inputs.open_env }}
+          SCROLL_SHOT: ${{ inputs.scroll_shot }}
+          SCROLL_SECONDS: ${{ inputs.scroll_seconds }}
         run: |
           set -euo pipefail
           args=(--target "$TARGET" --out /tmp/clash-bench/result.json)
@@ -112,6 +127,18 @@ jobs:
           fi
           if [ "$SMOKE" = "true" ]; then
             args+=(--smoke)
+          fi
+          if [ "$SCROLL_SHOT" = "true" ]; then
+            args+=(--scroll-shot)
+          fi
+          if [ -n "$SCROLL_SECONDS" ]; then
+            args+=(--scroll-seconds "$SCROLL_SECONDS")
+          fi
+          if [ -n "$OPEN_ENV" ]; then
+            IFS=',' read -ra env_items <<< "$OPEN_ENV"
+            for item in "${env_items[@]}"; do
+              args+=(--open-env "$item")
+            done
           fi
           if [ "$TARGET" = "current" ]; then
             mise exec -- node scripts/benchmark/macos.mjs "${args[@]}"

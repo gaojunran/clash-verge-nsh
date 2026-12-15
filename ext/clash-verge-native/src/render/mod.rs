@@ -216,12 +216,15 @@ mod native {
     /// profile takes effect on the next generate. Upstream renders the drafts its
     /// own UI writes; P2 has no such UI yet, and the files are the only input.
     pub(super) async fn generate_at(store: &Config) -> Result<Generated, String> {
+        crate::perf::mark("render-generate-start");
         // The reload below replaces committed layers, so it belongs to one
         // transaction with the runtime replacement at the end.
         let _write = crate::store::lock_write().await;
+        crate::perf::mark("render-lock-acquired");
         store
             .reload()
             .map_err(|error| format!("reading the config store: {error}"))?;
+        crate::perf::mark("render-reloaded");
         render_current(store).await
     }
 
@@ -229,16 +232,19 @@ mod native {
     /// shared apply pipeline calls this while its profiles draft is uncommitted
     /// (and already holds the write lock).
     pub(crate) async fn render_current(store: &Config) -> Result<Generated, String> {
+        crate::perf::mark("render-current-start");
         let profiles = store.profiles_snapshot();
         let proxy_chain = store.runtime_snapshot().proxy_chain;
         let (mut rendered, keys, logs) = render_runtime_config(store, &profiles)
             .await
             .map_err(|error| format!("rendering the profile: {error}"))?;
+        crate::perf::mark("render-pipeline-done");
         if !proxy_chain.is_empty() {
             crate::store::chain::apply(&mut rendered, &proxy_chain, false)?;
         }
         let path = write::write(store.paths(), &mut rendered)
             .map_err(|error| format!("writing the runtime config: {error}"))?;
+        crate::perf::mark("render-written");
 
         store.replace_runtime(IRuntime {
             config: Some(rendered),
@@ -246,6 +252,7 @@ mod native {
             chain_logs: logs.clone(),
             proxy_chain,
         });
+        crate::perf::mark("render-replaced");
 
         let mut keys: Vec<String> = keys.iter().map(String::from).collect();
         keys.sort();
@@ -282,6 +289,7 @@ mod native {
     ) -> Result<(Mapping, HashSet<String>, ChainLogs), String> {
         let settings = settings(&store.clash_snapshot(), &store.verge_snapshot());
         let profile = collect_profile_items(store.paths(), profiles).await?;
+        crate::perf::mark("render-profile-read");
         let RenderedConfig {
             config,
             exists_keys,
@@ -296,6 +304,7 @@ mod native {
             clash_verge_profile_script::execute,
         )
         .await;
+        crate::perf::mark("render-pipeline-ran");
 
         let logs = logs
             .into_iter()

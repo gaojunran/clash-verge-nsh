@@ -8,6 +8,7 @@
 import { cleanup, effect, openUrl, Scroll, signal, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import { perfMark } from "../perf";
 import lightweightIcon from "../../assets/icons/ui/lightweight.svg";
 import helpIcon from "../../assets/icons/ui/help.svg";
 import settingsIcon from "../../assets/icons/nav/settings.svg";
@@ -39,6 +40,7 @@ function errorMessage(error: unknown): string {
 }
 
 export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: () => void }) {
+  perfMark("home-render-start");
   const version = signal<Version | null>(null);
   const configs = signal<Configs | null>(null);
   const view = signal<ProxyView | null>(null);
@@ -53,6 +55,7 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
 
   let lastRaw = "";
   const load = async () => {
+    perfMark("home-load-start");
     // profiles.yaml can change on the profiles page while this page is mounted.
     profiles.set(Native.profileSummary());
     try {
@@ -61,6 +64,7 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
         Native.mihomoConfigs(),
         Native.proxyView(),
       ]);
+      perfMark("home-load-done");
       version.set(reported);
       configs.set(settings);
       if (raw !== lastRaw) {

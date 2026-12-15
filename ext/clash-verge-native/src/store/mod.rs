@@ -539,11 +539,14 @@ mod native {
     #[cfg(not(test))]
     pub fn config() -> &'static Config {
         CONFIG.get_or_init(|| {
+            crate::perf::mark("rust-store-config-start");
             let paths = Paths::production();
             // An unwritable directory leaves every layer on its template, which is
             // still a shell that starts and can say so.
             let _ = ensure_defaults(&paths);
-            Config::at(paths)
+            let config = Config::at(paths);
+            crate::perf::mark("rust-store-config-done");
+            config
         })
     }
 

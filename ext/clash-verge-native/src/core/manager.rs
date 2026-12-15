@@ -368,7 +368,9 @@ impl CoreManager {
 
         // Everything that can be wrong without a process is answered before the lock is
         // taken: a start that fails here has nothing to give back.
+        crate::perf::mark("core-sidecar-binary-start");
         let binary = self.binary().map_err(|error| self.fail(error))?;
+        crate::perf::mark("core-sidecar-binary-done");
         let client = ready::client(&self.paths.core_ipc()).map_err(|error| self.fail(error))?;
 
         // The lock is the first thing a start takes (`§1.4` table b), because it is what
@@ -376,6 +378,7 @@ impl CoreManager {
         // passes to `release_after_exit` as soon as there is a process to outlive, so every
         // way out of this function gives it back.
         let guard = guard::reserve().await.map_err(|error| self.fail(error))?;
+        crate::perf::mark("core-sidecar-guard-acquired");
         // A socket left behind by a killed core is a file the probe would connect to
         // without anyone listening.
         let _ = std::fs::remove_file(self.paths.core_ipc());
@@ -386,6 +389,7 @@ impl CoreManager {
         let (child, pid) = spawn::spawn(&binary, &self.paths, &config)
             .await
             .map_err(|error| self.fail(error))?;
+        crate::perf::mark("core-sidecar-spawned");
 
         let stop = Arc::new(AtomicBool::new(false));
         let exited = Arc::new(Notify::new());
@@ -422,6 +426,7 @@ impl CoreManager {
             }
         };
 
+        crate::perf::mark("core-sidecar-ready");
         let mut status = self.status();
         status.mode = Mode::Sidecar;
         status.version = version;

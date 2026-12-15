@@ -5,6 +5,7 @@ import { effect, signal, View } from "nsh";
 import { Area, Plot } from "nsh/base/plot";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import { perfMark } from "../perf";
 import cloudDownload from "../../assets/icons/ui/cloud-download.svg";
 import cloudUpload from "../../assets/icons/ui/cloud-upload.svg";
 import down from "../../assets/icons/ui/down.svg";
@@ -71,11 +72,13 @@ function TotalTile(props: {
 }
 
 export function TrafficStatsCard() {
+  perfMark("traffic-stats-render-start");
   const samples = signal<Sample[]>(
     Array.from({ length: SAMPLES }, (_, t) => ({ t, up: 0, down: 0 })),
   );
   effect(() => {
     const { up: rateUp, down: rateDown } = traffic();
+    perfMark("traffic-stats-update");
     samples.update((list) => [
       ...list.slice(1),
       { t: (list.at(-1)?.t ?? 0) + 1, up: rateUp, down: rateDown },
