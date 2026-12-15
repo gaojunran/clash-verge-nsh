@@ -856,7 +856,12 @@ async function runSample(app, sampleIndex, bigProfile) {
   if (startupStream.child.exitCode === null) startupStream.child.kill("SIGTERM");
   await startupStream.done;
   const firstFrameMs = firstFrameAt === null ? null : Math.round((firstFrameAt - launchAt) * 1000);
-  record.startup = { firstFrameMs, baselineHash };
+  record.startup = {
+    firstFrameMs,
+    baselineHash,
+    launchAtMs: Math.round(launchAt * 1000),
+    firstFrameAtMs: firstFrameAt === null ? null : Math.round(firstFrameAt * 1000),
+  };
   persist();
   let pid = await waitFor(() => mainPid(app), { timeoutMs: 12_000, label: `${app.id} main process` });
   log(`[${options.target}] sample ${sampleIndex + 1} ${app.id}: first frame ${firstFrameMs} ms, pid ${pid}`);
