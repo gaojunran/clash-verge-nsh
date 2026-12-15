@@ -550,8 +550,9 @@ GitHub Release 必须上传：各平台更新归档（`Clash-Verge-<ver>-linux-x
   对应资产；清单缺少该形态资产时 `canInstall=false`，卡片回退到「前往发布页」。
 - **发布流水线**：版本号唯一来源是 `nsh.json` 的 `version`；`scripts/package.sh`、
   `scripts/release-notes.sh`、`scripts/update-manifest.mjs` 和 `.github/workflows/release.yml`
-  都从这里读，workflow 校验 tag `v*` 必须等于 `v<version>`。workflow 由 push tag `v*` 触发，
-  `ubuntu-24.04` runner：
+  都从这里读，workflow 校验 tag `v*` 必须等于 `v<version>`。workflow 由 push tag `v*` 或
+  `workflow_dispatch` 触发；P8 起拆成 linux/macos/windows/release 四个 job（见 §5.3），
+  下面是 P7 的 Linux 流程记录（P8 的 release job 仍沿用其中第 6/7 步）：
   1. checkout（`fetch-depth: 0`，changelog 和上一篇 tag 需要完整历史）；
   2. `jdx/mise-action` 安装 `mise.toml` 里的 rust/node/nsh；
   3. `apt-get` 安装 GTK4/WebKitGTK 6.0 开发包、gcc、gzip、tar、file；
@@ -824,7 +825,32 @@ AppImage 是 static-pie ELF；deb `Installed-Size: 66211`、`Depends: libgtk-4-1
 `mise run test`（`nsh test`）293 tests，288 passed / 0 failed / 5 skipped；`locales:check` 通过；
 `actionlint 1.7.12 -shellcheck=` 通过。
 
-（待最终 CI run 完成后填入 run URL、各 job 结果、下载产物路径/大小/sha256/内嵌检查）
+最终 CI run（run [49506060654](https://github.com/gaojunran/clash-verge-nsh/actions/runs/49506060654)，
+commit `c7559bc`，`gh workflow run release.yml --ref openchamber/p8-packaging`）：
+
+- `Package Linux (tar.gz, AppImage, deb)`：success（10m46s）；
+- `Package macOS arm64 (.app and tar.gz)`：success（12m12s）；
+- `Package Windows (zip and Inno Setup)`：success（11m21s，含 `choco install innosetup` 编译 setup.exe）；
+- `Sign manifest and publish release`：success（45s）；`Verify packaged artifacts include the bundled mihomo`
+  与 `Generate and sign latest.json` 通过；因是分支 dispatch（非 tag）`Publish the GitHub Release` 步骤按设计
+  跳过，manifest 作为 `release-manifest` artifact 上传。
+- 下载的 macOS 产物（`.tmp/shots/p8/`，未提交）：
+  `Clash-Verge-0.1.0-darwin-arm64.tar.gz` 38,594,986 B，sha256
+  `6e5a401d13267bca4fff0d8469d4b6f867774de3a42d2a5c74bba95e03e2810f`；tar 77 个条目，解包后
+  `.app/Contents/MacOS/ClashVerge` 57,106,960 B（Mach-O 64-bit arm64，含 `v1.19.35` 字符串）、
+  `.app/Contents/Resources/AppIcon.icns` 566,395 B、`Info.plist` id `io.github.clash-verge-rev.clash-verge-nsh`
+  版本 `0.1.0`；app 内 `_CodeSignature` 存在（ad-hoc 签名）。
+- 同时下载核对 Windows 产物（`.tmp/shots/p8/windows/`）：
+  `Clash-Verge-0.1.0-windows-x86_64.zip` 43,760,904 B（sha256
+  `a9af14ad5f8386a2f154e9346683f45becd94df9a95106dba5ea01d705cab675`），内含 `Clash Verge/Clash Verge.exe`
+  73,425,408 B（PE32+ x86-64，含 `v1.19.35`）；`Clash-Verge-0.1.0-windows-x86_64-setup.exe` 38,384,276 B；
+  `.iss` 3,385 B。
+- `latest.json`（`.tmp/shots/p8/manifest/dist/latest.json`，5,441 B）`platforms` 包含
+  `linux-x86_64`/`darwin-arm64`/`windows-x86_64`，`assets` 包含 `appimage`/`deb`；
+  `node scripts/update-manifest.mjs --verify --out .tmp/shots/p8/manifest/dist` 用 `nsh.json update.publicKey`
+  验签通过。
+- 前一次 run（49500789405）三个打包 job 均成功，但 release 校验步骤把 Windows 可执行文件路径写成
+  `ClashVerge.exe`（实际是 `Clash Verge/Clash Verge.exe`）导致失败；修正为后者后上述最终 run 全绿。
 
 ## 6. 待确认决策（给主会话）
 
