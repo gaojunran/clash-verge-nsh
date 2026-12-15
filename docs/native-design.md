@@ -139,8 +139,8 @@ applyTheme(); // setTheme(themeForPlatform()) then setColorScheme(themeMode())
 
 ## 8. 三平台截图结果
 
-- 运行记录：`Native design screenshots` workflow run [49604591413](https://github.com/gaojunran/clash-verge-nsh/actions/runs/49604591413)（macOS arm64 与 Windows 两个 job 均 success）；artifact：`native-design-macos`、`native-design-windows`；本地副本：`.tmp/shots/ci-macos/{macos-light,macos-dark}.png`、`.tmp/shots/ci-windows/{windows-light,windows-dark}.png`。
+- 运行记录：`Native design screenshots` workflow run [49608672242](https://github.com/gaojunran/clash-verge-nsh/actions/runs/49608672242)（macOS arm64 与 Windows 两个 job 均 success，前端分支 `0dd9f67`）；artifact：`native-design-macos`、`native-design-windows`；本地副本：`.tmp/shots/ci-macos/{macos-light,macos-dark}.png`（1024×674）、`.tmp/shots/ci-windows/{windows-light,windows-dark}.png`（984×671 客户区）。
 - macOS（`macos-latest` 真机 runner）：窗口 1024×674，红黄绿按钮位于左侧且与侧栏 Logo 不重叠（base `TitleBar` 自动左 inset）；侧栏透明叠加 `NSVisualEffectView` sidebar 材质，亮/暗下均可见侧栏材质与内容区实色的层次；`system-ui` 落到 SF Pro 字体；暗色由应用内侧栏主题按钮切换得到（脚本确认 `verge.yaml` 的 `theme_mode: dark` 已写入）。
-- Windows（`windows-latest` runner）：窗口按钮在右侧正确位置、不与页面操作图标重叠；`system-ui` 落到 Segoe UI；亮/暗配色、侧栏宽度 212/圆角 4 与内容 90% 叠加正确。
+- Windows（`windows-latest` runner）：窗口按钮在右侧正确位置、不与页面操作图标重叠；`system-ui` 落到 Segoe UI；亮/暗配色、侧栏宽度 212/圆角 4 与内容 90% 叠加正确（截图按客户区裁剪，无桌面边缘）。
 - Windows 材质验收限制：`windows-latest` 是 Windows Server runner，不含 Windows 11 22H2 的 Mica（`DWMWA_SYSTEMBACKDROP_TYPE` 被系统忽略）；CI 截图证明的是无 Mica 时的 70%/90% 实色分层降级，标题栏/按钮/字体/亮暗配色已验收；**Windows 11 Mica 本体尚未在 Win11 真机上验收**（代码已按 NSH `backdrop: "window"` 接入），列为唯一未验收项。
 - macOS 冷启动实色→材质闪烁未录屏验证（CI 只截了稳定帧）；按 §3 的 NSH 首帧 op 顺序与 Linux 冷启动连拍推断窗口在首次显示前已应用 `backdrop`，但 mac 真机冷启动录屏留待后续真机校准。
