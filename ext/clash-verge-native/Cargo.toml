@@ -113,6 +113,10 @@ libc = "0.2"
 kode-bridge = { version = "0.6", default-features = false, features = ["client"] }
 # Digests for approved cores, runtime assets and the installer manifest.
 sha2 = "0.11"
+# Verifying the signed release manifest (`latest.json.sig`) and unpacking the
+# tar.gz update archive; same versions as NSH's own updater crate.
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
+tar = { version = "0.4", default-features = false }
 # P2-D forks `tauri-plugin-mihomo`'s transport (`src/mihomo/`): these are the
 # versions its 0.7.1 Cargo.toml pins, so the forked code compiles unchanged.
 tokio-tungstenite = "0.28"

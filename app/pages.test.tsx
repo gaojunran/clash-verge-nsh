@@ -1997,7 +1997,7 @@ test("a failed TUN switch shows the error and leaves the switch off", async () =
   expect(app.accessibility("id:setting-tun")?.checked).toBe("false");
 });
 
-test("the update card shows a newer version, opens its release page and can be dismissed", async () => {
+test("the update card shows a newer version, opens its release page when it cannot install and can be dismissed", async () => {
   const release = "https://example.com/releases/tag/v0.2.0";
   const app = await open("./App.tsx", {
     ...DESKTOP,
@@ -2007,19 +2007,102 @@ test("the update card shows a newer version, opens its release page and can be d
         latest: "0.2.0",
         notes: "Faster startup",
         url: release,
+        downloadUrl: "",
+        sha256: "",
+        kind: "unsupported",
+        canInstall: false,
       }),
     }),
   });
   await app.waitFor("text:New version available · v0.2.0");
   expect(app.texts()).toContain("Faster startup");
 
-  await app.press("id:update-download");
+  await app.press("id:update-release");
   await app.waitFor("id:update-notes");
   expect(app.openedUrls()).toContain(release);
 
   await app.press("id:update-dismiss");
   await app.waitUntil(() => !app.shows("id:update-card"));
   expect(app.shows("id:update-notes")).toBe(false);
+});
+
+test("the update card downloads, installs and offers a restart", async () => {
+  const release = "https://example.com/releases/tag/v0.2.0";
+  const asset = "https://example.com/Clash-Verge-0.2.0-linux-x86_64.tar.gz";
+  const sha = "a".repeat(64);
+  const calls: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.checkUpdate": async () => ({
+        current: "0.1.0",
+        latest: "0.2.0",
+        notes: "Faster startup",
+        url: release,
+        downloadUrl: asset,
+        sha256: sha,
+        kind: "directory",
+        canInstall: true,
+      }),
+      "Native.downloadUpdate": async (url: string, expected: string) => {
+        calls.push(`download ${url} ${expected}`);
+        return { path: "/tmp/clash-verge-nsh-update/Clash-Verge.tar.gz", sha256: expected, size: 100 };
+      },
+      "Native.installUpdate": async (path: string) => {
+        calls.push(`install ${path}`);
+        return { kind: "directory", restartRequired: true };
+      },
+      "Native.restartUpdate": async () => {
+        calls.push("restart");
+      },
+    }),
+  });
+  await app.waitFor("text:New version available · v0.2.0");
+
+  await app.press("id:update-install");
+  await app.waitUntil(() => app.texts().includes("Update installed — restart to finish · v0.2.0"));
+  expect(app.shows("id:update-restart")).toBe(true);
+  await app.press("id:update-restart");
+  await app.waitUntil(() => calls.includes("restart"));
+  expect(calls).toEqual([
+    `download ${asset} ${sha}`,
+    "install /tmp/clash-verge-nsh-update/Clash-Verge.tar.gz",
+    "restart",
+  ]);
+});
+
+test("the update card shows an install failure and opens the release page", async () => {
+  const release = "https://example.com/releases/tag/v0.2.0";
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.checkUpdate": async () => ({
+        current: "0.1.0",
+        latest: "0.2.0",
+        notes: "Faster startup",
+        url: release,
+        downloadUrl: "https://example.com/app.AppImage",
+        sha256: "b".repeat(64),
+        kind: "appimage",
+        canInstall: true,
+      }),
+      "Native.downloadUpdate": async () => ({
+        path: "/tmp/clash-verge-nsh-update/app.AppImage",
+        sha256: "b".repeat(64),
+        size: 10,
+      }),
+      "Native.installUpdate": async () => {
+        throw new Error("update install: cannot write to /opt (Permission denied); replace it manually");
+      },
+    }),
+  });
+  await app.waitFor("text:New version available · v0.2.0");
+  await app.press("id:update-install");
+  await app.waitUntil(() => app.texts().includes("Update failed"));
+  expect(app.texts()).toContain("update install: cannot write to /opt (Permission denied); replace it manually");
+  expect(app.shows("id:update-release")).toBe(true);
+  await app.press("id:update-release");
+  await app.waitUntil(() => app.openedUrls().includes(release));
 });
 
 test("the update card says when it is current and retries a failed check", async () => {
