@@ -43,6 +43,7 @@ function parseArgs(argv) {
     openEnv: [],
     scrollShot: false,
   };
+  let scrollSecondsGiven = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const next = () => argv[++i];
@@ -50,7 +51,10 @@ function parseArgs(argv) {
     else if (arg === "--ours-tar") options.oursTar = next();
     else if (arg === "--samples") options.samples = Number(next());
     else if (arg === "--idle-seconds") options.idleSeconds = Number(next());
-    else if (arg === "--scroll-seconds") options.scrollSeconds = Number(next());
+    else if (arg === "--scroll-seconds") {
+      options.scrollSeconds = Number(next());
+      scrollSecondsGiven = true;
+    }
     else if (arg === "--out") options.out = next();
     else if (arg === "--open-env") options.openEnv.push(next());
     else if (arg === "--scroll-shot") options.scrollShot = true;
@@ -60,7 +64,7 @@ function parseArgs(argv) {
   if (options.smoke) {
     options.samples = 1;
     options.idleSeconds = 5;
-    options.scrollSeconds = 1.5;
+    if (!scrollSecondsGiven) options.scrollSeconds = 1.5;
   }
   return options;
 }
