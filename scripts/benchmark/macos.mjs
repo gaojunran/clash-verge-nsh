@@ -555,7 +555,7 @@ function footprintFor(pid) {
     pid,
     status: result.status,
     bytes,
-    raw: raw.slice(0, 1200),
+    raw: raw.slice(0, 4096),
   };
 }
 

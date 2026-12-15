@@ -252,7 +252,7 @@ where
     Fut: std::future::Future<Output = Result<(), String>>,
 {
     let _write = super::lock_write().await;
-    if store.runtime_snapshot().config.is_none() {
+    if store.runtime_snapshot().groups.is_none() {
         crate::render::render_current(store).await?;
     }
     let mut snapshots = Vec::new();
@@ -260,12 +260,9 @@ where
     capture(&mut snapshots, &store.paths().runtime_config)?;
 
     let mut runtime = store.runtime_snapshot();
-    let config = runtime
-        .config
-        .as_mut()
-        .ok_or_else(|| "the profile has not been rendered yet".to_owned())?;
-    super::chain::apply(config, &chain, true)?;
-    let saved = crate::render::write::write(store.paths(), config).and_then(|_| {
+    let mut config = io::read_mapping(&store.paths().runtime_config)?;
+    super::chain::apply(&mut config, &chain, true)?;
+    let saved = crate::render::write::write(store.paths(), &mut config).and_then(|_| {
         super::save_runtime_state(
             store.paths(),
             &super::RuntimeState {
@@ -297,20 +294,16 @@ pub async fn replay_proxy_chain(store: &Config) -> Result<(), String> {
         return Ok(());
     }
 
-    let mut config = match runtime.config.clone() {
-        Some(config) => config,
-        None => match io::read_mapping(&store.paths().runtime_config) {
-            Ok(config) => config,
-            Err(_) => {
-                store.replace_runtime(runtime);
-                crate::render::render_current(store).await?;
-                return Ok(());
-            }
-        },
+    let mut config = match io::read_mapping(&store.paths().runtime_config) {
+        Ok(config) => config,
+        Err(_) => {
+            store.replace_runtime(runtime);
+            crate::render::render_current(store).await?;
+            return Ok(());
+        }
     };
     super::chain::apply(&mut config, &chain, false)?;
     crate::render::write::write(store.paths(), &mut config)?;
-    runtime.config = Some(config);
     store.replace_runtime(runtime);
     Ok(())
 }

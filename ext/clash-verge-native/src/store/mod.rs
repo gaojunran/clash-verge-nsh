@@ -291,7 +291,8 @@ mod web {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{
-    Config, IRuntime, app_info, clash_json, config, core_name, delete_profile, export_backup,
+    Config, IRuntime, RuntimeGroups, app_info, clash_json, config, core_name, delete_profile,
+    export_backup,
     import_backup, import_local_profile, import_profile, lock_write, patch_clash, patch_verge,
     paths, pick_backup_file, pick_backup_save_path, pick_profile_file, proxy_chain,
     read_profile_file, reconcile_tun_unavailable, reload, reorder_profile, replay_proxy_chain,
@@ -316,7 +317,7 @@ pub use web::{
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::{BTreeMap, HashMap, HashSet};
     #[cfg(not(test))]
     use std::sync::OnceLock;
 
@@ -329,16 +330,100 @@ mod native {
         VERGE_HEADER, apply, auto_update, backup, io, profiles, webdav,
     };
 
+    /// What the proxy view reads from the rendered config: the config's group
+    /// order and each group's provider scope. Keeping only this summary avoids
+    /// holding the whole 3000-node mapping in memory after the render writes it
+    /// to `clash-verge.yaml`.
+    #[derive(Default, Clone)]
+    pub struct RuntimeGroups {
+        pub order: Vec<String>,
+        pub scopes: BTreeMap<String, RuntimeGroupScope>,
+    }
+
+    #[derive(Default, Clone)]
+    pub struct RuntimeGroupScope {
+        pub providers: Vec<String>,
+        pub exclude_types: Vec<String>,
+    }
+
+    impl RuntimeGroups {
+        /// Upstream's `feat/proxy_view/groups.rs` `runtime_groups`: the groups in
+        /// the config's order and the providers each draws from.
+        pub fn from_config(config: &Mapping) -> Self {
+            let mut order = Vec::new();
+            let mut scopes = BTreeMap::new();
+            let Some(groups) = config
+                .get("proxy-groups")
+                .and_then(|groups| groups.as_sequence())
+            else {
+                return Self { order, scopes };
+            };
+            let mut all_providers = None;
+            let flag = |group: &Mapping, key: &str| {
+                group.get(key).and_then(|value| value.as_bool()) == Some(true)
+            };
+
+            for group in groups.iter().filter_map(|group| group.as_mapping()) {
+                let Some(name) = group.get("name").and_then(|name| name.as_str()) else {
+                    continue;
+                };
+                let name = name.to_owned();
+                // Mihomo sorts all providers when either flag replaces the explicit use list.
+                let providers = if flag(group, "include-all") || flag(group, "include-all-providers") {
+                    all_providers
+                        .get_or_insert_with(|| {
+                            let mut names = config
+                                .get("proxy-providers")
+                                .and_then(|providers| providers.as_mapping())
+                                .into_iter()
+                                .flat_map(|providers| providers.keys())
+                                .filter_map(|name| name.as_str())
+                                .map(str::to_owned)
+                                .collect::<Vec<_>>();
+                            names.sort();
+                            names
+                        })
+                        .clone()
+                } else {
+                    group
+                        .get("use")
+                        .and_then(|providers| providers.as_sequence())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|provider| provider.as_str())
+                        .map(str::to_owned)
+                        .collect()
+                };
+                let exclude_types = group
+                    .get("exclude-type")
+                    .and_then(|types| types.as_str())
+                    .filter(|types| !types.is_empty())
+                    .map(|types| types.split('|').map(str::to_owned).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                let scope = RuntimeGroupScope {
+                    providers,
+                    exclude_types,
+                };
+                if scopes.insert(name.clone(), scope).is_none()
+                    && !name.is_empty()
+                    && name != "GLOBAL"
+                {
+                    order.push(name);
+                }
+            }
+            Self { order, scopes }
+        }
+    }
+
     /// What rendering a profile produced (`src-tauri/src/config/runtime.rs:6`).
     /// Upstream also keeps the DNS override state here; P2-B passes `None`.
-    ///
-    /// P2-B fills it; P2-C's core start is what reads it, so until then the
-    /// fields are written and not read.
     #[allow(dead_code)]
     #[derive(Default, Clone)]
     pub struct IRuntime {
-        /// The config the core reads, before it is written as `clash-verge.yaml`.
-        pub config: Option<Mapping>,
+        /// The group order and provider scopes the proxy view reads from the
+        /// rendered config; the full mapping is dropped after `clash-verge.yaml`
+        /// is written.
+        pub groups: Option<RuntimeGroups>,
         /// Keys seen in the profile pipeline, including merge and script output.
         pub exists_keys: HashSet<String>,
         /// Per-chain-item messages, for the profiles page.
