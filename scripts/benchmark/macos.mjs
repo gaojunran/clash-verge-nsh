@@ -17,7 +17,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -266,8 +266,14 @@ function mainPid(app) {
   return pids[0] ?? 0;
 }
 
+function socketPath(app) {
+  // Upstream v2.6 keeps its sidecar socket in the per-user temporary directory
+  // on macOS (`sidecar_ipc_path_for`); ours keeps it under the app home.
+  return app === upstream ? path.join(tmpdir(), "verge-mihomo.sock") : path.join(app.home, "verge-mihomo.sock");
+}
+
 function socketReady(app) {
-  const socket = path.join(app.home, "verge-mihomo.sock");
+  const socket = socketPath(app);
   if (!existsSync(socket)) return false;
   const result = run("curl", ["-sS", "--max-time", "2", "--unix-socket", socket, "http://localhost/version"], {
     allowFailure: true,
@@ -562,8 +568,8 @@ function restoreHome(app, snapshot) {
   ]) {
     rmSync(dir, { recursive: true, force: true });
   }
-  const socket = path.join(app.home, "verge-mihomo.sock");
-  rmSync(socket, { force: true });
+  const homeSocket = path.join(app.home, "verge-mihomo.sock");
+  rmSync(homeSocket, { force: true });
 }
 
 function seedProfiles(app, bigProfile) {
@@ -716,10 +722,12 @@ async function runSample(app, sampleIndex, bigProfile) {
   try {
     await waitFor(() => socketReady(app), { timeoutMs: app.autoStartsCore ? 12_000 : 2_500, intervalMs: 150, label: `${app.id} auto core` });
   } catch {
+    if (app !== ours) throw new Error(`${app.id} core did not start automatically`);
     await clickSettingsAndStartCore(app);
     await navigateSidebar(app, "home", "ax");
   }
   if (!socketReady(app)) {
+    if (app !== ours) throw new Error(`${app.id} core socket never appeared`);
     await clickSettingsAndStartCore(app);
     await navigateSidebar(app, "home", "ax");
   }
