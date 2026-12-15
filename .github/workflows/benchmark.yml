@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
       open_env:
-        description: "Extra KEY=VALUE env for our app (comma-separated, passed via open --env)"
+        description: "Extra KEY=VALUE env for our app (semicolon-separated, passed via open --env)"
         type: string
         default: ""
       scroll_shot:
@@ -146,7 +146,7 @@ jobs:
             args+=(--scroll-seconds "$SCROLL_SECONDS")
           fi
           if [ -n "$OPEN_ENV" ]; then
-            IFS=',' read -ra env_items <<< "$OPEN_ENV"
+            IFS=';' read -ra env_items <<< "$OPEN_ENV"
             for item in "${env_items[@]}"; do
               args+=(--open-env "$item")
             done
