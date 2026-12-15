@@ -9,7 +9,7 @@
 use nsh_core::prelude::{Signal, global};
 
 use super::{
-    ApiConfigs, ApiVersion, ConnectionsSnapshot, Memory, NodeDelay, SiteTestResult, Traffic,
+    ApiConfigs, ApiVersion, ConnectionsSnapshot, IpInfo, Memory, NodeDelay, SiteTestResult, Traffic,
 };
 
 const NO_CORE: &str = "the core's API needs a native target: the web build has no socket to call";
@@ -35,6 +35,10 @@ pub async fn delay(_name: String, _provider: String) -> Result<u32, String> {
 }
 
 pub async fn delay_nodes(_group: String) -> Result<Vec<NodeDelay>, String> {
+    Err(NO_CORE.into())
+}
+
+pub async fn ip_info(_refresh: bool) -> Result<IpInfo, String> {
     Err(NO_CORE.into())
 }
 

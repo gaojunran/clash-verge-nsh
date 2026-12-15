@@ -2,7 +2,7 @@
 // cards — system and Clash on the left, Verge basic and advanced on the right — with
 // only controls the app can actually carry out.
 import { cleanup, signal, Text, View } from "nsh";
-import { Button, Dialog, Input, Select, Switch, type SelectItem } from "nsh/base";
+import { Button, Dialog, Input, Select, type SelectItem } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import settingsIcon from "../../assets/icons/nav/settings.svg";
@@ -16,6 +16,8 @@ import { Chip } from "../components/Chip";
 import { Icon } from "../components/Icon";
 import { SettingItem } from "../components/SettingItem";
 import { SettingList } from "../components/SettingList";
+import { ToggleSwitch } from "../components/ToggleSwitch";
+import { TunInstallDialog } from "../components/TunInstallDialog";
 import { HOTKEY_FUNCTIONS, formatHotkeys, hotkeysVersion, parseHotkeys } from "../hotkeys";
 import { language, languages, setLanguage } from "../i18n";
 import { memoryUsage, setMemoryUsage, setTrafficGraph, trafficGraph } from "../preferences";
@@ -85,26 +87,6 @@ function SettingSelect(props: {
           <Icon src={dropdown} size={16} class="ml-1.5 tint-muted-foreground" />
         </View>
       }
-    />
-  );
-}
-
-function SettingSwitch(props: {
-  testID: string;
-  label: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <Switch
-      testID={props.testID}
-      accessibilityLabel={props.label}
-      checked={props.checked}
-      disabled={props.disabled}
-      onChange={(event) => props.onChange(event.checked)}
-      trackClass="w-9 rounded-full bg-foreground/20 p-0.5 transition-colors checked:bg-primary"
-      thumbClass="size-4 rounded-full bg-white transition-transform checked:translate-x-4"
     />
   );
 }
@@ -241,12 +223,8 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
     tunBusy.set(true);
     systemError.set("");
     try {
-      const saved = parseObject(
-        await Native.patchVerge(JSON.stringify({ enable_tun_mode: checked })),
-      );
-      tunEnabled.set(
-        "enable_tun_mode" in saved ? saved.enable_tun_mode === true : checked,
-      );
+      await Native.enableTunMode(checked);
+      tunEnabled.set(checked);
     } catch (failure) {
       systemError.set(errorMessage(failure));
     }
@@ -370,7 +348,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
           />
         </SettingItem>
         <SettingItem label={t("settings.sections.system.fields.autoLaunch")}>
-          <SettingSwitch
+          <ToggleSwitch
             testID="setting-auto-launch"
             label={t("settings.sections.system.fields.autoLaunch")}
             checked={autoLaunch()}
@@ -388,7 +366,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
           label={t("settings.sections.system.fields.silentStart")}
           hint={t("settings.sections.system.tooltips.silentStart")}
         >
-          <SettingSwitch
+          <ToggleSwitch
             testID="setting-silent-start"
             label={t("settings.sections.system.fields.silentStart")}
             checked={silentStart()}
@@ -399,7 +377,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
       </SettingList>
       <SettingList title={t("shell.settings.network")}>
         <SettingItem label={t("settings.sections.system.toggles.systemProxy")}>
-          <SettingSwitch
+          <ToggleSwitch
             testID="setting-system-proxy"
             label={t("settings.sections.system.toggles.systemProxy")}
             checked={systemProxy()}
@@ -417,7 +395,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
           label={t("settings.modals.sysproxy.fields.proxyGuard")}
           hint={t("settings.modals.sysproxy.tooltips.proxyGuard")}
         >
-          <SettingSwitch
+          <ToggleSwitch
             testID="setting-proxy-guard"
             label={t("settings.modals.sysproxy.fields.proxyGuard")}
             checked={proxyGuard()}
@@ -447,7 +425,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
           hint={t("shell.settings.tun.hint")}
           testID="setting-tun-row"
         >
-          <SettingSwitch
+          <ToggleSwitch
             testID="setting-tun"
             label={t("shell.settings.tun.label")}
             checked={tunEnabled() && serviceReady()}
@@ -496,47 +474,15 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
           {serviceError()}
         </Text>
       </If>
-      <Dialog
-        testID="tun-install-dialog"
-        open={tunDialog()}
-        animation="fade"
-        accessibilityLabel={t("shell.settings.tun.needsServiceTitle")}
-        onOpenChange={(event) => {
-          if (!event.open) tunDialog.set(false);
+      <TunInstallDialog
+        open={() => tunDialog()}
+        busy={() => serviceBusy()}
+        onClose={() => tunDialog.set(false)}
+        onConfirm={() => {
+          tunDialog.set(false);
+          void runService(() => Native.installService());
         }}
-        backdropClass="bg-black/40"
-        class="m-auto w-[420px] gap-3 rounded-2xl bg-card p-5"
-      >
-        <Text class="text-lg font-medium text-card-foreground">
-          {t("shell.settings.tun.needsServiceTitle")}
-        </Text>
-        <Text class="text-sm text-muted-foreground">
-          {t("shell.settings.tun.needsServiceMessage")}
-        </Text>
-        <View class="flex-row justify-end gap-2">
-          <Button
-            testID="tun-install-cancel"
-            disabled={serviceBusy()}
-            onPress={() => tunDialog.set(false)}
-            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8 disabled:opacity-50"
-          >
-            <Text class="text-sm text-card-foreground">{t("shared.actions.cancel")}</Text>
-          </Button>
-          <Button
-            testID="tun-install-confirm"
-            disabled={serviceBusy()}
-            onPress={() => {
-              tunDialog.set(false);
-              void runService(() => Native.installService());
-            }}
-            class="h-8 flex-row items-center rounded-lg border border-primary bg-primary px-3 hover:bg-primary/90 active:bg-primary/80 disabled:opacity-50"
-          >
-            <Text class="text-sm font-medium text-primary-foreground">
-              {t("shell.settings.service.install")}
-            </Text>
-          </Button>
-        </View>
-      </Dialog>
+      />
     </Card>
   );
 }
@@ -828,7 +774,7 @@ function ClashConfigCard(props: { verge: Record<string, unknown> }) {
             />
           </SettingItem>
           <SettingItem label={t("settings.sections.clash.form.fields.allowLan")}>
-            <SettingSwitch
+            <ToggleSwitch
               testID="clash-allow-lan"
               label={t("settings.sections.clash.form.fields.allowLan")}
               checked={allowLan()}
@@ -837,7 +783,7 @@ function ClashConfigCard(props: { verge: Record<string, unknown> }) {
             />
           </SettingItem>
           <SettingItem label={t("settings.sections.clash.form.fields.ipv6")}>
-            <SettingSwitch
+            <ToggleSwitch
               testID="clash-ipv6"
               label={t("settings.sections.clash.form.fields.ipv6")}
               checked={ipv6()}
@@ -846,7 +792,7 @@ function ClashConfigCard(props: { verge: Record<string, unknown> }) {
             />
           </SettingItem>
           <SettingItem label={t("settings.sections.clash.form.fields.unifiedDelay")}>
-            <SettingSwitch
+            <ToggleSwitch
               testID="clash-unified-delay"
               label={t("settings.sections.clash.form.fields.unifiedDelay")}
               checked={unifiedDelay()}
@@ -858,7 +804,7 @@ function ClashConfigCard(props: { verge: Record<string, unknown> }) {
             label={t("settings.sections.clash.form.fields.dnsOverwrite")}
             hint={t("shell.settings.dns.hint")}
           >
-            <SettingSwitch
+            <ToggleSwitch
               testID="clash-dns-overwrite"
               label={t("settings.sections.clash.form.fields.dnsOverwrite")}
               checked={dnsEnabled()}
@@ -867,7 +813,7 @@ function ClashConfigCard(props: { verge: Record<string, unknown> }) {
             />
           </SettingItem>
           <SettingItem label={t("settings.sections.externalController.fields.enable")}>
-            <SettingSwitch
+            <ToggleSwitch
               testID="clash-external-controller"
               label={t("settings.sections.externalController.fields.enable")}
               checked={externalEnabled()}
@@ -960,7 +906,7 @@ function DisplayCard(props: { verge: Record<string, unknown> }) {
     >
       <SettingList title={t("shell.settings.display")}>
         <SettingItem label={t("shell.settings.memoryUsage")}>
-          <SettingSwitch
+          <ToggleSwitch
             testID="setting-memory"
             label={t("shell.settings.memoryUsage")}
             checked={memoryUsage()}
@@ -968,7 +914,7 @@ function DisplayCard(props: { verge: Record<string, unknown> }) {
           />
         </SettingItem>
         <SettingItem label={t("shell.settings.trafficGraph")}>
-          <SettingSwitch
+          <ToggleSwitch
             testID="setting-traffic-graph"
             label={t("shell.settings.trafficGraph")}
             checked={trafficGraph()}
@@ -1012,7 +958,7 @@ function DisplayCard(props: { verge: Record<string, unknown> }) {
           <Text class="text-sm text-card-foreground">
             {t("settings.modals.hotkey.toggles.enableGlobal")}
           </Text>
-          <SettingSwitch
+          <ToggleSwitch
             testID="hotkey-enable-global"
             label={t("settings.modals.hotkey.toggles.enableGlobal")}
             checked={hotkeyEnabled()}

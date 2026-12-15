@@ -64,7 +64,10 @@ export function RoutePage(props: { route: () => Route; onNavigate: (id: RouteId)
               <Scroll class="flex-1 bg-background">
                 <View class="gap-3 px-2.5 py-2.5">
                   <If when={id() === "home"}>
-                    <HomePage onOpenProfiles={() => props.onNavigate("profiles")} />
+                    <HomePage
+                      onOpenProfiles={() => props.onNavigate("profiles")}
+                      onOpenSettings={() => props.onNavigate("settings")}
+                    />
                   </If>
 
                   <If when={id() === "settings"}>

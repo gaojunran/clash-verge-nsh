@@ -7,9 +7,9 @@ import error from "../../assets/icons/ui/error.svg";
 import retry from "../../assets/icons/ui/retry.svg";
 import { Icon } from "./Icon";
 
-export function ErrorState(props: { title: string; message: string; onRetry?: () => void }) {
+export function ErrorState(props: { title: string; message: string; testID?: string; onRetry?: () => void }) {
   return (
-    <View class="items-center gap-2 rounded-lg bg-destructive/10 p-4">
+    <View testID={props.testID} class="items-center gap-2 rounded-lg bg-destructive/10 p-4">
       <Icon src={error} size={48} class="tint-destructive" />
       <Text class="text-base font-medium text-foreground">{props.title}</Text>
       <Text class="text-center text-sm text-muted-foreground" style={{ numberOfLines: 3 }}>
