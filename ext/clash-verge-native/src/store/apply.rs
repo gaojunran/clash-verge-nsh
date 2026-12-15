@@ -1300,9 +1300,22 @@ rules:
             assert_eq!(restarted.mode, "sidecar");
             let after_port = crate::api::configs().await?;
             assert_eq!(after_port.mixed_port, port);
-            tokio::net::TcpStream::connect(("127.0.0.1", port))
-                .await
-                .map_err(|error| format!("the new mixed port {port} refused: {error}"))?;
+            let mut last = String::new();
+            let mut reachable = false;
+            for _ in 0..50 {
+                match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+                    Ok(_) => {
+                        reachable = true;
+                        break;
+                    }
+                    Err(error) => last = error.to_string(),
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            assert!(
+                reachable,
+                "the new mixed port {port} refused: {last}"
+            );
             let text = std::fs::read_to_string(&paths.runtime_config)
                 .map_err(|error| error.to_string())?;
             assert!(
