@@ -59,7 +59,8 @@ jobs:
           $bin = 'C:\cvtestbin'
           $out = 'C:\cvtestout'
           New-Item -ItemType Directory -Force -Path $bin, $out | Out-Null
-          $test = Get-ChildItem 'target/debug/deps' -Filter 'clash_verge_native-*.exe' |
+          $target = (cargo metadata --manifest-path ext/clash-verge-native/Cargo.toml --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+          $test = Get-ChildItem $target -Recurse -Filter 'clash_verge_native-*.exe' |
             Where-Object { $_.Name -notlike '*.d' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $test) { throw 'no test binary' }
           Copy-Item $test.FullName (Join-Path $bin 'clash-verge-native-tests.exe') -Force
