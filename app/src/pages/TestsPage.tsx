@@ -17,19 +17,7 @@ import { FieldSelect } from "../components/FieldSelect";
 import { Icon } from "../components/Icon";
 import { PageHeader } from "../components/PageHeader";
 import { delayOf, delayTone, type ProxyView } from "../proxy-view";
-
-interface TestItem {
-  uid: string;
-  name: string;
-  url: string;
-}
-
-interface SiteResult {
-  url: string;
-  status: number;
-  delayMs: number;
-  error: string;
-}
+import { readTestList, type SiteResult, type TestItem } from "../test-sites";
 
 interface NodeOutcome {
   delay: number;
@@ -45,34 +33,6 @@ interface NodeRow {
   delay: number;
   error: string;
   testing: boolean;
-}
-
-/** The four sites upstream's test card offers on a first launch (`test-card.tsx:53`). */
-const DEFAULT_TEST_LIST: TestItem[] = [
-  { uid: "apple", name: "Apple", url: "https://www.apple.com" },
-  { uid: "github", name: "GitHub", url: "https://www.github.com" },
-  { uid: "google", name: "Google", url: "https://www.google.com" },
-  { uid: "youtube", name: "YouTube", url: "https://www.youtube.com" },
-];
-
-function readTestList(): TestItem[] {
-  try {
-    const raw = (JSON.parse(Native.verge()) as {
-      test_list?: Array<{ uid?: string; name?: string; url?: string }>;
-    }).test_list;
-    if (!Array.isArray(raw)) return DEFAULT_TEST_LIST;
-    return raw.flatMap((item, index) => {
-      const url = typeof item.url === "string" ? item.url.trim() : "";
-      if (!url) return [];
-      return [{
-        uid: item.uid ?? `test-${index}`,
-        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : url,
-        url,
-      }];
-    });
-  } catch {
-    return DEFAULT_TEST_LIST;
-  }
 }
 
 function errorMessage(error: unknown): string {

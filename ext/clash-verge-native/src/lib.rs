@@ -103,6 +103,18 @@ impl Native {
         system::enable_auto_launch(enabled).await
     }
 
+    /// Turns TUN mode on or off, including the privileged service check, the
+    /// rendered config and the sidecar/service core transition.
+    pub async fn enable_tun_mode(enabled: bool) -> Result<(), String> {
+        system::enable_tun_mode(enabled).await
+    }
+
+    /// The operating system, kernel, architecture, memory use and boot uptime,
+    /// read from `/etc/os-release` and `/proc`; empty on the web target.
+    pub fn system_info() -> system::SystemInfo {
+        system::system_info()
+    }
+
     /// The privileged service's install state: `notInstalled`, `installed` or
     /// `versionMismatch`, with the version and protocol it answered with.
     pub async fn service_status() -> service::ServiceStatus {
@@ -281,6 +293,12 @@ impl Native {
         content: String,
     ) -> Result<render::ProfileFileSaved, String> {
         store::save_profile_file(uid, content).await
+    }
+
+    /// The public IP and its attribution, looked up through the core's mixed
+    /// port; cached for five minutes unless `refresh` is true.
+    pub async fn ip_info(refresh: bool) -> Result<api::IpInfo, String> {
+        api::ip_info(refresh).await
     }
 
     /// `GET /version`: the version of the core the app runs, which is what the home

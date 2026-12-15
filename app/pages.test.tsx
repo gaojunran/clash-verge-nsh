@@ -79,6 +79,29 @@ function modules(overrides: Record<string, unknown>): OpenOptions["modules"] {
       "Native.corePath": "/opt/verge-mihomo",
       "Native.coreVersion": async () => "",
       "Native.serviceStatus": async () => ({ state: "notInstalled", version: "", protocol: "", detail: "" }),
+      "Native.enableTunMode": async () => {},
+      "Native.systemInfo": {
+        os: "Ubuntu 24.04 LTS",
+        kernel: "6.8.0-generic",
+        arch: "x86_64",
+        memoryUsed: 4294967296,
+        memoryTotal: 17179869184,
+        uptime: 90061,
+      },
+      "Native.ipInfo": async () => ({
+        ip: "203.0.113.7",
+        countryCode: "JP",
+        country: "Japan",
+        region: "Tokyo",
+        city: "Tokyo",
+        organization: "Example ISP",
+        asn: 64500,
+        asnOrganization: "Example Org",
+        longitude: 139.69,
+        latitude: 35.68,
+        timezone: "Asia/Tokyo",
+        lastFetchTs: 1797240000000,
+      }),
       ...overrides,
     },
   };
@@ -1737,9 +1760,8 @@ test("the TUN switch asks for the service when it is not installed and toggles o
         calls.push("install");
         status = { state: "installed", version: "0.1.0", protocol: "2.6", detail: "" };
       },
-      "Native.patchVerge": async (patch: string) => {
-        patches.push(patch);
-        return JSON.stringify({ ...JSON.parse(patch), start_page: "/" });
+      "Native.enableTunMode": async (enabled: boolean) => {
+        patches.push(JSON.stringify({ enable_tun_mode: enabled }));
       },
     }),
   });
@@ -1771,7 +1793,7 @@ test("a failed TUN switch shows the error and leaves the switch off", async () =
         protocol: "2.6",
         detail: "",
       }),
-      "Native.patchVerge": async () => {
+      "Native.enableTunMode": async () => {
         throw new Error("the privileged service did not answer");
       },
     }),
@@ -1807,10 +1829,256 @@ test("a service-mode core is shown as service mode in the home card and settings
     }),
   });
 
-  await app.waitFor("id:core-panel");
+  await app.waitFor("id:clash-info");
   expect(app.texts()).toContain("Service mode");
   await app.press("id:route-settings");
   await app.waitFor("id:setting-core-mode");
   expect(app.texts()).toContain("Service mode");
   expect(app.accessibility("id:setting-tun")?.checked).toBe("true");
+});
+
+test("the home network card toggles the system proxy and asks for the service before TUN", async () => {
+  let status = { state: "notInstalled", version: "", protocol: "", detail: "" };
+  const calls: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({
+        start_page: "/",
+        enable_system_proxy: false,
+        enable_tun_mode: false,
+      }),
+      "Native.serviceStatus": async () => status,
+      "Native.installService": async () => {
+        calls.push("install");
+        status = { state: "installed", version: "0.1.0", protocol: "2.6", detail: "" };
+      },
+      "Native.enableSystemProxy": async (enabled: boolean) => {
+        calls.push(`proxy:${enabled}`);
+      },
+      "Native.enableTunMode": async (enabled: boolean) => {
+        calls.push(`tun:${enabled}`);
+      },
+      "Native.coreStatus": {
+        mode: "sidecar",
+        pid: 123,
+        since: 1797240000,
+        version: "v1.19.35",
+        lastError: "",
+      },
+      "Native.appInfo": {
+        dataDir: "/tmp/home",
+        profilesDir: "/tmp/home/profiles",
+        logsDir: "/tmp/home/logs",
+        runtimeConfig: "/tmp/home/clash-verge.yaml",
+        mixedPort: 7890,
+        externalController: "127.0.0.1:9097",
+        secret: "",
+        clashCore: "verge-mihomo",
+        logLevel: "info",
+      },
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () => JSON.stringify(VIEW),
+    }),
+  });
+
+  await app.waitFor("id:home-network");
+  await app.waitFor("text:TUN Mode Service Required");
+  expect(app.texts()).toContain("Sidecar");
+  expect(app.texts()).toContain("7890");
+
+  await app.press("id:home-system-proxy");
+  await app.waitUntil(() => calls.includes("proxy:true"));
+  expect(app.accessibility("id:home-system-proxy")?.checked).toBe("true");
+
+  await app.press("id:home-tun");
+  await app.waitFor("id:home-tun-install-dialog");
+  expect(calls).toEqual(["proxy:true"]);
+  await app.press("id:home-tun-install-confirm");
+  await app.waitUntil(() => calls.includes("install"));
+  await app.waitUntil(() => !app.texts().includes("TUN Mode Service Required"));
+
+  await app.press("id:home-tun");
+  await app.waitUntil(() => calls.includes("tun:true"));
+  expect(app.accessibility("id:home-tun")?.checked).toBe("true");
+  await app.press("id:home-tun");
+  await app.waitUntil(() => calls.includes("tun:false"));
+  expect(app.accessibility("id:home-tun")?.checked).toBe("false");
+  expect(calls).toEqual(["proxy:true", "install", "tun:true", "tun:false"]);
+});
+
+test("the IP info card hides the address, refreshes through ipInfo, and retries a failure", async () => {
+  const calls: boolean[] = [];
+  let attempts = 0;
+  const sample = {
+    ip: "203.0.113.7",
+    countryCode: "JP",
+    country: "Japan",
+    region: "Tokyo",
+    city: "Shibuya",
+    organization: "Example ISP",
+    asn: 64500,
+    asnOrganization: "Example Org",
+    longitude: 139.69,
+    latitude: 35.68,
+    timezone: "Asia/Tokyo",
+    lastFetchTs: 1797240000000,
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () => JSON.stringify(VIEW),
+      "Native.ipInfo": async (refresh: boolean) => {
+        calls.push(refresh);
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error("all IP check services failed: api.ip.sb: timed out");
+        }
+        return sample;
+      },
+    }),
+  });
+
+  await app.waitFor("id:ip-info-error");
+  expect(app.texts()).toContain("Failed to get IP info");
+  expect(app.texts()).toContain("all IP check services failed: api.ip.sb: timed out");
+  expect(calls).toEqual([false]);
+
+  await app.press("text:Retry");
+  await app.waitFor("id:ip-info-address");
+  expect(calls).toEqual([false, true]);
+  expect(app.texts()).toContain("Japan");
+  expect(app.texts()).toContain("JP");
+  expect(app.texts()).toContain("AS64500");
+  expect(app.texts()).toContain("Example ISP");
+  expect(app.texts()).toContain("Shibuya, Tokyo");
+  expect(app.texts()).toContain("Asia/Tokyo");
+  expect(app.texts()).not.toContain("203.0.113.7");
+
+  await app.press("id:ip-info-toggle");
+  await app.waitFor("text:203.0.113.7");
+
+  await app.press("id:ip-info-refresh");
+  await app.waitUntil(() => calls.length === 3);
+  expect(calls).toEqual([false, true, true]);
+});
+
+test("the system info card shows the native machine facts and opens settings", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.systemInfo": {
+        os: "Ubuntu 24.04 LTS",
+        kernel: "6.8.0-generic",
+        arch: "x86_64",
+        memoryUsed: 4294967296,
+        memoryTotal: 17179869184,
+        uptime: 90061,
+      },
+    }),
+  });
+
+  await app.waitFor("id:system-info");
+  expect(app.texts()).toContain("Ubuntu 24.04 LTS");
+  expect(app.texts()).toContain("6.8.0-generic");
+  expect(app.texts()).toContain("x86_64");
+  expect(app.texts()).toContain("4.0 GB / 16.0 GB (25%)");
+  expect(app.texts()).toContain("1d 01:01:01");
+
+  await app.press("id:system-info-settings");
+  await app.waitFor("id:settings-system");
+});
+
+test("the clash-info card carries the core actions and download entry", async () => {
+  const calls: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.coreStatus": {
+        mode: "sidecar",
+        pid: 42,
+        since: 1797240000,
+        version: "v1.19.35",
+        lastError: "",
+      },
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () => JSON.stringify(VIEW),
+      "Native.coreStart": async () => {
+        calls.push("start");
+      },
+      "Native.coreStop": async () => {
+        calls.push("stop");
+      },
+      "Native.coreRestart": async () => {
+        calls.push("restart");
+      },
+      "Native.coreDownload": async () => {
+        calls.push("download");
+        return "v1.19.40";
+      },
+    }),
+  });
+
+  await app.waitFor("id:clash-info");
+  await app.waitFor("text:v1.19.35");
+  expect(app.texts()).toContain("Running");
+  expect(app.texts()).toContain("7890");
+  expect(app.texts()).toContain("info");
+  expect(app.enabled("id:core-start")).toBe(false);
+  expect(app.enabled("id:core-stop")).toBe(true);
+  expect(app.enabled("id:core-restart")).toBe(true);
+
+  await app.press("id:core-restart");
+  await app.waitUntil(() => calls.includes("restart"));
+  await app.press("id:core-stop");
+  await app.waitUntil(() => calls.includes("stop"));
+  await app.press("id:core-download");
+  await app.waitUntil(() => calls.includes("download"));
+  expect(calls).toEqual(["restart", "stop", "download"]);
+});
+
+test("the home test card tests one website and all websites through testDelay", async () => {
+  const tested: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () => JSON.stringify(VIEW),
+      "Native.testDelay": async (url: string) => {
+        tested.push(url);
+        return {
+          url,
+          status: 200,
+          delayMs: url.endsWith("apple.com") ? 120 : 240,
+          error: "",
+        };
+      },
+    }),
+  });
+
+  await app.waitFor("id:home-tests");
+  expect(app.texts()).toContain("Website Tests");
+  expect(app.texts()).toContain("Apple");
+  expect(app.texts()).toContain("GitHub");
+  expect(app.texts()).toContain("Google");
+  expect(app.texts()).toContain("YouTube");
+
+  await app.press("id:home-test-apple");
+  await app.waitUntil(() => app.texts().includes("200 · 120 ms"));
+  expect(tested).toEqual(["https://www.apple.com"]);
+
+  await app.press("id:home-tests-all");
+  await app.waitUntil(() => tested.length === 5);
+  expect(tested.slice(1)).toEqual([
+    "https://www.apple.com",
+    "https://www.github.com",
+    "https://www.google.com",
+    "https://www.youtube.com",
+  ]);
+  await app.waitUntil(() => app.texts().includes("200 · 240 ms"));
 });

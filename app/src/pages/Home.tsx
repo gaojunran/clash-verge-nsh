@@ -10,16 +10,19 @@ import { Native } from "clash-verge-native";
 import { type ProxyGroup, type ProxyView } from "../proxy-view";
 import { ClashInfoCard } from "./ClashInfoCard";
 import { ClashModeCard } from "./ClashModeCard";
-import { CorePanel } from "./CorePanel";
 import { CurrentProxyCard } from "./CurrentProxyCard";
 import { HomeProfileCard } from "./HomeProfileCard";
+import { IpInfoCard } from "./IpInfoCard";
+import { NetworkCard } from "./NetworkCard";
+import { SystemInfoCard } from "./SystemInfoCard";
+import { TestCard } from "./TestCard";
 import { TrafficStatsCard } from "./TrafficStatsCard";
 
 type Version = Awaited<ReturnType<typeof Native.mihomoVersion>>;
 type Configs = Awaited<ReturnType<typeof Native.mihomoConfigs>>;
 type Status = ReturnType<typeof Native.coreStatus>;
 
-export function HomePage(props: { onOpenProfiles: () => void }) {
+export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: () => void }) {
   const version = signal<Version | null>(null);
   const configs = signal<Configs | null>(null);
   const view = signal<ProxyView | null>(null);
@@ -59,18 +62,6 @@ export function HomePage(props: { onOpenProfiles: () => void }) {
       // The core applies this without a restart; re-reading is what makes the card
       // show what it did rather than what was asked for.
       await Native.mihomoPatchConfig(JSON.stringify({ mode }));
-      await load();
-    } catch (error) {
-      failure.set(error instanceof Error ? error.message : String(error));
-    } finally {
-      busy.set(false);
-    }
-  };
-
-  const restart = async () => {
-    busy.set(true);
-    try {
-      await Native.coreRestart();
       await load();
     } catch (error) {
       failure.set(error instanceof Error ? error.message : String(error));
@@ -136,7 +127,7 @@ export function HomePage(props: { onOpenProfiles: () => void }) {
       </View>
 
       <View class="col-span-6">
-        <CorePanel />
+        <NetworkCard />
       </View>
       <View class="col-span-6">
         <ClashModeCard mode={mode()} busy={busy()} onSwitch={(next) => void switchMode(next)} />
@@ -147,15 +138,23 @@ export function HomePage(props: { onOpenProfiles: () => void }) {
       </View>
 
       <View class="col-span-6">
+        <TestCard />
+      </View>
+      <View class="col-span-6">
+        <IpInfoCard />
+      </View>
+
+      <View class="col-span-6">
         <ClashInfoCard
           version={version()}
           configs={configs()}
           status={status()}
           failure={failure()}
-          busy={busy()}
-          onRestart={() => void restart()}
-          onRetry={() => void load()}
+          onReload={() => void load()}
         />
+      </View>
+      <View class="col-span-6">
+        <SystemInfoCard onOpenSettings={props.onOpenSettings} />
       </View>
     </View>
   );

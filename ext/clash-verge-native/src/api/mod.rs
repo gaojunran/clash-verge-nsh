@@ -118,6 +118,27 @@ pub struct NodeDelay {
     pub error: String,
 }
 
+/// The public IP and its attribution, as upstream's `IpInfo` (`api.ts:47-60`)
+/// plus the timestamp of the successful fetch. Every field is left empty/zero
+/// when the source did not report it; the page draws those as `N/A`.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, JsObject)]
+#[serde(rename_all = "camelCase")]
+pub struct IpInfo {
+    pub ip: String,
+    pub country_code: String,
+    pub country: String,
+    pub region: String,
+    pub city: String,
+    pub organization: String,
+    pub asn: u32,
+    pub asn_organization: String,
+    pub longitude: f64,
+    pub latitude: f64,
+    pub timezone: String,
+    /// Unix milliseconds when the source answered.
+    pub last_fetch_ts: u64,
+}
+
 /// The outcome of one website connectivity test through the core's mixed port.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, JsObject)]
 #[serde(rename_all = "camelCase")]
@@ -134,6 +155,8 @@ pub struct SiteTestResult {
 #[cfg(not(target_arch = "wasm32"))]
 mod endpoints;
 #[cfg(not(target_arch = "wasm32"))]
+mod ip;
+#[cfg(not(target_arch = "wasm32"))]
 mod streams;
 #[cfg(not(target_arch = "wasm32"))]
 mod test;
@@ -148,11 +171,14 @@ pub use endpoints::{
     select, version,
 };
 #[cfg(not(target_arch = "wasm32"))]
+pub use ip::ip_info;
+#[cfg(not(target_arch = "wasm32"))]
 pub use streams::{connections, connections_count, memory, traffic};
 #[cfg(not(target_arch = "wasm32"))]
 pub use test::{delay_nodes, test_delay};
 #[cfg(target_arch = "wasm32")]
 pub use web::{
     close_all_connections, close_connection, configs, connections, connections_count, delay,
-    delay_nodes, memory, patch_config, proxy_view, rules, select, test_delay, traffic, version,
+    delay_nodes, ip_info, memory, patch_config, proxy_view, rules, select, test_delay, traffic,
+    version,
 };
