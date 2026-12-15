@@ -137,6 +137,10 @@ applyTheme(); // setTheme(themeForPlatform()) then setColorScheme(themeMode())
 - 页面内部卡片、页面头 58px、控件高度/圆角/状态和设置行仍为旧样式，留给 B2–B4；B1 完成后侧栏相邻区域使用新 token，页面头与页面卡片的密度差异会在 B3 收敛。
 - 折叠侧栏在 macOS 上把宽度设为 120px 以避开交通灯按钮；折叠状态未作为本批截图验收项。
 
-## 8. CI 三平台截图结果
+## 8. 三平台截图结果
 
-待本轮分支推送后由 `Native design screenshots` workflow 产出；结果与 artifact 路径回填在本节。
+- 运行记录：`Native design screenshots` workflow run [49604591413](https://github.com/gaojunran/clash-verge-nsh/actions/runs/49604591413)（macOS arm64 与 Windows 两个 job 均 success）；artifact：`native-design-macos`、`native-design-windows`；本地副本：`.tmp/shots/ci-macos/{macos-light,macos-dark}.png`、`.tmp/shots/ci-windows/{windows-light,windows-dark}.png`。
+- macOS（`macos-latest` 真机 runner）：窗口 1024×674，红黄绿按钮位于左侧且与侧栏 Logo 不重叠（base `TitleBar` 自动左 inset）；侧栏透明叠加 `NSVisualEffectView` sidebar 材质，亮/暗下均可见侧栏材质与内容区实色的层次；`system-ui` 落到 SF Pro 字体；暗色由应用内侧栏主题按钮切换得到（脚本确认 `verge.yaml` 的 `theme_mode: dark` 已写入）。
+- Windows（`windows-latest` runner）：窗口按钮在右侧正确位置、不与页面操作图标重叠；`system-ui` 落到 Segoe UI；亮/暗配色、侧栏宽度 212/圆角 4 与内容 90% 叠加正确。
+- Windows 材质验收限制：`windows-latest` 是 Windows Server runner，不含 Windows 11 22H2 的 Mica（`DWMWA_SYSTEMBACKDROP_TYPE` 被系统忽略）；CI 截图证明的是无 Mica 时的 70%/90% 实色分层降级，标题栏/按钮/字体/亮暗配色已验收；**Windows 11 Mica 本体尚未在 Win11 真机上验收**（代码已按 NSH `backdrop: "window"` 接入），列为唯一未验收项。
+- macOS 冷启动实色→材质闪烁未录屏验证（CI 只截了稳定帧）；按 §3 的 NSH 首帧 op 顺序与 Linux 冷启动连拍推断窗口在首次显示前已应用 `backdrop`，但 mac 真机冷启动录屏留待后续真机校准。

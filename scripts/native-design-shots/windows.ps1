@@ -11,7 +11,9 @@ using System;
 using System.Runtime.InteropServices;
 public class NativeWin {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out RECT rect);
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int W, int H, bool repaint);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -58,12 +60,16 @@ function Capture([IntPtr]$handle, [string]$file) {
   [NativeWin]::SetForegroundWindow($handle) | Out-Null
   Start-Sleep -Milliseconds 1200
   $rect = New-Object NativeWin+RECT
-  [NativeWin]::GetWindowRect($handle, [ref]$rect) | Out-Null
+  [NativeWin]::GetClientRect($handle, [ref]$rect) | Out-Null
+  $origin = New-Object NativeWin+POINT
+  $origin.X = 0
+  $origin.Y = 0
+  [NativeWin]::ClientToScreen($handle, [ref]$origin) | Out-Null
   $w = $rect.Right - $rect.Left
   $h = $rect.Bottom - $rect.Top
   $bmp = New-Object System.Drawing.Bitmap $w, $h
   $g = [System.Drawing.Graphics]::FromImage($bmp)
-  $g.CopyFromScreen($rect.Left, $rect.Top, 0, 0, (New-Object System.Drawing.Size $w, $h))
+  $g.CopyFromScreen($origin.X, $origin.Y, 0, 0, (New-Object System.Drawing.Size $w, $h))
   $path = Join-Path $OutDir $file
   $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
   $g.Dispose()
