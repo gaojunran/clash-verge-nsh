@@ -156,7 +156,9 @@ B0–B4 的完整实现记录见本文 §11 与 `docs/native-design-plan.md`。
 
 ## 9. 三平台截图结果
 
-- macOS / Windows：见任务报告与下方 CI 回填（运行记录待推送后回填）。
+- macOS / Windows：运行 `Native design screenshots` workflow [49630755604](https://github.com/gaojunran/clash-verge-nsh/actions/runs/49630755604)（提交 `3bc9cf1`，`macos-latest` 与 `windows-latest` 两个 job 均 success），artifact `native-design-macos` / `native-design-windows`；本地副本 `.tmp/shots/ci-macos/{macos-light,macos-dark}.png`（1024×677）、`.tmp/shots/ci-windows/{windows-light,windows-dark}.png`（984×671 客户区）。
+  - macOS：侧栏行图标 + 标签左对齐（18px 图标 / SF Pro），红黄绿按钮位于左上且与侧栏 Logo/折叠按钮不重叠；亮/暗下侧栏透明叠加 sidebar `NSVisualEffectView` 材质、内容列实色，侧栏材质层次可见。
+  - Windows：侧栏行左对齐、`system-ui` 落到 Segoe UI，caption 按钮位于右上并与页面操作图标错开；亮/暗配色与 70%/90% 叠加降级正确（Windows Server runner 无 Win11 Mica，见 §6）。
 - Linux：本机实际截图（§8），暗色由应用内点击主题按钮切换；无桌面环境因此使用 `scripts/native-shot.sh` 的 Xvfb/GTK 宿主链路。
 - Windows 材质验收限制同 §6：Windows runner 为 Windows Server，不含 Win11 Mica，CI 证明的是 70%/90% 实色降级；**Windows 11 Mica 本体未在真机验收**。
 - macOS 冷启动录屏未在真机采集；Linux 冷启动连拍与 NSH 首帧 `setTheme`/backdrop op 顺序共同验证无中间帧（见 §11 B1 记录）。
