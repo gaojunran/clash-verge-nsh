@@ -44,7 +44,7 @@ required-features = ["server"]
 
 [features]
 default = []
-# The privileged helper binary (Linux): install/uninstall CLI and the IPC server.
+# The privileged helper binary (Linux/macOS/Windows): install/uninstall CLI and the IPC server.
 # Kept out of the default build so the app and the web target never link it.
 server = ["kode-bridge/server", "tokio/fs", "tokio/signal", "tokio/rt-multi-thread"]
 
@@ -142,8 +142,22 @@ ts-rs = { version = "12", features = ["serde-json-impl"] }
 tristr = { git = "https://github.com/Tunglies/tristr", rev = "d849e5cff47a570849c2e1bada0a2b6481cf3378", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-# The forked mihomo transport reads ERROR_PIPE_BUSY while retrying a named pipe.
-windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
+# Named pipes, owner-token DACLs, UAC elevation and SCM service registration.
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Pipes",
+  "Win32_System_Registry",
+  "Win32_System_Services",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+# The privileged service binary implements the Windows Service Control dispatcher.
+windows-service = "0.8"
 
 [dev-dependencies]
 tempfile = "3"

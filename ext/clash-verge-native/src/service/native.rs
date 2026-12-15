@@ -36,12 +36,14 @@ const LIFECYCLE_TIMEOUT: Duration = Duration::from_secs(30);
 const SERVICE_BINARY_ENV: &str = "CLASH_VERGE_NSH_SERVICE_BIN";
 
 fn client(paths: &ServicePaths) -> Result<IpcHttpClient, String> {
+    #[cfg(not(windows))]
     if !paths.socket_path.exists() {
         return Err(format!(
             "the service socket {} does not exist",
             paths.socket_path.display()
         ));
     }
+    let _ = paths;
     IpcHttpClient::with_config(
         &paths.socket_path,
         ClientConfig {
@@ -165,21 +167,38 @@ where
 }
 
 pub fn owner_credentials(home: &Path) -> Result<OwnerCredentials, String> {
-    let root = std::fs::canonicalize(home).map_err(|error| {
-        format!(
-            "app data directory {} is unavailable: {error}",
-            home.display()
-        )
-    })?;
     #[cfg(unix)]
-    let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
-    #[cfg(not(unix))]
-    let (uid, gid) = (0, 0);
-    Ok(OwnerCredentials {
-        identity: OwnerIdentity::Unix { uid, gid },
-        app_data_dir: root.to_string_lossy().into_owned(),
-        token: None,
-    })
+    {
+        let root = std::fs::canonicalize(home).map_err(|error| {
+            format!(
+                "app data directory {} is unavailable: {error}",
+                home.display()
+            )
+        })?;
+        let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+        Ok(OwnerCredentials {
+            identity: OwnerIdentity::Unix { uid, gid },
+            app_data_dir: root.to_string_lossy().into_owned(),
+            token: None,
+        })
+    }
+    #[cfg(windows)]
+    {
+        let root = super::windows::canonical_path(home)
+            .map_err(|error| format!("app data directory {} is unavailable: {error}", home.display()))?;
+        let sid = super::windows::current_sid()?;
+        let token = super::windows::load_or_create_token(&root, &sid)?;
+        Ok(OwnerCredentials {
+            identity: OwnerIdentity::Windows { sid },
+            app_data_dir: root.to_string_lossy().into_owned(),
+            token: Some(token),
+        })
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = home;
+        Err("service owner credentials are not supported on this platform".into())
+    }
 }
 
 fn new_session_token() -> String {
@@ -381,23 +400,24 @@ fn local_service_binary() -> Result<PathBuf, String> {
             path.display()
         ));
     }
+    let binary_name = if cfg!(windows) {
+        format!("{}.exe", super::paths::SERVICE_SLUG)
+    } else {
+        super::paths::SERVICE_SLUG.to_owned()
+    };
     let mut candidates = Vec::new();
     if let Ok(current) = std::env::current_exe()
         && let Some(directory) = current.parent()
     {
-        candidates.push(directory.join(super::paths::SERVICE_SLUG));
+        candidates.push(directory.join(&binary_name));
+        // macOS apps may keep helper binaries under Contents/Resources.
+        if let Some(contents) = directory.parent() {
+            candidates.push(contents.join("Resources").join(&binary_name));
+        }
     }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    candidates.push(
-        manifest
-            .join("target/release")
-            .join(super::paths::SERVICE_SLUG),
-    );
-    candidates.push(
-        manifest
-            .join("target/debug")
-            .join(super::paths::SERVICE_SLUG),
-    );
+    candidates.push(manifest.join("target/release").join(&binary_name));
+    candidates.push(manifest.join("target/debug").join(&binary_name));
     candidates
         .into_iter()
         .find(|candidate| candidate.is_file())
@@ -411,16 +431,53 @@ fn local_service_binary() -> Result<PathBuf, String> {
         })
 }
 
-/// Runs the service CLI elevated, trying `pkexec` first and falling back to `sudo`
-/// when polkit is unavailable (the upstream `elevate` rule). The UI never collects a
-/// password; without a desktop polkit agent or terminal, the error names the command
-/// to run in a terminal.
+#[cfg(target_os = "macos")]
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+#[cfg(windows)]
+fn windows_quote(value: &str) -> String {
+    let mut result = String::from("\"");
+    let mut slashes = 0;
+    for c in value.chars() {
+        if c == '\\' {
+            slashes += 1;
+            continue;
+        }
+        result.extend(std::iter::repeat('\\').take(if c == '"' { slashes * 2 + 1 } else { slashes }));
+        slashes = 0;
+        result.push(c);
+    }
+    result.extend(std::iter::repeat('\\').take(slashes * 2));
+    result.push('"');
+    result
+}
+
+/// Runs the service CLI elevated without collecting a password in the UI.
 fn run_elevated(binary: &Path, arguments: &[String]) -> Result<(), String> {
-    #[cfg(unix)]
-    let euid = unsafe { libc::geteuid() };
-    #[cfg(not(unix))]
-    let euid = 0;
-    if euid == 0 {
+    #[cfg(target_os = "linux")]
+    {
+        run_elevated_linux(binary, arguments)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        run_elevated_macos(binary, arguments)
+    }
+    #[cfg(windows)]
+    {
+        run_elevated_windows(binary, arguments)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = (binary, arguments);
+        Err("elevation is not supported on this platform".into())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn run_elevated_linux(binary: &Path, arguments: &[String]) -> Result<(), String> {
+    if unsafe { libc::geteuid() } == 0 {
         let status = Command::new(binary)
             .args(arguments)
             .status()
@@ -434,15 +491,11 @@ fn run_elevated(binary: &Path, arguments: &[String]) -> Result<(), String> {
 
     // Try polkit first, then fall back to sudo whenever pkexec cannot complete
     // (missing, no agent, prompt dismissed or no terminal in headless sessions).
-    // A detached session keeps pkexec from blocking on a text prompt when the
-    // app itself was launched from a terminal; a desktop polkit agent still
-    // authenticates over D-Bus.
     let mut pkexec = Command::new("pkexec");
     pkexec
         .arg(binary)
         .args(arguments)
         .stdin(std::process::Stdio::null());
-    #[cfg(unix)]
     unsafe {
         use std::os::unix::process::CommandExt as _;
         pkexec.pre_exec(|| {
@@ -474,6 +527,126 @@ fn run_elevated(binary: &Path, arguments: &[String]) -> Result<(), String> {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn run_elevated_macos(binary: &Path, arguments: &[String]) -> Result<(), String> {
+    if unsafe { libc::geteuid() } == 0 {
+        let status = Command::new(binary)
+            .args(arguments)
+            .status()
+            .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{} failed with {status}", binary.display()))
+        };
+    }
+    let mut shell = format!("cd /; {}", shell_quote(&binary.to_string_lossy()));
+    for argument in arguments {
+        shell.push(' ');
+        shell.push_str(&shell_quote(argument));
+    }
+    let script = "on run argv\ndo shell script (item 1 of argv) with administrator privileges with prompt (item 2 of argv)\nend run";
+    let status = Command::new("osascript")
+        .args([
+            "-e",
+            script,
+            &shell,
+            "Clash Verge needs administrator privileges to manage its privileged service",
+        ])
+        .status()
+        .map_err(|error| format!("could not start osascript: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "administrator authorization was not granted ({status})"
+        ))
+    }
+}
+
+#[cfg(windows)]
+fn run_elevated_windows(binary: &Path, arguments: &[String]) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        System::{
+            Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx},
+            Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject},
+        },
+        UI::{
+            Shell::{
+                SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+                ShellExecuteExW,
+            },
+            WindowsAndMessaging::SW_HIDE,
+        },
+    };
+    if super::windows::is_elevated() {
+        let status = Command::new(binary)
+            .args(arguments)
+            .status()
+            .map_err(|error| format!("could not run {}: {error}", binary.display()))?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{} failed with {status}", binary.display()))
+        };
+    }
+    let command_line = arguments
+        .iter()
+        .map(|argument| windows_quote(argument))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let wide = |value: &std::ffi::OsStr| {
+        value.encode_wide().chain([0]).collect::<Vec<u16>>()
+    };
+    let verb = wide(std::ffi::OsStr::new("runas"));
+    let file = wide(binary.as_os_str());
+    let parameters = wide(std::ffi::OsStr::new(&command_line));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: verb.as_ptr(),
+        lpFile: file.as_ptr(),
+        lpParameters: parameters.as_ptr(),
+        nShow: SW_HIDE,
+        ..Default::default()
+    };
+    unsafe {
+        CoInitializeEx(
+            std::ptr::null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        );
+    }
+    if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        return Err(format!(
+            "could not elevate the service command (UAC prompt): {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if info.hProcess.is_null() || info.hProcess == INVALID_HANDLE_VALUE {
+        return Err("elevation did not start the service command".into());
+    }
+    unsafe { WaitForSingleObject(info.hProcess, INFINITE) };
+    let mut exit_code = 0u32;
+    let read = unsafe { GetExitCodeProcess(info.hProcess, &mut exit_code) };
+    unsafe { CloseHandle(info.hProcess) };
+    if read == 0 {
+        return Err(format!(
+            "could not read the elevated command's exit code: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if exit_code == 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "elevated service command failed with exit code {exit_code}"
+        ))
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn elevation_failure(
     tool: &str,
     binary: &Path,
@@ -495,9 +668,16 @@ fn elevation_failure(
 
 /// Reads the install view for the settings page and the `serviceStatus()` call.
 pub async fn service_status_at(paths: ServicePaths) -> ServiceStatus {
+    #[cfg(windows)]
+    let unit_installed = super::windows::is_service_registered();
+    #[cfg(not(windows))]
     let unit_installed = paths.unit_path.exists();
-    let socket_exists = paths.socket_path.exists();
-    if !unit_installed && !socket_exists {
+    let socket_exists = if cfg!(windows) {
+        true
+    } else {
+        paths.socket_path.exists()
+    };
+    if !unit_installed && (!socket_exists || cfg!(windows)) {
         return ServiceStatus {
             state: "notInstalled".into(),
             version: String::new(),
@@ -726,8 +906,10 @@ pub fn service_core_ipc_path() -> PathBuf {
         uid: unsafe { libc::geteuid() },
         gid: unsafe { libc::getegid() },
     };
-    #[cfg(not(unix))]
-    let identity = OwnerIdentity::Unix { uid: 0, gid: 0 };
+    #[cfg(windows)]
+    let identity = OwnerIdentity::Windows {
+        sid: super::windows::current_sid().unwrap_or_default(),
+    };
     ServicePaths::production().core_ipc_path(&identity)
 }
 
@@ -938,7 +1120,7 @@ pub async fn core_stop_via_service() -> Result<(), String> {
     stop_session(ServicePaths::production()).await
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -1981,5 +2163,195 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+/// Cross-platform (macOS/Windows) live client round trip, driven by
+/// `.github/workflows/service-e2e.yml`: service status -> start a real core
+/// through the service -> core `/version` over the service-owned endpoint ->
+/// status/logs -> stop. With `NSH_SERVICE_E2E_TUN=1` the supplied runtime has
+/// TUN enabled and macOS interface evidence is printed instead of asserting.
+#[cfg(all(test, feature = "server", any(target_os = "macos", windows)))]
+mod platform_live_tests {
+    use super::*;
+
+    #[cfg(target_os = "macos")]
+    fn interface_names() -> Vec<String> {
+        std::process::Command::new("ifconfig")
+            .arg("-l")
+            .output()
+            .map(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn interface_names() -> Vec<String> {
+        Vec::new()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn print_interface(name: &str) {
+        if let Ok(output) = std::process::Command::new("ifconfig").arg(name).output() {
+            println!(
+                "-- ifconfig {name} --\n{}",
+                String::from_utf8_lossy(&output.stdout).trim_end()
+            );
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn print_interface(_name: &str) {}
+
+    #[cfg(target_os = "macos")]
+    fn print_tun_routes(new_utun: &[String]) {
+        if let Ok(output) = std::process::Command::new("netstat")
+            .args(["-rn", "-f", "inet"])
+            .output()
+        {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let routes: Vec<&str> = text
+                .lines()
+                .filter(|line| {
+                    new_utun.iter().any(|name| line.contains(name.as_str()))
+                        || line.contains("198.18.")
+                        || line.contains("default")
+                })
+                .take(80)
+                .collect();
+            println!("-- routes --\n{}", routes.join("\n"));
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn print_tun_routes(_new_utun: &[String]) {}
+
+    #[tokio::test]
+    #[ignore = "live service E2E: run via .github/workflows/service-e2e.yml"]
+    async fn app_service_round_trip_cross_platform() {
+        let home = PathBuf::from(
+            std::env::var_os("NSH_SERVICE_E2E_HOME").expect("NSH_SERVICE_E2E_HOME"),
+        );
+        let core_name = if cfg!(windows) {
+            "verge-mihomo.exe"
+        } else {
+            "verge-mihomo"
+        };
+        let core_path = home.join("core").join(core_name);
+        assert!(core_path.is_file(), "missing core {}", core_path.display());
+        let paths = ServicePaths::production();
+        let status = service_status_at(paths.clone()).await;
+        assert_eq!(status.state, "installed", "detail: {}", status.detail);
+        assert_eq!(status.version, BUILD_VERSION);
+        println!(
+            "serviceStatus: state={} version={} protocol={}",
+            status.state, status.version, status.protocol
+        );
+
+        let credentials = owner_credentials(&home).expect("owner credentials");
+        let runtime = collect_runtime_bundle(&home, &core_path)
+            .await
+            .expect("runtime bundle");
+        let token = new_session_token();
+        let request = StartClashRequest {
+            runtime,
+            proposed_session_token: token.clone(),
+            macos_proxy: None,
+        };
+        let tun_mode = std::env::var("NSH_SERVICE_E2E_TUN").ok().as_deref() == Some("1");
+        let before_interfaces = if tun_mode {
+            interface_names()
+        } else {
+            Vec::new()
+        };
+        if tun_mode {
+            println!("-- interfaces before --\n{}", before_interfaces.join(" "));
+        }
+        let started = match start_clash(&paths, &credentials, &request).await {
+            Ok(started) => started,
+            Err(error) if tun_mode => {
+                println!("TUN_RESULT: FAILED start: {error}");
+                println!("-- interfaces after --\n{}", interface_names().join(" "));
+                return;
+            }
+            Err(error) => panic!("service start failed: {error}"),
+        };
+        let proof = OwnerSessionProof {
+            generation: started.session.generation,
+            token,
+        };
+        let core_ipc = paths.core_ipc_path(&credentials.identity);
+        let core_client = crate::core::ready::client(&core_ipc).expect("core client");
+        let version = match crate::core::ready::wait(&core_client).await {
+            Ok(version) => version,
+            Err(error) => {
+                if tun_mode {
+                    let logs = get_clash_logs(&paths, &credentials)
+                        .await
+                        .map(|logs| logs.join("\n"))
+                        .unwrap_or_else(|log_error| format!("logs unavailable: {log_error}"));
+                    println!("TUN_RESULT: FAILED core /version: {error}\n{logs}");
+                    println!("-- interfaces after --\n{}", interface_names().join(" "));
+                    let _ = stop_clash(&paths, &credentials, &proof).await;
+                    return;
+                }
+                let _ = stop_clash(&paths, &credentials, &proof).await;
+                panic!("core /version via service failed: {error}");
+            }
+        };
+        println!("core /version via service: {version}");
+        assert!(!version.is_empty());
+        let snapshot = get_status(&paths, &credentials).await.expect("status");
+        assert!(snapshot.is_active);
+        assert_eq!(snapshot.active_generation, Some(started.session.generation));
+        let pid = snapshot.core_pid.expect("core pid");
+        assert!(pid > 0);
+        let mut logs = Vec::new();
+        for _ in 0..40 {
+            logs = get_clash_logs(&paths, &credentials)
+                .await
+                .expect("core logs via service");
+            if !logs.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        println!("service status active: pid={pid}, logs={}", logs.len());
+        if tun_mode {
+            let after_interfaces = interface_names();
+            println!("-- interfaces after --\n{}", after_interfaces.join(" "));
+            let new_interfaces: Vec<String> = after_interfaces
+                .iter()
+                .filter(|name| !before_interfaces.contains(name))
+                .cloned()
+                .collect();
+            let new_utun: Vec<String> = new_interfaces
+                .iter()
+                .filter(|name| name.starts_with("utun"))
+                .cloned()
+                .collect();
+            println!("-- new interfaces --\n{}", new_interfaces.join(" "));
+            for name in &new_utun {
+                print_interface(name);
+            }
+            print_tun_routes(&new_utun);
+            println!(
+                "TUN_RESULT: {} (new_utun={})",
+                if new_utun.is_empty() { "FAILED" } else { "OK" },
+                new_utun.join(",")
+            );
+        } else {
+            assert!(!logs.is_empty(), "core logs should arrive through the service");
+        }
+        stop_clash(&paths, &credentials, &proof)
+            .await
+            .expect("service stop");
+        let after = get_status(&paths, &credentials).await.expect("status after stop");
+        assert!(!after.is_active, "core must be inactive after stop");
+        println!("service stop: core inactive after stop");
     }
 }

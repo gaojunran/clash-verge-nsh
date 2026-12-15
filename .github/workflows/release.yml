@@ -113,6 +113,16 @@ jobs:
       - name: Ensure the arm64 Rust target
         run: mise exec -- rustup target add aarch64-apple-darwin
 
+      - name: Build the bundled privileged service binary
+        env:
+          NSH_BUNDLED_CORE: "0"
+        run: |
+          set -euo pipefail
+          mise exec -- cargo build --manifest-path ext/clash-verge-native/Cargo.toml \
+            --target aarch64-apple-darwin --release --features server \
+            --bin clash-verge-nsh-service
+          test -x ext/clash-verge-native/target/aarch64-apple-darwin/release/clash-verge-nsh-service
+
       - name: Package the .app and its update archive
         env:
           NSH_MIHOMO_CACHE: ${{ runner.temp }}/clash-verge-nsh-mihomo
@@ -125,8 +135,15 @@ jobs:
           mise exec -- nsh package --target macos --arch arm64 --out "$out"
           test -d "$out/Clash Verge.app"
           test -f "$out/Clash Verge.app/Contents/MacOS/ClashVerge"
+          # NSH 0.9 has no externalBin/resources field: ship the helper beside the
+          # main executable in Contents/MacOS, where the app already looks for it.
+          cp ext/clash-verge-native/target/aarch64-apple-darwin/release/clash-verge-nsh-service \
+            "$out/Clash Verge.app/Contents/MacOS/clash-verge-nsh-service"
+          chmod 0755 "$out/Clash Verge.app/Contents/MacOS/clash-verge-nsh-service"
+          codesign --force --deep --sign - "$out/Clash Verge.app" || true
           COPYFILE_DISABLE=1 tar -czf "dist/Clash-Verge-$version-darwin-arm64.tar.gz" \
             -C "$out" "Clash Verge.app"
+          tar -tzf "dist/Clash-Verge-$version-darwin-arm64.tar.gz" | grep -q 'Contents/MacOS/clash-verge-nsh-service'
           ls -l dist
 
       - name: Upload macOS artifacts
@@ -180,6 +197,16 @@ jobs:
           mise exec -- rustc --version
           mise exec -- nsh --version
 
+      - name: Build the bundled privileged service binary
+        env:
+          NSH_BUNDLED_CORE: "0"
+        run: |
+          mise exec -- cargo build --manifest-path ext/clash-verge-native/Cargo.toml `
+            --release --features server --bin clash-verge-nsh-service
+          if (-not (Test-Path "ext/clash-verge-native/target/release/clash-verge-nsh-service.exe")) {
+            throw "missing built service binary"
+          }
+
       - name: Install Inno Setup 6
         run: |
           choco install innosetup -y --no-progress
@@ -206,6 +233,38 @@ jobs:
           if (-not (Test-Path $zip)) { throw "missing $zip" }
           if (-not (Test-Path $iss)) { throw "missing $iss" }
           if (-not (Test-Path $setup)) { throw "missing $setup (Inno Setup did not compile)" }
+          # NSH 0.9 cannot declare an extra binary: add the privileged service
+          # beside the main exe in both the portable zip and the Inno installer.
+          $appDir = Join-Path $out "Clash Verge"
+          if (-not (Test-Path (Join-Path $appDir "Clash Verge.exe"))) {
+            Expand-Archive -Path $zip -DestinationPath $out -Force
+          }
+          if (-not (Test-Path (Join-Path $appDir "Clash Verge.exe"))) {
+            throw "missing unpacked app directory $appDir"
+          }
+          $svcSource = "ext/clash-verge-native/target/release/clash-verge-nsh-service.exe"
+          Copy-Item $svcSource (Join-Path $appDir "clash-verge-nsh-service.exe") -Force
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::Open($zip, 'Update')
+          $old = $archive.GetEntry('Clash Verge/clash-verge-nsh-service.exe')
+          if ($old) { $old.Delete() }
+          [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $archive, (Join-Path $appDir "clash-verge-nsh-service.exe"),
+            'Clash Verge/clash-verge-nsh-service.exe') | Out-Null
+          $archive.Dispose()
+          $issText = Get-Content $iss -Raw
+          $serviceLine = "Source: `"Clash Verge\clash-verge-nsh-service.exe`"; DestDir: `"{app}`"; Flags: ignoreversion`r`n"
+          $issText = $issText -replace '(\[Files\]\r?\n)', "`$1$serviceLine"
+          Set-Content -Path $iss -Value $issText -Encoding utf8BOM
+          $iscc = Get-ChildItem `
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe", `
+            "C:\Program Files\Inno Setup 6\ISCC.exe" `
+            -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) is not installed" }
+          Push-Location $out
+          & $iscc.FullName (Split-Path $iss -Leaf)
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
+          Pop-Location
           Copy-Item $zip "dist/Clash-Verge-$version-windows-x86_64.zip"
           Copy-Item $iss "dist/Clash-Verge-$version-windows-x86_64.iss"
           Copy-Item $setup "dist/Clash-Verge-$version-windows-x86_64-setup.exe"
@@ -278,12 +337,14 @@ jobs:
           test -s "$macos_exe"
           test "$(stat -c%s "$macos_exe")" -gt 20000000
           grep -a -q "v1.19.35" "$macos_exe"
+          test -s ".tmp/verify/macos/Clash Verge.app/Contents/MacOS/clash-verge-nsh-service"
 
           python3 -m zipfile -e "dist/Clash-Verge-$version-windows-x86_64.zip" .tmp/verify/windows
           windows_exe=".tmp/verify/windows/Clash Verge/Clash Verge.exe"
           test -s "$windows_exe"
           test "$(stat -c%s "$windows_exe")" -gt 20000000
           grep -a -q "v1.19.35" "$windows_exe"
+          test -s ".tmp/verify/windows/Clash Verge/clash-verge-nsh-service.exe"
 
           tar -xzf "dist/Clash-Verge-$version-linux-x86_64.tar.gz" -C .tmp/verify/linux
           linux_exe=".tmp/verify/linux/Clash Verge/ClashVerge"

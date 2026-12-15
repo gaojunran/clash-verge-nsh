@@ -68,15 +68,32 @@ impl Paths {
         self.home.join("runtime.yaml")
     }
 
-    /// `<home>/verge-mihomo.sock`: where the core serves its API
-    /// (`external-controller-unix`), and what the client connects to in P2-D.
+    /// Where the core serves its API: `<home>/verge-mihomo.sock` on Unix, or a
+    /// per-user named pipe on Windows (`external-controller-unix|-pipe`).
     pub fn core_ipc(&self) -> PathBuf {
-        self.home.join("verge-mihomo.sock")
+        #[cfg(windows)]
+        {
+            let key = match crate::service::windows::current_sid() {
+                Ok(sid) => clash_verge_service_ipc::owner_key(
+                    &clash_verge_service_ipc::OwnerIdentity::Windows { sid },
+                ),
+                Err(_) => format!("pid-{}", std::process::id()),
+            };
+            PathBuf::from(format!(r"\\.\pipe\clash-verge-nsh-mihomo-{key}"))
+        }
+        #[cfg(not(windows))]
+        {
+            self.home.join("verge-mihomo.sock")
+        }
     }
 
     /// A core binary by the name `IVerge` allows (`verge-mihomo`, `verge-mihomo-alpha`).
     pub fn core_binary(&self, name: &str) -> PathBuf {
-        self.core.join(name)
+        if cfg!(windows) {
+            self.core.join(format!("{name}.exe"))
+        } else {
+            self.core.join(name)
+        }
     }
 }
 
@@ -125,10 +142,17 @@ mod tests {
             paths.profiles_index(),
             std::path::Path::new("/tmp/data/app/profiles.yaml")
         );
-        assert_eq!(
-            paths.core_ipc(),
-            std::path::Path::new("/tmp/data/app/verge-mihomo.sock")
-        );
+        #[cfg(not(windows))]
+        {
+            assert_eq!(
+                paths.core_ipc(),
+                std::path::Path::new("/tmp/data/app/verge-mihomo.sock")
+            );
+            assert_eq!(
+                paths.core_binary("verge-mihomo"),
+                std::path::Path::new("/tmp/data/app/core/verge-mihomo")
+            );
+        }
         assert_eq!(
             paths.core_binary("verge-mihomo"),
             std::path::Path::new("/tmp/data/app/core/verge-mihomo")

@@ -117,6 +117,7 @@ pub fn check_magic(ctx: &RequestContext) -> Result<(), ()> {
 }
 
 /// The declared Unix identity must equal the kernel-reported peer credentials.
+#[cfg(unix)]
 pub fn validate_unix_identity(
     declared: &OwnerIdentity,
     peer: Option<(u32, u32)>,
@@ -139,6 +140,7 @@ pub fn validate_unix_identity(
     Ok(())
 }
 
+#[cfg(unix)]
 fn validate_owner_metadata(is_dir: bool, owner_uid: u32, expected_uid: u32) -> Result<(), ServiceError> {
     if !is_dir {
         return Err(ServiceError::unauthorized(
@@ -157,6 +159,7 @@ fn validate_owner_metadata(is_dir: bool, owner_uid: u32, expected_uid: u32) -> R
 }
 
 /// Canonicalizes `app_data_dir`, requires a directory owned by `expected_uid`.
+#[cfg(unix)]
 pub fn validate_owner_root(app_data_dir: &str, expected_uid: u32) -> Result<PathBuf, ServiceError> {
     use std::os::unix::fs::MetadataExt as _;
     let root = std::fs::canonicalize(app_data_dir)
@@ -167,6 +170,7 @@ pub fn validate_owner_root(app_data_dir: &str, expected_uid: u32) -> Result<Path
     Ok(root)
 }
 
+#[cfg(unix)]
 pub fn authenticate_owner(
     ctx: &RequestContext,
     credentials: &OwnerCredentials,
@@ -190,7 +194,35 @@ pub fn authenticate_owner(
     })
 }
 
-#[cfg(test)]
+#[cfg(windows)]
+pub fn authenticate_owner(
+    _ctx: &RequestContext,
+    credentials: &OwnerCredentials,
+) -> Result<AuthenticatedOwner, ServiceError> {
+    let clash_verge_service_ipc::OwnerIdentity::Windows { sid } = &credentials.identity else {
+        return Err(ServiceError::unauthorized(
+            "owner identity does not match the Windows transport",
+        ));
+    };
+    let app_data_root = super::windows::validate_app_root(&credentials.app_data_dir, sid).map_err(
+        |message| {
+            if message.contains("owned by another account") {
+                ServiceError::new(ServiceErrorCode::AppDataRootNotOwned, message)
+            } else {
+                ServiceError::unauthorized(message)
+            }
+        },
+    )?;
+    super::windows::validate_owner_token(&app_data_root, sid, credentials.token.as_deref())
+        .map_err(ServiceError::unauthorized)?;
+    Ok(AuthenticatedOwner {
+        key: clash_verge_service_ipc::owner_key(&credentials.identity),
+        identity: credentials.identity.clone(),
+        app_data_root,
+    })
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

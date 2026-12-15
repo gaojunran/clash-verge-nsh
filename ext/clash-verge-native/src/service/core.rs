@@ -12,7 +12,6 @@ use std::{
     collections::VecDeque,
     fs::OpenOptions,
     io::Write as _,
-    os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex as StdMutex},
@@ -63,6 +62,7 @@ fn unix_timestamp_secs() -> u64 {
         .unwrap_or_default()
 }
 
+#[cfg(unix)]
 fn ensure_runtime_dir(path: &Path, expected_uid: u32, mode: u32) -> Result<(), String> {
     if let Err(error) = std::fs::create_dir(path)
         && error.kind() != std::io::ErrorKind::AlreadyExists
@@ -88,6 +88,12 @@ fn ensure_runtime_dir(path: &Path, expected_uid: u32, mode: u32) -> Result<(), S
     Ok(())
 }
 
+#[cfg(windows)]
+fn ensure_runtime_dir(path: &Path, _expected_uid: u32, _mode: u32) -> Result<(), String> {
+    super::windows::ensure_private_directory(path)
+}
+
+#[cfg(unix)]
 async fn probe_core(ipc_path: &Path) -> bool {
     let Ok(Ok(mut stream)) = tokio::time::timeout(
         Duration::from_millis(500),
@@ -111,7 +117,46 @@ async fn probe_core(ipc_path: &Path) -> bool {
     text.starts_with("HTTP/1.1 200") && text.contains("\"version\"")
 }
 
+#[cfg(windows)]
+async fn probe_core(ipc_path: &Path) -> bool {
+    use tokio::net::windows::named_pipe::ClientOptions;
+    let Ok(mut stream) = tokio::time::timeout(Duration::from_millis(500), async {
+        loop {
+            match ClientOptions::new().open(ipc_path) {
+                Ok(stream) => return Ok::<_, std::io::Error>(stream),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::NotFound
+                        || error.raw_os_error() == Some(231) =>
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    })
+    .await
+    else {
+        return false;
+    };
+    let Ok(mut stream) = stream else {
+        return false;
+    };
+    let request = b"GET /version HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    if stream.write_all(request).await.is_err() {
+        return false;
+    }
+    let mut buffer = Vec::new();
+    let _ = tokio::time::timeout(
+        Duration::from_millis(500),
+        stream.read_to_end(&mut buffer),
+    )
+    .await;
+    let text = String::from_utf8_lossy(&buffer);
+    text.starts_with("HTTP/1.1 200") && text.contains("\"version\"")
+}
+
 /// SIGTERM the child's process group, wait `grace`, then SIGKILL the group.
+#[cfg(unix)]
 async fn terminate_child(
     child: &mut Child,
     pid: u32,
@@ -135,6 +180,28 @@ async fn terminate_child(
             "core {pid} did not exit within {CORE_KILL_WAIT:?} of SIGKILL"
         )),
     }
+}
+
+#[cfg(windows)]
+async fn terminate_child(
+    child: &mut Child,
+    pid: u32,
+    _grace: Duration,
+) -> Result<std::process::ExitStatus, String> {
+    let _ = child.start_kill();
+    match tokio::time::timeout(CORE_KILL_WAIT, child.wait()).await {
+        Ok(result) => result.map_err(|error| format!("failed to wait for core {pid}: {error}")),
+        Err(_) => Err(format!(
+            "core {pid} did not exit within {CORE_KILL_WAIT:?} of termination"
+        )),
+    }
+}
+
+fn remove_ipc_endpoint(path: &Path) {
+    #[cfg(unix)]
+    let _ = std::fs::remove_file(path);
+    #[cfg(windows)]
+    let _ = path;
 }
 
 pub struct CoreManager {
@@ -162,10 +229,15 @@ impl CoreManager {
         }
     }
 
+    #[cfg(unix)]
     fn expected_uid(&self) -> u32 {
         self.paths
             .trusted_owner_uid
             .unwrap_or(unsafe { libc::geteuid() })
+    }
+    #[cfg(windows)]
+    fn expected_uid(&self) -> u32 {
+        0
     }
 
     fn clear_ring(&self) {
@@ -187,7 +259,7 @@ impl CoreManager {
             reader.abort();
         }
         if let Some(running) = self.running.take() {
-            let _ = std::fs::remove_file(&running.core_ipc_path);
+            remove_ipc_endpoint(&running.core_ipc_path);
         }
         self.child.take();
         // Release the execution guard only after the process is confirmed gone.
@@ -242,6 +314,7 @@ impl CoreManager {
         self.ring_lines()
     }
 
+    #[cfg(unix)]
     fn owner_ipc_dirs(&self, owner: &AuthenticatedOwner) -> Result<PathBuf, String> {
         let expected = self.expected_uid();
         ensure_runtime_dir(&self.paths.runtime_dir, expected, 0o755)?;
@@ -302,6 +375,7 @@ impl CoreManager {
 
     /// Hands the core's socket and its directory to the owner so the app can
     /// connect (upstream `secure_core_ipc_socket`): socket 0600 uid/gid, dir 0700 uid/gid.
+    #[cfg(unix)]
     fn grant_core_ipc_to_owner(&self, core_ipc_path: &Path, owner: &AuthenticatedOwner) -> Result<(), String> {
         let clash_verge_service_ipc::OwnerIdentity::Unix { uid, gid } = owner.identity else {
             return Err("core IPC socket requires a Unix owner".into());
@@ -383,19 +457,31 @@ impl CoreManager {
         if self.running.is_some() {
             return Err("a core is already running under the service".into());
         }
-        let owner_ipc_dir = self.owner_ipc_dirs(owner)?;
-        let core_ipc_path = owner_ipc_dir.join("verge-mihomo.sock");
-        let _ = std::fs::remove_file(&core_ipc_path);
+        #[cfg(unix)]
+        let core_ipc_path = {
+            let owner_ipc_dir = self.owner_ipc_dirs(owner)?;
+            let core_ipc_path = owner_ipc_dir.join("verge-mihomo.sock");
+            let _ = std::fs::remove_file(&core_ipc_path);
+            core_ipc_path
+        };
+        #[cfg(windows)]
+        let core_ipc_path = {
+            ensure_runtime_dir(&self.paths.runtime_dir.join("users"), 0, 0o755)?;
+            self.paths.core_ipc_path(&owner.identity)
+        };
 
         let owner_paths = self.paths.for_owner(&owner.identity);
-        std::fs::create_dir_all(owner_paths.logs_dir())
+        super::paths::ensure_private_directory_all(&owner_paths.logs_dir())
             .map_err(|error| format!("failed to create owner log directory: {error}"))?;
         let log_path = owner_paths.core_log_path();
-        let log_file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
+        let mut log_options = OpenOptions::new();
+        log_options.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            log_options.mode(0o600);
+        }
+        let log_file = log_options
             .open(&log_path)
             .map_err(|error| format!("failed to prepare core log {}: {error}", log_path.display()))?;
         let log_file = Arc::new(StdMutex::new(log_file));
@@ -405,18 +491,32 @@ impl CoreManager {
             .map_err(|error| format!("another Service or Sidecar owns core execution: {error}"))?;
 
         let mut command = Command::new(approved_core);
+        #[cfg(unix)]
+        command.arg("-ext-ctl-unix").arg(&core_ipc_path);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            let clash_verge_service_ipc::OwnerIdentity::Windows { sid } = &owner.identity else {
+                drop(guard);
+                return Err("Windows core requires a Windows owner identity".into());
+            };
+            command
+                .arg("-ext-ctl-pipe")
+                .arg(&core_ipc_path)
+                .env("LISTEN_NAMEDPIPE_SDDL", super::windows::owner_pipe_sddl(sid.as_str()))
+                .creation_flags(0x0800_0000);
+        }
         command
             .arg("-d")
             .arg(config_dir)
             .arg("-f")
             .arg(config_path)
-            .arg("-ext-ctl-unix")
-            .arg(&core_ipc_path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         // Its own session/process group so stopping kills the whole tree (a TUN
         // core's helpers included) and a private umask for files it creates.
+        #[cfg(unix)]
         unsafe {
             command.pre_exec(|| {
                 if libc::setsid() == -1 {
@@ -480,7 +580,7 @@ impl CoreManager {
                 for reader in readers.drain(..) {
                     reader.abort();
                 }
-                let _ = std::fs::remove_file(&core_ipc_path);
+                remove_ipc_endpoint(&core_ipc_path);
                 drop(guard);
                 return Err(format!(
                     "core exited before its IPC endpoint became ready: {status}"
@@ -494,7 +594,7 @@ impl CoreManager {
                 for reader in readers.drain(..) {
                     reader.abort();
                 }
-                let _ = std::fs::remove_file(&core_ipc_path);
+                remove_ipc_endpoint(&core_ipc_path);
                 drop(guard);
                 return Err(format!(
                     "core did not answer on {:?} within {:?}",
@@ -504,12 +604,21 @@ impl CoreManager {
             tokio::time::sleep(CORE_IPC_POLL_INTERVAL).await;
         }
 
-        if let Err(error) = self.grant_core_ipc_to_owner(&core_ipc_path, owner) {
+        #[cfg(unix)]
+        let grant_result = self.grant_core_ipc_to_owner(&core_ipc_path, owner);
+        #[cfg(windows)]
+        let grant_result = match &owner.identity {
+            clash_verge_service_ipc::OwnerIdentity::Windows { sid } => {
+                super::windows::secure_core_pipe(&core_ipc_path, sid.as_str(), pid).await
+            }
+            _ => Err("Windows core requires a Windows owner identity".to_owned()),
+        };
+        if let Err(error) = grant_result {
             let _ = terminate_child(&mut child, pid, Duration::from_millis(200)).await;
             for reader in readers.drain(..) {
                 reader.abort();
             }
-            let _ = std::fs::remove_file(&core_ipc_path);
+            remove_ipc_endpoint(&core_ipc_path);
             drop(guard);
             return Err(error);
         }
@@ -546,7 +655,7 @@ impl CoreManager {
                 for reader in self.readers.drain(..) {
                     let _ = tokio::time::timeout(Duration::from_secs(1), reader).await;
                 }
-                let _ = std::fs::remove_file(&running.core_ipc_path);
+                remove_ipc_endpoint(&running.core_ipc_path);
                 self.child.take();
                 self.running.take();
                 self.last_exit_reason = Some("core stopped".into());
@@ -600,7 +709,7 @@ pub fn read_log_snapshot(path: &Path) -> std::io::Result<String> {
     Ok(encoded)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

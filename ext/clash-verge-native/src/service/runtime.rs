@@ -12,10 +12,13 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{File, OpenOptions},
     io::Write as _,
+    path::{Component, Path, PathBuf},
+};
+#[cfg(unix)]
+use std::{
     os::fd::{AsRawFd as _, FromRawFd as _},
     os::unix::ffi::OsStrExt as _,
     os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _},
-    path::{Component, Path, PathBuf},
 };
 
 use clash_verge_service_ipc::{
@@ -30,6 +33,22 @@ pub const RUNTIME_CONFIG_FILE: &str = "config.yaml";
 pub const RUNTIME_MANIFEST_FILE: &str = ".runtime-manifest.json";
 pub const STAGING_TEMP_INFIX: &str = ".staging-";
 pub const INSTALLED_CORE_NAMES: [&str; 2] = ["verge-mihomo", "verge-mihomo-alpha"];
+
+/// File name of an approved core on this platform (`verge-mihomo.exe` on Windows).
+pub fn core_file_name(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    }
+}
+
+/// Maps a core file name to the logical core name in manifests/requirements.
+pub fn logical_core_name(file_name: &str) -> Option<&'static str> {
+    INSTALLED_CORE_NAMES
+        .into_iter()
+        .find(|name| core_file_name(name) == file_name)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstalledCore {
@@ -144,6 +163,7 @@ pub fn read_install_manifest(paths: &super::paths::ServicePaths) -> Result<Insta
 /// Every component from the core file up to `stop_after` (or `/` when `None`)
 /// must be owned by `expected_uid` and must not be writable by group or other
 /// (upstream Linux rule).
+#[cfg(unix)]
 pub fn require_trusted_core_chain(
     canonical: &Path,
     expected_uid: u32,
@@ -165,6 +185,32 @@ pub fn require_trusted_core_chain(
         if metadata.mode() & 0o022 != 0 {
             return Err(ServiceError::invalid_location(format!(
                 "core path {:?} is writable by group or other",
+                component
+            )));
+        }
+        if stop_after == Some(component) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn require_trusted_core_chain(
+    canonical: &Path,
+    _expected_uid: u32,
+    stop_after: Option<&Path>,
+) -> Result<(), ServiceError> {
+    for component in canonical.ancestors() {
+        let metadata = std::fs::symlink_metadata(component).map_err(|error| {
+            ServiceError::invalid_location(format!(
+                "failed to inspect core path {:?}: {error}",
+                component
+            ))
+        })?;
+        if metadata.file_type().is_symlink() {
+            return Err(ServiceError::invalid_location(format!(
+                "core path {:?} is a reparse point",
                 component
             )));
         }
@@ -200,13 +246,14 @@ fn approved_core_path(paths: &super::paths::ServicePaths, name: &str) -> Result<
             INSTALLED_CORE_NAMES.join(" and ")
         )));
     }
-    if name.ends_with(".next") || name.ends_with(".old") {
+    let file_name = core_file_name(name);
+    if file_name.ends_with(".next") || file_name.ends_with(".old") {
         return Err(ServiceError::invalid_location(format!(
             "core name {name:?} carries an installer bookkeeping suffix"
         )));
     }
     let core_dir = paths.core_dir();
-    let approved = core_dir.join(name);
+    let approved = core_dir.join(&file_name);
     if approved.parent() != Some(core_dir.as_path()) {
         return Err(ServiceError::invalid_location(format!(
             "core name {name:?} does not name a file in {core_dir:?}"
@@ -223,7 +270,7 @@ fn approved_core_path(paths: &super::paths::ServicePaths, name: &str) -> Result<
             "approved core {approved:?} is not an ordinary file"
         )));
     }
-    let canonical = std::fs::canonicalize(&approved).map_err(|error| {
+    let canonical = canonical_path(&approved).map_err(|error| {
         ServiceError::invalid_location(format!(
             "failed to canonicalize approved core {approved:?}: {error}"
         ))
@@ -276,10 +323,16 @@ pub fn validate_core_path(
     let source = std::fs::canonicalize(client_path)
         .map_err(|error| ServiceError::invalid_asset(format!("failed to canonicalize core: {error}")))?;
     canonical_regular_file(&source, "core")?;
-    let Some(name) = client_path.file_name().and_then(|name| name.to_str()) else {
+    let Some(file_name) = client_path.file_name().and_then(|name| name.to_str()) else {
         return Err(ServiceError::invalid_location(
             "core path has no valid file name",
         ));
+    };
+    let Some(name) = logical_core_name(file_name) else {
+        return Err(ServiceError::invalid_location(format!(
+            "unsupported core name {file_name:?}; only {} are allowed",
+            INSTALLED_CORE_NAMES.join(" and ")
+        )));
     };
     let executable = approved_core_path(paths, name)?;
     verify_approved_core_digest(paths, name, &executable)?;
@@ -295,7 +348,7 @@ pub fn inspect_core(
             reason: "unsupported core name".into(),
         };
     }
-    let requested = paths.core_dir().join(&required.name);
+    let requested = paths.core_dir().join(core_file_name(&required.name));
     if matches!(std::fs::symlink_metadata(&requested), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
     {
         return CoreAvailability::Missing;
@@ -408,6 +461,44 @@ pub fn resolve_in_generation(generation: &Path, destination: &str) -> Result<Pat
     Ok(generation.join(key))
 }
 
+fn canonical_path(path: &Path) -> std::io::Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        super::windows::canonical_path(path).map_err(std::io::Error::other)
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::canonicalize(path)
+    }
+}
+
+fn paths_equivalent(left: &Path, right: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        left.to_string_lossy().eq_ignore_ascii_case(&right.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
+}
+
+fn path_is_within(path: &Path, root: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let path = path.to_string_lossy().to_ascii_lowercase();
+        let root = root.to_string_lossy().to_ascii_lowercase();
+        path == root
+            || path
+                .strip_prefix(&root)
+                .is_some_and(|rest| rest.starts_with(['\\', '/']))
+    }
+    #[cfg(not(windows))]
+    {
+        path.starts_with(root)
+    }
+}
+
 /// Validates an asset source: absolute, ordinary file, canonical (no symlink
 /// component) and inside the authenticated app data root.
 pub fn validate_source(owner: &AuthenticatedOwner, source: &str) -> Result<PathBuf, ServiceError> {
@@ -424,14 +515,14 @@ pub fn validate_source(owner: &AuthenticatedOwner, source: &str) -> Result<PathB
             "runtime asset must be an ordinary file",
         ));
     }
-    let canonical = std::fs::canonicalize(requested)
+    let canonical = canonical_path(requested)
         .map_err(|error| ServiceError::invalid_asset(format!("failed to canonicalize runtime asset: {error}")))?;
-    if canonical != requested {
+    if !paths_equivalent(&canonical, requested) {
         return Err(ServiceError::invalid_asset(
             "runtime asset path contains a symlink or non-canonical component",
         ));
     }
-    if !canonical.starts_with(&owner.app_data_root) {
+    if !path_is_within(&canonical, &owner.app_data_root) {
         return Err(ServiceError::invalid_asset(
             "runtime asset is outside the authenticated application roots",
         ));
@@ -441,6 +532,7 @@ pub fn validate_source(owner: &AuthenticatedOwner, source: &str) -> Result<PathB
 
 /// Opens a validated asset by walking from `/` with `O_NOFOLLOW` at every
 /// component, so a symlink swapped in after validation cannot redirect the read.
+#[cfg(unix)]
 pub fn open_runtime_asset(owner: &AuthenticatedOwner, source: &str) -> Result<File, ServiceError> {
     let source = validate_source(owner, source)?;
     let owner_uid = match owner.identity {
@@ -507,6 +599,18 @@ pub fn open_runtime_asset(owner: &AuthenticatedOwner, source: &str) -> Result<Fi
     ))
 }
 
+#[cfg(windows)]
+pub fn open_runtime_asset(owner: &AuthenticatedOwner, source: &str) -> Result<File, ServiceError> {
+    let source = validate_source(owner, source)?;
+    let clash_verge_service_ipc::OwnerIdentity::Windows { sid } = &owner.identity else {
+        return Err(ServiceError::invalid_asset(
+            "Windows asset requires a Windows owner",
+        ));
+    };
+    super::windows::open_asset_file(&source, sid.as_str()).map_err(ServiceError::invalid_asset)
+}
+
+#[cfg(target_os = "linux")]
 fn no_extended_acl(file: &File) -> bool {
     // Linux posix_acl_access has no data when the file uses plain mode bits.
     let result = unsafe {
@@ -518,6 +622,22 @@ fn no_extended_acl(file: &File) -> bool {
         )
     };
     result == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ENODATA)
+}
+
+#[cfg(target_os = "macos")]
+fn no_extended_acl(file: &File) -> bool {
+    unsafe extern "C" {
+        fn acl_get_fd_np(fd: std::ffi::c_int, acl_type: std::ffi::c_int) -> *mut std::ffi::c_void;
+        fn acl_free(object: *mut std::ffi::c_void) -> std::ffi::c_int;
+    }
+    const ACL_TYPE_EXTENDED: std::ffi::c_int = 0x0000_0100;
+    let acl = unsafe { acl_get_fd_np(file.as_raw_fd(), ACL_TYPE_EXTENDED) };
+    if acl.is_null() {
+        true
+    } else {
+        unsafe { acl_free(acl) };
+        false
+    }
 }
 
 pub fn validate_bundle(
@@ -617,33 +737,41 @@ fn modified_nanos(metadata: &std::fs::Metadata) -> Option<u64> {
 }
 
 fn ensure_private_dir(path: &Path, expected_uid: u32) -> Result<(), ServiceError> {
-    if let Err(error) = std::fs::create_dir_all(path)
-        && error.kind() != std::io::ErrorKind::AlreadyExists
+    #[cfg(windows)]
     {
-        return Err(ServiceError::invalid_asset(format!(
-            "failed to create directory {}: {error}",
-            path.display()
-        )));
+        let _ = expected_uid;
+        return super::windows::ensure_private_directory(path).map_err(ServiceError::invalid_asset);
     }
-    let metadata = std::fs::symlink_metadata(path)
-        .map_err(|error| ServiceError::invalid_asset(format!("failed to inspect {}: {error}", path.display())))?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(ServiceError::invalid_asset(format!(
-            "{} is not a real directory",
-            path.display()
-        )));
+    #[cfg(unix)]
+    {
+        if let Err(error) = std::fs::create_dir_all(path)
+            && error.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            return Err(ServiceError::invalid_asset(format!(
+                "failed to create directory {}: {error}",
+                path.display()
+            )));
+        }
+        let metadata = std::fs::symlink_metadata(path)
+            .map_err(|error| ServiceError::invalid_asset(format!("failed to inspect {}: {error}", path.display())))?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(ServiceError::invalid_asset(format!(
+                "{} is not a real directory",
+                path.display()
+            )));
+        }
+        if metadata.uid() != expected_uid {
+            return Err(ServiceError::invalid_asset(format!(
+                "{} is owned by uid {}, expected {expected_uid}",
+                path.display(),
+                metadata.uid()
+            )));
+        }
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(|error| {
+            ServiceError::invalid_asset(format!("failed to secure {}: {error}", path.display()))
+        })?;
+        Ok(())
     }
-    if metadata.uid() != expected_uid {
-        return Err(ServiceError::invalid_asset(format!(
-            "{} is owned by uid {}, expected {expected_uid}",
-            path.display(),
-            metadata.uid()
-        )));
-    }
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(|error| {
-        ServiceError::invalid_asset(format!("failed to secure {}: {error}", path.display()))
-    })?;
-    Ok(())
 }
 
 /// Creates/validates the parent directory of a destination inside the generation.
@@ -669,14 +797,25 @@ fn ensure_generation_parent(
         let metadata = std::fs::symlink_metadata(&current).map_err(|error| {
             ServiceError::invalid_asset(format!("failed to inspect {}: {error}", current.display()))
         })?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() || metadata.uid() != expected_uid {
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(ServiceError::invalid_asset(format!(
                 "runtime directory {} has an unexpected owner or type",
                 current.display()
             )));
         }
-        std::fs::set_permissions(&current, std::fs::Permissions::from_mode(0o700))
-            .map_err(|error| ServiceError::invalid_asset(error.to_string()))?;
+        #[cfg(unix)]
+        {
+            if metadata.uid() != expected_uid {
+                return Err(ServiceError::invalid_asset(format!(
+                    "runtime directory {} has an unexpected owner or type",
+                    current.display()
+                )));
+            }
+            std::fs::set_permissions(&current, std::fs::Permissions::from_mode(0o700))
+                .map_err(|error| ServiceError::invalid_asset(error.to_string()))?;
+        }
+        #[cfg(windows)]
+        let _ = expected_uid;
     }
     Ok(current.join(parts.last().copied().unwrap_or("config.yaml")))
 }
@@ -697,11 +836,13 @@ fn write_atomically(path: &Path, contents: &[u8], mode: u32) -> std::io::Result<
     let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let staged = staging_path(path, sequence);
     let result = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(mode)
-            .open(&staged)?;
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            options.mode(mode);
+        }
+        let mut file = options.open(&staged)?;
         file.write_all(contents)?;
         file.sync_all()?;
         drop(file);
@@ -730,11 +871,13 @@ fn copy_asset(source: &mut File, destination: &Path, modified: Option<std::time:
     let staged = staging_path(destination, sequence);
     let result = (|| -> std::io::Result<()> {
         source.seek(std::io::SeekFrom::Start(0))?;
-        let mut output = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&staged)?;
+        let mut options = OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            options.mode(0o600);
+        }
+        let mut output = options.open(&staged)?;
         std::io::copy(source, &mut output)?;
         output.flush()?;
         if let Some(modified) = modified
@@ -769,7 +912,10 @@ pub fn materialize_runtime(
     validated: &ValidatedBundle,
     owner_root: &Path,
 ) -> Result<PathBuf, ServiceError> {
+    #[cfg(unix)]
     let expected_uid = paths.trusted_owner_uid.unwrap_or(unsafe { libc::geteuid() });
+    #[cfg(windows)]
+    let expected_uid = 0u32;
     let runtime_dir = owner_root.join("runtime");
     let logs_dir = owner_root.join("logs");
     ensure_private_dir(owner_root, expected_uid)?;
@@ -899,7 +1045,7 @@ pub fn materialize_runtime(
     Ok(config_path)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::service::paths::ServicePaths;

@@ -3,7 +3,7 @@
 //! `/clash/stage-runtime`, `/clash/logs`, `/clash/log-snapshot` (`docs/service.md`).
 
 use std::{
-    os::unix::fs::OpenOptionsExt as _,
+    future::Future,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -217,11 +217,14 @@ pub(super) fn write_private_json<T: Serialize>(path: &Path, value: &T) -> Result
     ));
     let result = (|| -> std::io::Result<()> {
         use std::io::Write as _;
-        let mut file = std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&staged)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&staged)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
         drop(file);
@@ -787,6 +790,7 @@ fn build_router(state: AppState) -> Router {
         })
 }
 
+#[cfg(unix)]
 fn ensure_root_dir(path: &Path, mode: u32) -> Result<(), String> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
     if let Err(error) = std::fs::create_dir_all(path)
@@ -811,6 +815,12 @@ fn ensure_root_dir(path: &Path, mode: u32) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn ensure_root_dir(path: &Path, _mode: u32) -> Result<(), String> {
+    super::windows::ensure_private_directory(path)
+}
+
+#[cfg(unix)]
 async fn shutdown_signal() {
     use tokio::signal::unix::{SignalKind, signal};
     let mut sigint = signal(SignalKind::interrupt()).expect("install SIGINT handler");
@@ -821,6 +831,17 @@ async fn shutdown_signal() {
     }
 }
 
+#[cfg(windows)]
+async fn shutdown_signal() {
+    let mut ctrl_c = tokio::signal::windows::ctrl_c().expect("install Ctrl+C handler");
+    let mut shutdown = tokio::signal::windows::ctrl_shutdown().expect("install shutdown handler");
+    tokio::select! {
+        _ = ctrl_c.recv() => {}
+        _ = shutdown.recv() => {}
+    }
+}
+
+#[cfg(unix)]
 async fn cleanup_stale_socket(socket: &Path) -> Result<(), String> {
     if !socket.exists() {
         return Ok(());
@@ -842,23 +863,47 @@ async fn cleanup_stale_socket(socket: &Path) -> Result<(), String> {
     }
 }
 
+#[cfg(windows)]
+async fn cleanup_stale_socket(_socket: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 /// Runs the daemon until SIGTERM/SIGINT, stopping the core and cleaning up the
 /// socket on the way out.
 pub async fn run_server(paths: ServicePaths) -> Result<(), String> {
+    run_server_until(paths, shutdown_signal()).await
+}
+
+/// Runs the daemon until `shutdown` resolves (used by the Windows SCM handler and
+/// the Unix signal path alike).
+pub async fn run_server_until<F>(paths: ServicePaths, shutdown: F) -> Result<(), String>
+where
+    F: Future<Output = ()>,
+{
+    #[cfg(unix)]
     if unsafe { libc::geteuid() } != 0 {
         return Err("clash-verge-nsh-service must run as root".into());
     }
+    #[cfg(windows)]
+    super::windows::append_service_log(&format!(
+        "run_server_until starting state={} runtime={}",
+        paths.state_dir.display(),
+        paths.runtime_dir.display()
+    ));
     ensure_root_dir(&paths.state_dir, 0o700)?;
     ensure_root_dir(&paths.state_dir.join("users"), 0o700)?;
     ensure_root_dir(&paths.state_dir.join("logs"), 0o700)?;
     ensure_root_dir(&paths.runtime_dir, 0o755)?;
 
     let lock_path = paths.owner_lock_path();
-    let lock_file = std::fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .mode(0o600)
+    let mut lock_options = std::fs::OpenOptions::new();
+    lock_options.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        lock_options.mode(0o600);
+    }
+    let lock_file = lock_options
         .open(&lock_path)
         .map_err(|error| format!("failed to open service owner lock {}: {error}", lock_path.display()))?;
     match lock_file.try_lock() {
@@ -883,7 +928,7 @@ pub async fn run_server(paths: ServicePaths) -> Result<(), String> {
         paths.socket_path.display()
     );
     let router = build_router(state.clone());
-    let mut server = IpcHttpServer::with_config(
+    let server = IpcHttpServer::with_config(
         &paths.socket_path,
         ServerConfig {
             shutdown_timeout: Duration::ZERO,
@@ -891,14 +936,24 @@ pub async fn run_server(paths: ServicePaths) -> Result<(), String> {
             ..ServerConfig::default()
         },
     )
-    .map_err(|error| format!("failed to create IPC server: {error}"))?
-    .with_listener_mode(0o666)
-    .router(router);
-    let shutdown = server.shutdown_handle();
+    .map_err(|error| {
+        #[cfg(windows)]
+        super::windows::append_service_log(&format!("failed to create IPC server: {error}"));
+        format!("failed to create IPC server: {error}")
+    })?;
+    #[cfg(unix)]
+    let server = server.with_listener_mode(0o666);
+    #[cfg(windows)]
+    let server = server.with_listener_security_descriptor(super::windows::CONTROL_PIPE_SDDL);
+    let mut server = server.router(router);
+    #[cfg(windows)]
+    super::windows::append_service_log("IPC server configured; serving");
+    let shutdown_handle = server.shutdown_handle();
     let mut serve = tokio::spawn(async move { server.serve().await });
 
+    tokio::pin!(shutdown);
     let server_failure = tokio::select! {
-        _ = shutdown_signal() => None,
+        _ = &mut shutdown => None,
         result = &mut serve => match result {
             Ok(Ok(())) => Some("IPC server exited unexpectedly".to_owned()),
             Ok(Err(error)) => Some(format!("IPC server failed: {error}")),
@@ -906,8 +961,9 @@ pub async fn run_server(paths: ServicePaths) -> Result<(), String> {
         },
     };
 
-    shutdown.shutdown();
+    shutdown_handle.shutdown();
     state.core.lock().await.shutdown().await;
+    #[cfg(unix)]
     let _ = std::fs::remove_file(&paths.socket_path);
     let _ = tokio::time::timeout(Duration::from_secs(2), &mut serve).await;
     drop(lock_file);
@@ -917,7 +973,7 @@ pub async fn run_server(paths: ServicePaths) -> Result<(), String> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::service::native::{

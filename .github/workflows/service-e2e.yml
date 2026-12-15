@@ -1,0 +1,66 @@
+name: Service E2E
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - openchamber/p9-service-mac-win
+
+permissions:
+  contents: read
+
+env:
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  # The service binary and client tests use an explicitly downloaded real core,
+  # so the app's bundled-core build script does not need to fetch anything.
+  NSH_BUNDLED_CORE: "0"
+
+jobs:
+  macos:
+    name: Service E2E (macOS launchd + TUN)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@v4
+
+      - name: Install the Rust toolchain
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          rustc --version
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build the privileged service binary
+        run: |
+          cargo build --manifest-path ext/clash-verge-native/Cargo.toml \
+            --features server --bin clash-verge-nsh-service
+
+      - name: Run the macOS service end-to-end acceptance
+        run: bash scripts/service-e2e-macos.sh
+
+  windows:
+    name: Service E2E (Windows SCM + named pipe)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@v4
+
+      - name: Install the Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          rustc --version
+          "$env:USERPROFILE\.cargo\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Build the privileged service binary
+        shell: pwsh
+        run: |
+          cargo build --manifest-path ext/clash-verge-native/Cargo.toml `
+            --features server --bin clash-verge-nsh-service
+
+      - name: Run the Windows service end-to-end acceptance
+        shell: pwsh
+        run: ./scripts/service-e2e-windows.ps1

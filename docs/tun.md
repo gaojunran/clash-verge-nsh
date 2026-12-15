@@ -2,7 +2,8 @@
 
 TUN 模式通过特权服务以 root 启动 mihomo，创建虚拟网卡并接管默认路由。P4 完成配置事务、
 服务模式内核生命周期（启动/停止/热载/日志/状态）、设置页开关与真机验收；P8 补齐
-D5 的 desired-state 恢复与 D6 的 TUN 高级字段（见 §8）。真机测试仍按 D7 在共享机上
+D5 的 desired-state 恢复与 D6 的 TUN 高级字段（见 §8）；**P9 将特权服务与 TUN 链路扩展到
+macOS（LaunchDaemon，utun）与 Windows（SCM + 命名管道，见 §9）**。真机测试仍按 D7 在共享机上
 保持短窗口。
 
 ## 1. 配置事务 `enableTunMode(enable)`
@@ -118,6 +119,13 @@ TSX 测试（`app/pages.test.tsx`）：
 - TUN 高级设置对话框加载/默认值、设备名/DNS 劫持/MTU 校验、保存只发送白名单 `tun` 键、失败时保留对话框并显示核心错误
 - 自动恢复行展示服务返回的 desired-state 状态
 
+跨平台 live 测试 `service::native::platform_live_tests::app_service_round_trip_cross_platform`
+（macOS/Windows，由 `.github/workflows/service-e2e.yml` 驱动）：普通 runtime 验证经服务启动真实内核、
+内核 `/version`、状态/日志与停止；macOS 再以带 TUN 的 runtime 尝试启动，打印 `ifconfig` 的 `utun`/
+接口证据与 `TUN_RESULT`（不成功时保留原因日志）。Windows 上 TUN 的设备创建仍由 mihomo/sing-tun 完成，
+需要 wintun 驱动在同目录或系统路径可用（与上游 Windows 发行包同一前提），本仓库 CI 实测范围到
+服务启动内核与 `/version` 为止。
+
 真实内核的 ignored 测试 `service::native::tests::live_tests::live_tun_transaction_service_root_traffic_and_cleanup`
 由 `scripts/tun-e2e.sh` 驱动，覆盖：sidecar 启动 → 开 TUN（停 sidecar、服务以 root 启动）→
 设备/路由表/ip rule 断言 → 经 TUN 请求并在 `/connections` 捕获 TUN 入站连接 →
@@ -231,3 +239,22 @@ NSH_SUDO_PASSWORD=... scripts/tun-e2e.sh
   `ip-link-after-restart.txt`、`ip-route-*.txt`、`ip-rule-*.txt`、`summary.txt`。
 - 界面截图：`.tmp/shots/design/desired-state-light.png`、`desired-state-dark.png`、
   `tun-advanced-light.png`、`tun-advanced-dark.png`（`scripts/screenshot.sh --click ...`）。
+
+## 9. P9：macOS 与 Windows 的 TUN（已完成）
+
+- **统一事务**：`store::apply::patch_verge` → `apply_tun_effect` 的平台判断只依赖
+  `serviceStatus()`；macOS（Unix socket + launchd）与 Windows（命名管道 + SCM）均返回
+  `installed`/`notInstalled`/`versionMismatch`，开启 TUN 时停 sidecar 并经服务启动带 TUN
+  渲染配置的内核，关闭时停服务内核并回退 sidecar，失败回滚路径与 Linux 完全一致。
+- **macOS**：服务以 root 内核启动 mihomo，使用系统 `utun` 设备与 auto-route；CI
+  `.github/workflows/service-e2e.yml` 在 `macos-latest` 上以带 TUN 的 runtime 尝试启动并打印
+  `ifconfig` 接口证据与 `TUN_RESULT`（若 runner 上失败会保留原始错误/日志，不影响普通内核用例）。
+- **Windows**：应用侧 `Paths::core_ipc()`、`Paths::core_binary()`、`IClashTemp` 的
+  `external-controller-pipe` 均使用命名管道与 `.exe` 名称；服务以 LocalSystem 启动内核并通过
+  `LISTEN_NAMEDPIPE_SDDL` 把核心 API 管道限定给 owner SID/SYSTEM/Administrators。Windows TUN
+  虚拟网卡由 mihomo/sing-tun 创建，需 wintun 驱动在同目录或系统路径可用（与上游发行前提相同）；
+  CI 在 `windows-latest` 实测服务启动内核与 `/version`，TUN 驱动层面的设备断言未纳入本仓库 CI。
+- **跨平台单测**：`install::tests::launchd_plist_has_unique_label_run_at_load_and_keep_alive`、
+  `install::tests::windows_paths_and_core_filename_use_exe_suffix`、
+  `paths::tests_{production_paths_are_unique_and_never_alias_upstream,macos_paths_*}` /
+  `core_ipc_path_*`；Windows 目标经 `cargo xwin check --features server --all-targets` 编译检查。
