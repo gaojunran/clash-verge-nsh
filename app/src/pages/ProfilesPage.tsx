@@ -2,7 +2,7 @@
 // subscription actions (`docs/p3-plan.md` §1): importing from a URL, updating a
 // remote subscription, selecting a profile and deleting one. The selected card
 // keeps the primary bar and the runtime-config actions and their result.
-import { cleanup, effect, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View } from "nsh";
 import { AlertDialog, Button, Dialog, Input } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
@@ -24,6 +24,7 @@ import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { ImportDialog } from "../components/ImportDialog";
 import { Loading } from "../components/Loading";
+import { PageScroll } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { notifyEvent } from "../notify";
@@ -816,7 +817,7 @@ export function ProfilesPage() {
   return (
     <View
       testID="profiles-page"
-      class="flex-1 bg-background"
+      class="flex-1 min-h-0"
       onFileDragEnter={() => dragging.set(true)}
       onFileDragLeave={() => dragging.set(false)}
       onFileDrop={(event) => {
@@ -826,7 +827,7 @@ export function ProfilesPage() {
         if (uri) void importDropped(uri);
       }}
     >
-      <PageHeader title={t("layout.components.navigation.tabs.profiles")}>
+      <PageHeader title={t("profiles.page.title")}>
         <IconButton
           testID="profiles-import"
           icon={cloudDownload}
@@ -881,8 +882,7 @@ export function ProfilesPage() {
         </View>
       </If>
 
-      <Scroll class="flex-1">
-        <View class="gap-3 px-2.5 py-2.5">
+      <PageScroll>
           <If when={actionFailure() !== null}>
             <ErrorState
               title={actionFailure()?.title ?? ""}
@@ -951,8 +951,7 @@ export function ProfilesPage() {
               onEdit={(uid, label) => void openEditor(uid, label)}
             />
           </If>
-        </View>
-      </Scroll>
+      </PageScroll>
 
       <ImportDialog
         open={importOpen}

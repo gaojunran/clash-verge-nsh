@@ -16,7 +16,7 @@ import { Card } from "../components/Card";
 import { Chip } from "../components/Chip";
 import { Icon } from "../components/Icon";
 import { SettingItem } from "../components/SettingItem";
-import { SettingList } from "../components/SettingList";
+import { SettingGroups, SettingList } from "../components/SettingList";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { TunAdvancedDialog } from "../components/TunAdvancedDialog";
 import { TunInstallDialog } from "../components/TunInstallDialog";
@@ -484,6 +484,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
 
   return (
     <Card testID="settings-system" title={t("settings.sections.system.title")} icon={themeSystem} tone="primary">
+      <SettingGroups>
       <SettingList title={t("shell.settings.general")}>
         <SettingItem
           label={t("settings.components.verge.basic.fields.themeMode")}
@@ -709,6 +710,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
           </View>
         </SettingItem>
       </SettingList>
+      </SettingGroups>
       <If when={systemError() !== ""}>
         <Text testID="setting-system-error" class="mt-3 text-xs text-destructive" style={{ numberOfLines: 3 }}>
           {systemError()}
@@ -817,7 +819,7 @@ function CoreCard(props: { info: AppInfo }) {
         />
       }
     >
-      <View class="gap-5">
+      <SettingGroups>
         <SettingList title={t("shell.core.title")}>
           <SettingItem label={t("shell.core.path")} value={Native.corePath() || "—"} />
           <SettingItem
@@ -869,7 +871,7 @@ function CoreCard(props: { info: AppInfo }) {
             {error()}
           </Text>
         </If>
-      </View>
+      </SettingGroups>
     </Card>
   );
 }
@@ -1034,7 +1036,7 @@ function ClashConfigCard(props: { verge: Record<string, unknown> }) {
       icon={settingsIcon}
       tone="secondary"
     >
-      <View class="gap-5">
+      <SettingGroups>
         <SettingList>
           <SettingItem
             label={t("settings.modals.clashPort.fields.mixed")}
@@ -1175,7 +1177,7 @@ function ClashConfigCard(props: { verge: Record<string, unknown> }) {
             {error()}
           </Text>
         </If>
-      </View>
+      </SettingGroups>
     </Card>
   );
 }
@@ -1221,25 +1223,25 @@ function DisplayCard(props: { verge: Record<string, unknown> }) {
       icon={developerBoard}
       tone="success"
     >
-      <SettingList title={t("shell.settings.display")}>
-        <SettingItem label={t("shell.settings.memoryUsage")}>
-          <ToggleSwitch
-            testID="setting-memory"
-            label={t("shell.settings.memoryUsage")}
-            checked={memoryUsage()}
-            onChange={setMemoryUsage}
-          />
-        </SettingItem>
-        <SettingItem label={t("shell.settings.trafficGraph")}>
-          <ToggleSwitch
-            testID="setting-traffic-graph"
-            label={t("shell.settings.trafficGraph")}
-            checked={trafficGraph()}
-            onChange={setTrafficGraph}
-          />
-        </SettingItem>
-      </SettingList>
-      <View class="mt-5">
+      <SettingGroups>
+        <SettingList title={t("shell.settings.display")}>
+          <SettingItem label={t("shell.settings.memoryUsage")}>
+            <ToggleSwitch
+              testID="setting-memory"
+              label={t("shell.settings.memoryUsage")}
+              checked={memoryUsage()}
+              onChange={setMemoryUsage}
+            />
+          </SettingItem>
+          <SettingItem label={t("shell.settings.trafficGraph")}>
+            <ToggleSwitch
+              testID="setting-traffic-graph"
+              label={t("shell.settings.trafficGraph")}
+              checked={trafficGraph()}
+              onChange={setTrafficGraph}
+            />
+          </SettingItem>
+        </SettingList>
         <SettingList title={t("shell.settings.hotkeys")}>
           <SettingItem
             label={t("settings.components.verge.basic.fields.hotkeySetting")}
@@ -1256,7 +1258,7 @@ function DisplayCard(props: { verge: Record<string, unknown> }) {
             />
           </SettingItem>
         </SettingList>
-      </View>
+      </SettingGroups>
       <Dialog
         testID="hotkey-dialog"
         open={hotkeyOpen()}
@@ -1532,7 +1534,7 @@ function AboutCard(props: { info: AppInfo; verge: Record<string, unknown> }) {
           />
         </SettingItem>
       </SettingList>
-      <View class="mt-5">
+      <View class="mt-2">
         <SettingList title={t("shell.settings.backup")}>
           <SettingItem
             label={t("settings.components.verge.advanced.fields.backupSetting")}
@@ -1638,7 +1640,7 @@ function AboutCard(props: { info: AppInfo; verge: Record<string, unknown> }) {
           </Button>
         </View>
       </Dialog>
-      <View class="mt-5 gap-2">
+      <View class="mt-2 gap-2">
         <SettingList title={t("shell.settings.webdav")}>
           <SettingItem
             label={t("settings.modals.backup.fields.webdavUrl")}

@@ -247,6 +247,42 @@ test("the sidebar's appearance switch shows the scheme at once and keeps it in v
   expect(app.accessibility("id:theme-dark")?.selected).toBe(true);
 });
 
+test("every page shares the route panel background, header metrics and unspaced title", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    colorScheme: "light",
+    modules: modules({
+      "Native.verge": JSON.stringify({ start_page: "/", language: "zh-CN", theme_mode: "light" }),
+      "Native.systemLanguage": "zh-CN",
+      "Native.patchVerge": async () => "{}",
+    }),
+  });
+
+  const pages: [string, string][] = [
+    ["home", "首页"],
+    ["proxies", "代理组"],
+    ["profiles", "订阅"],
+    ["connections", "连接"],
+    ["rules", "规则"],
+    ["logs", "日志"],
+    ["unlock", "测试"],
+    ["settings", "设置"],
+  ];
+  const verify = async (background: string) => {
+    for (const [route, title] of pages) {
+      await app.press(`id:route-${route}`);
+      await app.waitFor("id:page-header");
+      await app.waitUntil(() => app.texts().includes(title));
+      expect(app.viewStyle("id:page-panel")?.backgroundColor).toBe(background);
+      expect(app.layout("id:page-header")?.height).toBe(58);
+    }
+  };
+
+  await verify("#ecececff");
+  await app.press("id:theme-dark");
+  await verify("#1e1f27ff");
+});
+
 test("the proxies page lists a group's members and a press chooses one", async () => {
   const chosen: [string, string][] = [];
   const app = await open("./App.tsx", {

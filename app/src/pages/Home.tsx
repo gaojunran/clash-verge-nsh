@@ -5,7 +5,7 @@
 // Every number comes from the core's own API through the Rust extension. The web
 // target has no core at all, so the calls reject there and the cards keep their dashes
 // rather than printing zeroes as if they were measurements.
-import { cleanup, effect, openUrl, Scroll, signal, View } from "nsh";
+import { cleanup, effect, openUrl, signal, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import lightweightIcon from "../../assets/icons/ui/lightweight.svg";
@@ -13,6 +13,7 @@ import helpIcon from "../../assets/icons/ui/help.svg";
 import settingsIcon from "../../assets/icons/nav/settings.svg";
 import { HomeCardsDialog } from "../components/HomeCardsDialog";
 import { IconButton } from "../components/IconButton";
+import { PageScroll } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
 import { type HomeCardKey, parseHomeCards } from "../home-cards";
 import { coreStartVersion } from "../core-start";
@@ -201,8 +202,8 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
   };
 
   return (
-    <View testID="home-page" class="flex-1 bg-background">
-      <PageHeader title={t("layout.components.navigation.tabs.home")}>
+    <View testID="home-page" class="flex-1 min-h-0">
+      <PageHeader title={t("home.page.title")}>
         <IconButton
           testID="home-lightweight"
           icon={lightweightIcon}
@@ -225,9 +226,8 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
           }}
         />
       </PageHeader>
-      <Scroll class="flex-1 bg-background">
-        <View class="gap-3 px-2.5 py-2.5">
-          <View class="grid grid-cols-12 gap-3">
+      <PageScroll>
+        <View class="grid grid-cols-12 gap-3">
             <View class="col-span-12">
               <UpdateCard />
             </View>
@@ -292,9 +292,8 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
                 <SystemInfoCard onOpenSettings={props.onOpenSettings} />
               </View>
             </If>
-          </View>
         </View>
-      </Scroll>
+      </PageScroll>
       <HomeCardsDialog
         open={cardsOpen}
         cards={cards}

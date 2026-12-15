@@ -3,7 +3,7 @@
 // nodes of a group concurrently (`delayNodes`) and one site per `testDelay`; this
 // page draws the results, lets a row re-test on its own, and the header button
 // runs every node and every site together.
-import { cleanup, computed, List, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, List, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
@@ -15,6 +15,7 @@ import { Empty } from "../components/Empty";
 import { ErrorState } from "../components/ErrorState";
 import { FieldSelect } from "../components/FieldSelect";
 import { Icon } from "../components/Icon";
+import { PageContent, PageScroll } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
 import { delayOf, delayTone, type ProxyView } from "../proxy-view";
 import { readTestList, type SiteResult, type TestItem } from "../test-sites";
@@ -355,21 +356,22 @@ export function TestsPage() {
   );
 
   return (
-    <View testID="tests-page" class="flex-1 bg-background">
+    <View testID="tests-page" class="flex-1 min-h-0">
       <PageHeader title={t("tests.page.title")}>{headerButton()}</PageHeader>
 
       <If when={!running()}>
-        <View class="flex-1 justify-center px-2.5 py-2.5">
-          <Empty
-            text={t("shell.connections.coreNotRunning")}
-            hint={t("shell.tests.coreNotRunningHint")}
-          />
-        </View>
+        <PageContent>
+          <View class="flex-1 justify-center">
+            <Empty
+              text={t("shell.connections.coreNotRunning")}
+              hint={t("shell.tests.coreNotRunningHint")}
+            />
+          </View>
+        </PageContent>
       </If>
 
       <If when={running()}>
-        <Scroll class="flex-1 bg-background">
-          <View class="gap-3 px-2.5 py-2.5">
+        <PageScroll>
             <If when={failure() !== ""}>
               <ErrorState
                 title={t("proxies.page.empty.coreUnavailable.title")}
@@ -444,8 +446,7 @@ export function TestsPage() {
                 </View>
               </Card>
             </View>
-          </View>
-        </Scroll>
+        </PageScroll>
       </If>
     </View>
   );
