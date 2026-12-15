@@ -1204,19 +1204,24 @@ rules:
     #[tokio::test]
     #[ignore = "starts a real core: run with `--ignored patch_clash_live` alone"]
     async fn patch_clash_live_changes_a_real_core() {
+        let core_name = if cfg!(windows) {
+            "verge-mihomo.exe"
+        } else {
+            "verge-mihomo"
+        };
         let core = std::env::var("NSH_CLASH_CORE")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| project().join(".tmp/core/verge-mihomo"));
+            .unwrap_or_else(|_| project().join(".tmp/core").join(core_name));
         assert!(
             core.is_file(),
-            "no core at {}: put one in .tmp/core/verge-mihomo or set NSH_CLASH_CORE",
+            "no core at {}: put one in .tmp/core or set NSH_CLASH_CORE",
             core.display()
         );
 
         let local = project().join(".tmp/settings-live");
         // A long worktree path makes Unix's socket path exceed sun_path; use a
         // short temp home there (macOS resolves its own short socket anyway).
-        let home = if local.join("verge-mihomo.sock").as_os_str().len() < 100 {
+        let home = if cfg!(windows) || local.join("verge-mihomo.sock").as_os_str().len() < 100 {
             local
         } else {
             std::env::temp_dir().join("clash-verge-nsh-settings-live")

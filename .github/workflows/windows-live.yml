@@ -1,0 +1,56 @@
+name: Windows Live Core
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - openchamber/p12-windows-core
+
+permissions:
+  contents: read
+
+env:
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+
+jobs:
+  windows:
+    name: Windows live core (named pipe + client)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@v4
+
+      - name: Install the Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          rustc --version
+          "$env:USERPROFILE\.cargo\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Fetch the bundled mihomo release for Windows
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:RUNNER_TEMP 'clash-verge-nsh-mihomo'
+          New-Item -ItemType Directory -Force -Path $cache, .tmp/core | Out-Null
+          $asset = 'mihomo-windows-amd64-v2-v1.19.35.zip'
+          $zip = Join-Path $cache $asset
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/$asset" -OutFile $zip
+          $unpack = Join-Path $env:RUNNER_TEMP 'mihomo-unpack'
+          Expand-Archive -Path $zip -DestinationPath $unpack -Force
+          $exe = Get-ChildItem $unpack -Filter '*.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'no executable inside the mihomo zip' }
+          Copy-Item $exe.FullName .tmp/core/verge-mihomo.exe -Force
+          & .tmp/core/verge-mihomo.exe -v
+
+      - name: Run the Windows unit tests
+        env:
+          NSH_BUNDLED_CORE: "0"
+        run: cargo test --manifest-path ext/clash-verge-native/Cargo.toml
+
+      - name: Run the live core tests (bundled core + named pipe)
+        env:
+          NSH_BUNDLED_CORE: "1"
+          NSH_MIHOMO_CACHE: ${{ runner.temp }}\clash-verge-nsh-mihomo
+        run: cargo test --manifest-path ext/clash-verge-native/Cargo.toml -- --ignored live --nocapture --test-threads=1

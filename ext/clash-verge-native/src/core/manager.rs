@@ -942,6 +942,103 @@ mod tests {
         manager.stop().await.expect("and stops again");
     }
 
+    /// Windows sidecar: the bundled core is unpacked into an installation path
+    /// containing spaces, starts on `Paths::core_ipc()`'s owner-scoped named pipe,
+    /// and both the readiness client and the app client read `/version` and
+    /// `/proxies` through it. Ignored by default; the Windows live workflow runs it
+    /// with `NSH_BUNDLED_CORE=1`.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "starts a real mihomo core: run with `--ignored live`"]
+    async fn live_windows_sidecar_core_serves_its_named_pipe_from_a_spaced_path() {
+        let _exclusive = exclusive();
+
+        // Prefer a real Program Files path; fall back to a temp directory with a
+        // space when the runner cannot write there.
+        let mut candidates = vec![PathBuf::from(r"C:\Program Files\Clash Verge\data")];
+        candidates.push(std::env::temp_dir().join("Clash Verge").join("data"));
+        let home = candidates
+            .into_iter()
+            .find(|home| std::fs::create_dir_all(home).is_ok())
+            .expect("a home path containing spaces");
+        assert!(
+            home.to_string_lossy().contains(' '),
+            "the installation path must contain a space: {}",
+            home.display()
+        );
+        let _ = std::fs::remove_dir_all(home.join("core"));
+        let paths = Paths::at(&home);
+        std::fs::write(
+            &paths.runtime_config,
+            format!(
+                "mixed-port: 0\nmode: rule\nlog-level: silent\nexternal-controller-pipe: '{}'\nrules:\n  - MATCH,DIRECT\n",
+                paths.core_ipc().display()
+            ),
+        )
+        .expect("a runtime config");
+        let core = super::binary::resolve(&paths, "verge-mihomo")
+            .expect("the bundled core unpacks into the spaced home");
+        assert!(
+            core.to_string_lossy().contains(' '),
+            "the core lives under the spaced path: {}",
+            core.display()
+        );
+        println!(
+            "core: {} ({})",
+            core.display(),
+            super::binary::version(&core).expect("the core reports a version")
+        );
+
+        let manager = CoreManager::with_core(paths.clone(), core);
+        manager.start().await.expect("the core starts on its named pipe");
+        let running = manager.report();
+        println!(
+            "start → mode={} pid={} version={:?} last_error={:?}",
+            running.mode, running.pid, running.version, running.last_error
+        );
+        assert_eq!(running.mode, "sidecar");
+        assert!(!running.version.is_empty());
+
+        let client = crate::core::ready::client(&paths.core_ipc()).expect("the pipe client builds");
+        let version_body: serde_json::Value = client
+            .get("http://localhost/version")
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .expect("GET /version")
+            .error_for_status()
+            .expect("200 /version")
+            .json()
+            .await
+            .expect("version JSON");
+        println!("GET /version → {version_body}");
+        assert!(version_body["version"].is_string());
+        let proxies: serde_json::Value = client
+            .get("http://localhost/proxies")
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .expect("GET /proxies")
+            .error_for_status()
+            .expect("200 /proxies")
+            .json()
+            .await
+            .expect("proxies JSON");
+        println!("GET /proxies keys → {:?}", proxies["proxies"].as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()));
+        assert!(proxies["proxies"].get("DIRECT").is_some());
+
+        crate::store::install_for_tests(paths.clone());
+        let version = crate::api::version().await.expect("the app client reads /version");
+        assert!(!version.version.is_empty());
+        let view = crate::api::proxy_view().await.expect("the app client reads /proxies");
+        assert!(view.contains("DIRECT"), "the proxy view comes from the core");
+        println!("app client → version={} proxy_view_bytes={}", version.version, view.len());
+
+        manager.stop().await.expect("the core stops");
+        assert_eq!(manager.report().mode, "notRunning");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     /// macOS's `sockaddr_un.sun_path` is 104 bytes, and the real data directory
     /// `<home>/verge-mihomo.sock` is already 104 bytes for a nine-character user
     /// name. Proves the kernel rejects that legacy path, then serves the short
