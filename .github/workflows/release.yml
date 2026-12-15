@@ -280,7 +280,7 @@ jobs:
           grep -a -q "v1.19.35" "$macos_exe"
 
           python3 -m zipfile -e "dist/Clash-Verge-$version-windows-x86_64.zip" .tmp/verify/windows
-          windows_exe=".tmp/verify/windows/Clash Verge/ClashVerge.exe"
+          windows_exe=".tmp/verify/windows/Clash Verge/Clash Verge.exe"
           test -s "$windows_exe"
           test "$(stat -c%s "$windows_exe")" -gt 20000000
           grep -a -q "v1.19.35" "$windows_exe"
