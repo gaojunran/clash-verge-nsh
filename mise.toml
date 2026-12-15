@@ -49,8 +49,8 @@ description = "Build the bundle"
 run = "nsh build"
 
 [tasks.package]
-description = "Package the app for this machine"
-run = "nsh package"
+description = "Build Linux tar.gz, AppImage and deb artifacts into dist/"
+run = "scripts/package.sh"
 
 [tasks.locales]
 description = "Regenerate locales/ from the upstream Tauri app's src/locales JSON"

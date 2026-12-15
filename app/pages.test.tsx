@@ -81,6 +81,7 @@ function modules(overrides: Record<string, unknown>): OpenOptions["modules"] {
       "Native.corePath": "/opt/verge-mihomo",
       "Native.coreVersion": async () => "",
       "Native.serviceStatus": async () => ({ state: "notInstalled", version: "", protocol: "", detail: "" }),
+      "Native.checkUpdate": async () => null,
       ...overrides,
     },
   };
@@ -1785,6 +1786,52 @@ test("a failed TUN switch shows the error and leaves the switch off", async () =
   await app.waitFor("id:setting-system-error");
   expect(app.texts()).toContain("the privileged service did not answer");
   expect(app.accessibility("id:setting-tun")?.checked).toBe("false");
+});
+
+test("the update card shows a newer version, opens its release page and can be dismissed", async () => {
+  const release = "https://example.com/releases/tag/v0.2.0";
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.checkUpdate": async () => ({
+        current: "0.1.0",
+        latest: "0.2.0",
+        notes: "Faster startup",
+        url: release,
+      }),
+    }),
+  });
+  await app.waitFor("text:New version available · v0.2.0");
+  expect(app.texts()).toContain("Faster startup");
+
+  await app.press("id:update-download");
+  await app.waitFor("id:update-notes");
+  expect(app.openedUrls()).toContain(release);
+
+  await app.press("id:update-dismiss");
+  await app.waitUntil(() => !app.shows("id:update-card"));
+  expect(app.shows("id:update-notes")).toBe(false);
+});
+
+test("the update card says when it is current and retries a failed check", async () => {
+  let attempt = 0;
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.checkUpdate": async () => {
+        attempt += 1;
+        if (attempt === 1) throw new Error("update check: connection refused");
+        return null;
+      },
+    }),
+  });
+  await app.waitFor("id:update-error");
+  expect(app.texts()).toContain("Update check failed");
+  expect(app.texts()).toContain("update check: connection refused");
+
+  await app.press("id:update-check");
+  await app.waitFor("text:You're up to date");
+  expect(app.shows("id:update-error")).toBe(false);
 });
 
 test("a service-mode core is shown as service mode in the home card and settings", async () => {

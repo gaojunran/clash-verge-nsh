@@ -6,6 +6,7 @@ use nsh_core::prelude::*;
 
 pub use core::{CoreStatus, LogEntry};
 pub use store::AppInfo;
+pub use update::UpdateInfo;
 
 // The web target builds the store's types but none of its I/O
 // (`docs/p2-runtime.md` §1.6), so most of what is below is unreachable there.
@@ -16,6 +17,9 @@ mod core;
 
 // P3 system integration: the system proxy switch and Linux login autostart.
 mod system;
+
+// Update check against the configured release manifest (P5).
+mod update;
 
 // P4 privileged service client and (with `server`) the service daemon.
 pub mod service;
@@ -373,6 +377,13 @@ impl Native {
     /// The memory the core holds, in bytes, as it pushes it (`ws /memory`).
     pub async fn memory() -> Signal<api::Memory> {
         api::memory().await
+    }
+
+    /// Checks the configured `latest.json` manifest and resolves with the newer
+    /// release, or `None` when this build is current. Rejects when the manifest
+    /// cannot be fetched or parsed.
+    pub async fn check_update() -> Result<Option<UpdateInfo>, String> {
+        update::check().await
     }
 }
 

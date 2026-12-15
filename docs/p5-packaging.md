@@ -1,5 +1,17 @@
 # P5：打包与自动更新方案
 
+> **P5-4 状态（第一批已实现，2026-12-15）**：`mise run package`（`scripts/package.sh`）出
+> Linux `tar.gz` + `AppImage` + `deb`，产物在 `dist/`（文件名带版本号，已 ignore）；图标采用上游
+> `~/Projects/clash-verge-rev/src-tauri/icons/icon.png`（512×512，复制到 `app/assets/logo/icon.png`）；
+> 稳定版 mihomo v1.19.35 由 `build.rs` 内嵌进 Rust 扩展并在首次解析时释放到
+> `<home>/core/verge-mihomo`（解析顺序与许可见 `docs/core.md`）；`checkUpdate()` 读取
+> `nsh.json` 的 `update.manifest`（`NSH_UPDATE_URL` 可覆盖，默认
+> `https://github.com/gaojunran/clash-verge-nsh/releases/latest/download/latest.json`，用户已确认发布仓库为
+> `gaojunran/clash-verge-nsh`），
+> 首页顶部有可关闭的更新卡片（15 语言），三态（有更新/无更新/网络错误）用本地 HTTP 服务
+> 做了端到端截图。与 §0 建议的差异：自动更新第一批采用任务要求的自定义 i18n 更新卡片（不接
+> NSH 内置 updater，也不下载/自替换）；文件仍通过 NSH 自带打包生成，未改 NSH。
+
 依据：2026-12-15 在 `main` 上的只读摸底；`nsh 0.9.0 (24aaed6)`（mise 安装的 release；NSH 源码的
 `v0.9.0` tag 为 `24aaed6ca`）；上游 `clash-verge-rev` 检出 rev `56cae8e9`（`src-tauri/tauri.conf.json`、
 `src-tauri/src/core/updater.rs`）；全部产物放在 `.tmp/p5-package/`，未提交。
@@ -513,6 +525,60 @@ GitHub Release 必须上传：各平台更新归档（`Clash-Verge-<ver>-linux-x
   真实 Apple/Windows 代码签名证书。
 - GitHub Release `latest.json` 实际可达性与 CDN 下载速度（需发布后测；大陆网络环境需真实验证）。
 
+## 5.1 P5-4 第一批交付记录（2026-12-15，已实现并验收）
+
+入口：`mise run package` → `scripts/package.sh`（在缓存的 Ubuntu noble 前缀里跑两次
+`nsh package`：先 `--format appimage` 出 AppImage + tar.gz，再 `--format deb` 出 deb；两次都先清理
+`.tmp/package-out/{appimage,deb}` 避免残留 `<Name>.AppDir`，最后一次复制到被 ignore 的 `dist/`）。
+
+最终产物（`dist/`，`clash-verge` 0.1.0）：
+
+| 产物 | 大小 | sha256 |
+|---|---:|---|
+| `Clash-Verge-0.1.0-linux-x86_64.tar.gz` | 41,658,970 B | `271740ebe358f2a1b1096baf1456c6d469bd824d2a6103895a24426fda8628cd` |
+| `Clash-Verge-0.1.0-x86_64.AppImage` | 40,978,936 B | `8b86931083aa7a16d6863abe9225789f911113a37245ad47892fc8df51cea3cb` |
+| `clash-verge_0.1.0_amd64.deb` | 41,499,232 B | `da2530bbe9397881a63d4ad1f57775a4a91ef778b19b43b1612286ac57c366b2` |
+
+三格式都比 §1.3 的纯前端基线大约 +22.7 MB（内嵌的压缩 mihomo 大小），tar 67 个条目；
+AppImage 是 static-pie ELF；deb `Installed-Size: 66211`、`Depends: libgtk-4-1, libwebkitgtk-6.0-4`、
+`md5sums` 58 行。每次 `nsh package` 都触发 release runner 重链（实测两次各 3m23s–3m25s，共约 7 分钟
+增量构建）；打包脚本只调用两次（不要额外跑一次默认格式）。
+
+实现点：
+
+- 图标 `app/assets/logo/icon.png`（512×512，上游 `src-tauri/icons/icon.png` @ `56cae8e9`，来源写在
+  `app/assets/logo/README.md` 与 `nsh.json` `icon` 字段）；NSH 打包缩放成 256×256 `<id>.png`。
+- 内嵌 mihomo：`ext/clash-verge-native/build.rs` 固定 `v1.19.35`，把 gzip 资产嵌入 Rust 扩展
+  （`NSH_BUNDLED_CORE=1`），`core/bundled.rs` 在首次解析稳定内核且 `<home>/core/verge-mihomo` 缺失时
+  解压、校验 `-v` 后原子发布；解析顺序和许可见 `docs/core.md`。`NSH_CLASH_CORE` 仍最高优先。
+- 更新检查：`ext/clash-verge-native/src/update.rs` 的 `Native.checkUpdate()` 读 `nsh.json` 的
+  `update.manifest`（`NSH_UPDATE_URL` 可覆盖，`nsh.json` 的 `update` 键会被 NSH 0.9.0 警告未知并忽略，
+  这是预期：清单地址由我们自己的 Rust 读取，不经 NSH updater）；HTTPS 用内置静态 `webpki-roots`
+  证书库（`no_proxy()`，不依赖最小 chroot 里的系统 CA），非 loopback 拒绝明文 HTTP；返回
+  `{current, latest, notes, url}` 或 `null`。
+- 更新卡片在**首页顶部**（`app/src/pages/UpdateCard.tsx`，Card 样式，右上角关闭按钮），三态：
+  有更新（版本 + notes + Download 跳 Release 页）、已是最新、失败（错误信息 + Check again + 关闭）；
+  15 种语言文案在 `locales/shell.yml` 的 `shell.update.*`。
+
+本机验收（2026-12-15）：
+
+- `mise run check` 通过；`mise run test`：200 tests，195 passed，0 failed，5 skipped（含
+  `core::bundled::tests::*`、`core::binary::tests::the_bundled_stable_core_is_materialized_when_missing`、
+  `update::native::tests::*` 与 `pages.test.tsx` 两条更新卡片用例）；
+- `mise run package` 实测约 10 分钟（冷缓存首次 5m51s+3m23s，热缓存 3m25s+3m23s）；
+- AppImage 在 noble chroot + 宿主 Xvfb 下运行并截图（本地 HTTP `latest.json` 服务、`NSH_UPDATE_URL`）：
+  `.tmp/shots/p5/update-available.png`、`update-uptodate.png`、`update-error.png`、`appimage-run.png`；
+  日志写 `core: extracted bundled mihomo v1.19.35 to <home>/core/verge-mihomo`，解开文件 `-v` 为
+  `Mihomo Meta v1.19.35 linux amd64 ...`；
+- deb 用 `dpkg --root=.tmp/deb-root --admindir=... --force-not-root --force-depends --force-architecture -i`
+  安装到临时根（`dpkg-query -W` → `clash-verge 0.1.0`），从临时根 `usr/lib/<id>/ClashVerge` 启动截图
+  `.tmp/shots/p5/deb-run.png`，同样释放内嵌内核；
+- web target：`mise run screenshot`（`nsh package --target web`）编译通过并出 web target 截图；
+  `wasm32` 上内嵌内核和 `checkUpdate` 保持同签名替身，不嵌入二进制。
+
+未做/留待第二批：不实现下载并自替换的自动安装（`Download` 打开 Release 页）；真实 GitHub Release
+`latest.json`、签名和 CI 发布矩阵、macOS/Windows 包未验证。
+
 ## 6. 待确认决策（给主会话）
 
 1. 是否同意第一批就内嵌稳定版 mihomo（+~22.7 MB 压缩体积、+60 MB 用户数据目录解压文件），还是先只
@@ -525,3 +591,5 @@ GitHub Release 必须上传：各平台更新归档（`Clash-Verge-<ver>-linux-x
    直接做自定义 i18n 更新卡片（推荐，但 P5-B 工作量更大）？
 4. GitHub 仓库/owner 以 `gaojunran/clash-verge-nsh` 为准发布更新 manifest 吗？是否有镜像/自有下载域名
    计划（影响 `updater.url` 与 webpki TLS 约束）？
+   **已确认（2026-12-15）**：发布仓库就是 `gaojunran/clash-verge-nsh`，默认清单地址保持
+   `https://github.com/gaojunran/clash-verge-nsh/releases/latest/download/latest.json`。

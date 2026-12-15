@@ -1,6 +1,7 @@
 /.nsh/
 /app/.nsh/
 /target/
+/dist/
 /ext/clash-verge-native/target/
 node_modules/
 .tmp/

@@ -6,6 +6,7 @@
   "nsh": ">=0.9, <0.10",
   "entry": "app/App.tsx",
   "theme": "theme.json",
+  "icon": "app/assets/logo/icon.png",
   "appearance": "system",
   "schemes": ["clash"],
   "singleInstance": true,
@@ -16,6 +17,10 @@
     "titleBar": { "style": "hidden", "height": 36 }
   },
   "application": { "quitMode": "explicit" },
+  "update": {
+    "manifest": "https://github.com/gaojunran/clash-verge-nsh/releases/latest/download/latest.json",
+    "releasePage": "https://github.com/gaojunran/clash-verge-nsh/releases/tag/v{version}"
+  },
   "dependencies": {
     "clash-verge-native": { "path": "ext/clash-verge-native" }
   }

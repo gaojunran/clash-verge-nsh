@@ -1,8 +1,9 @@
 //! C0: which core binary the app runs, and the version it reports.
 //!
 //! NSH has no Tauri `bundle.externalBin` (`docs/p2-runtime.md` R2), so the app decides:
-//! the variable first (a package or a developer points at a file), then the one it
-//! manages under `<home>/core`, then whatever `PATH` has.
+//! the variable first (a package or a developer points at a file), then the stable
+//! release packed into the app (unpacked to `<home>/core` on first resolve), then the
+//! one it manages under `<home>/core`, then whatever `PATH` has.
 
 use std::{
     path::{Path, PathBuf},
@@ -38,6 +39,7 @@ fn resolve_from(
         };
     }
 
+    super::bundled::ensure(paths, name)?;
     let managed = paths.core_binary(name);
     if is_executable(&managed) {
         return Ok(managed);
@@ -91,7 +93,7 @@ fn search_path(name: &str) -> Option<PathBuf> {
         .find(|candidate| is_executable(candidate))
 }
 
-fn is_executable(path: &Path) -> bool {
+pub(super) fn is_executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -171,6 +173,18 @@ mod tests {
             resolve_from(None, &paths, "verge-mihomo").expect("the managed core"),
             managed
         );
+    }
+
+    #[cfg(nsh_bundled_core)]
+    #[test]
+    fn the_bundled_stable_core_is_materialized_when_missing() {
+        let tmp = tempfile::tempdir().expect("a temporary directory");
+        let paths = Paths::at(tmp.path());
+        let resolved = resolve_from(None, &paths, "verge-mihomo").expect("the bundled core");
+        assert_eq!(resolved, paths.core_binary("verge-mihomo"));
+        assert!(resolved.is_file());
+        let version = super::version(&resolved).expect("the bundled core reports a version");
+        assert_eq!(version, env!("NSH_BUNDLED_CORE_VERSION"));
     }
 
     #[test]
