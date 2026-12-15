@@ -11,15 +11,10 @@ open "/Applications/Clash Verge NSH.app"
 sleep 3
 W() { /tmp/probe9/benchctl screens | grep -E "^window .* 0 (ClashVerge|Clash Verge)" || /tmp/probe9/benchctl screens | grep "^window"; }
 echo "== initial =="; W
-/tmp/probe9/benchctl drag 1023 300 983 300 || true
+osascript -e 'tell application "System Events" to tell process "ClashVerge" to set position of window 1 to {42, 31}' 2>&1 || true
+osascript -e 'tell application "System Events" to tell process "ClashVerge" to set size of window 1 to {940, 677}' 2>&1 || true
 sleep 0.5
-echo "== after right drag =="; W
-/tmp/probe9/benchctl drag 0 300 42 300 || true
-sleep 0.5
-echo "== after left drag =="; W
-/tmp/probe9/benchctl drag 500 708 500 706 || true
-sleep 0.5
-echo "== after bottom drag =="; W
+echo "== after osascript resize =="; W
 pkill -f "/Applications/Clash Verge NSH.app/Contents/MacOS/ClashVerge" || true
 pkill -f "verge-mihomo" || true
 echo done
