@@ -668,9 +668,7 @@ async function launchApp(app) {
   return waitFor(() => mainPid(app), { timeoutMs: 12_000, label: `${app.id} main process` });
 }
 
-async function clickSettingsAndStartCore(app) {
-  await navigateSidebar(app, "settings");
-  await sleep(600);
+async function startCoreFromSettings(app) {
   const bounds = windowBounds(app);
   saveShot(options.target, `${app.id}-settings`);
   // Scroll the settings page to the bottom where the Clash Setting card sits.
@@ -681,6 +679,18 @@ async function clickSettingsAndStartCore(app) {
   await sleep(400);
   saveShot(options.target, `${app.id}-settings-after-start`);
   await waitFor(() => socketReady(app), { timeoutMs: 15_000, label: `${app.id} core socket` });
+}
+
+async function startCoreViaSettingsRelaunch(app) {
+  // Our v0.2.0 release has no auto-start on launch and its Settings sidebar row
+  // is hidden below the fold at this screen height, so enter settings through
+  // start_page and press the visible Start button there.
+  await killAllApps();
+  patchVerge(app, "start_page", '"/settings"');
+  await launchApp(app);
+  await sleep(1500);
+  await startCoreFromSettings(app);
+  patchVerge(app, "start_page", '"/"');
 }
 
 async function expandGroup(app) {
@@ -754,23 +764,24 @@ async function runSample(app, sampleIndex, bigProfile) {
   const firstFrameMs = firstFrameAt === null ? null : Math.round((firstFrameAt - launchAt) * 1000);
   record.startup = { firstFrameMs, baselineHash };
   persist();
-  const pid = await waitFor(() => mainPid(app), { timeoutMs: 12_000, label: `${app.id} main process` });
+  let pid = await waitFor(() => mainPid(app), { timeoutMs: 12_000, label: `${app.id} main process` });
   log(`[${options.target}] sample ${sampleIndex + 1} ${app.id}: first frame ${firstFrameMs} ms, pid ${pid}`);
 
   // Bring both apps to the same running-core state.
-  try {
-    await waitFor(() => socketReady(app), { timeoutMs: app.autoStartsCore ? 12_000 : 2_500, intervalMs: 150, label: `${app.id} auto core` });
-  } catch {
-    if (app !== ours) throw new Error(`${app.id} core did not start automatically`);
-    await clickSettingsAndStartCore(app);
-    await navigateSidebar(app, "home");
-  }
-  if (!socketReady(app)) {
-    if (app !== ours) throw new Error(`${app.id} core socket never appeared`);
-    await clickSettingsAndStartCore(app);
+  if (app.autoStartsCore) {
+    try {
+      await waitFor(() => socketReady(app), { timeoutMs: 12_000, intervalMs: 150, label: `${app.id} core on launch` });
+    } catch {
+      if (app !== ours) throw new Error(`${app.id} core did not start automatically`);
+      await startCoreViaSettingsRelaunch(app);
+      await navigateSidebar(app, "home");
+    }
+  } else {
+    await startCoreViaSettingsRelaunch(app);
     await navigateSidebar(app, "home");
   }
   await waitFor(() => socketReady(app), { timeoutMs: 12_000, label: `${app.id} core socket` });
+  pid = await waitFor(() => mainPid(app), { timeoutMs: 12_000, label: `${app.id} main process after relaunch` });
   await sleep(3500);
 
   // --- home idle ---
