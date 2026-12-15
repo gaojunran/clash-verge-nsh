@@ -14,6 +14,7 @@ import { ErrorState } from "../components/ErrorState";
 import { Loading } from "../components/Loading";
 import { PageHeader } from "../components/PageHeader";
 import { TypeBadge } from "../components/TypeBadge";
+import { formatProviderTime, type RuleProviderSummary } from "../provider";
 
 interface RawRule {
   type?: string;
@@ -26,24 +27,6 @@ interface RuleRow {
   type: string;
   payload: string;
   proxy: string;
-}
-
-interface RawRuleProvider {
-  behavior?: unknown;
-  format?: unknown;
-  name?: string;
-  ruleCount?: number;
-  type?: unknown;
-  updatedAt?: string;
-  vehicleType?: unknown;
-}
-
-interface RuleProviderRow {
-  name: string;
-  type: string;
-  vehicle: string;
-  ruleCount: number;
-  updatedAt: string;
 }
 
 // Upstream's `rule-item.tsx`: the proxy name picks its color from the character
@@ -72,35 +55,6 @@ function parseRules(raw: string): RuleRow[] {
     payload: rule.payload ?? "",
     proxy: rule.proxy ?? "",
   }));
-}
-
-function enumText(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (value && typeof value === "object" && "Unknown" in value) {
-    return String((value as { Unknown?: unknown }).Unknown ?? "");
-  }
-  return "";
-}
-
-function parseRuleProviders(raw: string): RuleProviderRow[] {
-  const parsed = JSON.parse(raw) as { providers?: Record<string, RawRuleProvider> };
-  return Object.entries(parsed.providers ?? {})
-    .map(([key, provider]) => ({
-      name: provider.name || key,
-      type: enumText(provider.type),
-      vehicle: enumText(provider.vehicleType),
-      ruleCount: Number(provider.ruleCount ?? 0),
-      updatedAt: provider.updatedAt ?? "",
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-}
-
-function formatStamp(value: string): string {
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return value || "—";
-  const date = new Date(ms);
-  const pad = (number: number, length = 2) => String(number).padStart(length, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
 function RuleItem(props: { item: () => RuleRow }) {
@@ -141,14 +95,14 @@ export function RulesPage() {
   const loading = signal(true);
   const failure = signal("");
   const query = signal("");
-  const providers = signal<RuleProviderRow[]>([]);
+  const providers = signal<RuleProviderSummary[]>([]);
   const providersOpen = signal(false);
   const updating = signal("");
   const providerError = signal("");
 
   const loadProviders = async () => {
     try {
-      providers.set(parseRuleProviders(await Native.ruleProviders()));
+      providers.set(await Native.ruleProviders());
     } catch {
       // No core or no rule-provider support: the header button stays hidden.
       providers.set([]);
@@ -175,7 +129,7 @@ export function RulesPage() {
     providerError.set("");
     try {
       await Native.updateRuleProvider(name);
-      providers.set(parseRuleProviders(await Native.ruleProviders()));
+      providers.set(await Native.ruleProviders());
       try {
         rules.set(parseRules(await Native.mihomoRules()));
       } catch {
@@ -317,7 +271,7 @@ export function RulesPage() {
                           {`${t("shell.rules.provider.type")}: ${provider().type || "—"}`}
                         </Text>
                         <Text class="text-[11px] text-muted-foreground">
-                          {`${t("shell.rules.provider.vehicle")}: ${provider().vehicle || "—"}`}
+                          {`${t("shell.rules.provider.vehicle")}: ${provider().vehicleType || "—"}`}
                         </Text>
                       </View>
                       <Text
@@ -325,7 +279,7 @@ export function RulesPage() {
                         class="text-[11px] text-muted-foreground"
                         style={{ numberOfLines: 1 }}
                       >
-                        {`${t("shared.labels.updateAt")}: ${formatStamp(provider().updatedAt)}`}
+                        {`${t("shared.labels.updateAt")}: ${formatProviderTime(provider().updatedAt)}`}
                       </Text>
                     </View>
                     <Button

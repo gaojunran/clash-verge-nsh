@@ -43,6 +43,9 @@ function AppRoot() {
   // the mounted tree so the spawned task has a reactive owner.
   effect(() => {
     Native.startProxyGuard();
+    void Native.replayProxyChain().catch((error) =>
+      console.warn(`replaying the persisted proxy chain failed: ${error}`),
+    );
   });
 
   // The tray lives above the window: it must exist when the window is hidden by

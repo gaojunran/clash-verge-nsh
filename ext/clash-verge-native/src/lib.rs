@@ -5,6 +5,7 @@
 use nsh_core::prelude::*;
 
 pub use core::{CoreStatus, LogEntry};
+pub use api::RuleProviderInfo;
 pub use store::{AppInfo, WebdavFile};
 pub use update::{DownloadProgress, DownloadedUpdate, InstallResult, UpdateInfo};
 
@@ -298,9 +299,14 @@ impl Native {
 
     /// Downloads a subscription URL, stores it under `profiles/`, adds it to
     /// `profiles.yaml` and resolves with the updated summary. The first profile
-    /// becomes current, so it is rendered and a running core is reloaded.
-    pub async fn import_profile(url: String) -> Result<render::ProfileSummary, String> {
-        store::import_profile(url).await
+    /// becomes current, so it is rendered and a running core is reloaded. An
+    /// explicit `name` (a deep link's `name=`) names the subscription; otherwise
+    /// the response header or URL derives it.
+    pub async fn import_profile(
+        url: String,
+        name: Option<String>,
+    ) -> Result<render::ProfileSummary, String> {
+        store::import_profile(url, name).await
     }
 
     /// Re-downloads a remote profile and replaces its body while keeping its uid,
@@ -403,10 +409,21 @@ impl Native {
     }
 
     /// Rewrites the runtime config's `dialer-proxy` links for `chain` (an ordered
-    /// list of config proxy names), writes `clash-verge.yaml`, and hot-reloads a
-    /// running core. An empty list clears the links.
+    /// list of config proxy names), writes `clash-verge.yaml` and the runtime
+    /// layer's `runtime.yaml`, and hot-reloads a running core. An empty list
+    /// clears the links.
     pub async fn update_proxy_chain(chain: Vec<String>) -> Result<(), String> {
         store::update_proxy_chain(chain).await
+    }
+
+    /// The active proxy chain persisted in `runtime.yaml`, empty when none.
+    pub fn proxy_chain() -> Vec<String> {
+        store::proxy_chain()
+    }
+
+    /// Replays the persisted proxy chain into `clash-verge.yaml` at startup.
+    pub async fn replay_proxy_chain() -> Result<(), String> {
+        store::replay_proxy_chain().await
     }
 
     /// `GET /rules`: the rule list as JSON, for the rules page (P3).
@@ -414,9 +431,10 @@ impl Native {
         api::rules().await
     }
 
-    /// `GET /providers/rules`: the rule providers as JSON, for the rules
-    /// page's provider dialog.
-    pub async fn rule_providers() -> Result<String, String> {
+    /// `GET /providers/rules`: the rule providers the rules page's dialog
+    /// lists (name, type, vehicle type, updatedAt, rule count, behavior and
+    /// format), sorted by name, in the same struct shape as `proxyProviders()`.
+    pub async fn rule_providers() -> Result<Vec<api::RuleProviderInfo>, String> {
         api::rule_providers().await
     }
 

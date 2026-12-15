@@ -3,7 +3,7 @@
 // nodes of a group concurrently (`delayNodes`) and one site per `testDelay`; this
 // page draws the results, lets a row re-test on its own, and the header button
 // runs every node and every site together.
-import { cleanup, List, Scroll, signal, Text, View } from "nsh";
+import { cleanup, computed, List, Scroll, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
@@ -60,6 +60,7 @@ function collectNodeRows(
 ): NodeRow[] {
   if (!view) return [];
   const seen = new Set<string>();
+  const testingSet = new Set(testing);
   const rows: NodeRow[] = [];
   for (const group of view.groups) {
     if (group.hidden) continue;
@@ -82,7 +83,7 @@ function collectNodeRows(
         proxyName,
         delay: outcome?.delay ?? delayOf(record),
         error: outcome?.error ?? "",
-        testing: testing.includes(key),
+        testing: testingSet.has(key),
       });
     }
   }
@@ -211,6 +212,8 @@ function SiteRowItem(props: {
 }
 
 export function TestsPage() {
+  const openedAt = performance.now();
+  let firstFrameLogged = false;
   const status = signal(Native.coreStatus());
   const view = signal<ProxyView | null>(null);
   const failure = signal("");
@@ -226,8 +229,23 @@ export function TestsPage() {
 
   const load = async () => {
     try {
+      const started = performance.now();
       const raw = await Native.proxyView();
-      view.set(JSON.parse(raw) as ProxyView);
+      const fetched = performance.now();
+      const parsed = JSON.parse(raw) as ProxyView;
+      const parseEnd = performance.now();
+      view.set(parsed);
+      if (!firstFrameLogged) {
+        firstFrameLogged = true;
+        const records = Object.keys(parsed.records).length;
+        requestAnimationFrame((frameTime) =>
+          console.info(
+            `[perf] tests first frame: ${records} records, ${raw.length} bytes, ` +
+              `fetch ${(fetched - started).toFixed(1)} ms, parse ${(parseEnd - fetched).toFixed(1)} ms, ` +
+              `${(frameTime - openedAt).toFixed(1)} ms after mount`,
+          ),
+        );
+      }
       failure.set("");
     } catch (error) {
       failure.set(errorMessage(error));
@@ -246,8 +264,9 @@ export function TestsPage() {
   }, 1000);
   cleanup(() => clearInterval(tick));
 
-  const nodeRows = () =>
-    collectNodeRows(view(), scope(), nodeOutcomes(), testingNodes());
+  const nodeRows = computed(() =>
+    collectNodeRows(view(), scope(), nodeOutcomes(), testingNodes()),
+  );
 
   const groups = () => (view()?.groups ?? []).filter((group) => !group.hidden);
 

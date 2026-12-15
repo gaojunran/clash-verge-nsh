@@ -10,7 +10,7 @@ use nsh_core::prelude::{Signal, global};
 
 use super::{
     ApiConfigs, ApiVersion, ConnectionsSnapshot, IpInfo, Memory, NodeDelay, ProxyProviderInfo,
-    SiteTestResult, Traffic,
+    RuleProviderInfo, SiteTestResult, Traffic,
 };
 
 const NO_CORE: &str = "the core's API needs a native target: the web build has no socket to call";
@@ -39,7 +39,7 @@ pub async fn update_proxy_provider(_name: String) -> Result<(), String> {
     Err(NO_CORE.into())
 }
 
-pub async fn rule_providers() -> Result<String, String> {
+pub async fn rule_providers() -> Result<Vec<RuleProviderInfo>, String> {
     Err(NO_CORE.into())
 }
 

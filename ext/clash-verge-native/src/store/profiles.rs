@@ -211,15 +211,32 @@ fn saved_but_not_applied(error: String) -> String {
 /// Deliberately not creating the five companion items upstream's
 /// `prepare_profile_options` makes: the renderer falls back to the fixed
 /// `Merge`/`Script` and empty rule/proxy/group items (`ChainUids::of`).
+#[cfg(test)]
 pub async fn import_url(store: &Config, url: String) -> Result<ProfileSummary, String> {
+    import_url_with_name(store, url, None).await
+}
+
+/// [`import_url`] with an explicit display name, which wins over the name the
+/// response header or URL suggests (a deep link's `name=`).
+pub async fn import_url_with_name(
+    store: &Config,
+    url: String,
+    name: Option<String>,
+) -> Result<ProfileSummary, String> {
     let downloaded = subscription::fetch(&url, None).await?;
+    let name = name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| downloaded.name());
     let uid = new_uid("R");
     let file = format!("{uid}.yaml");
     let body_path = profile_path(store.paths(), &file)?;
     let item = PrfItem {
         uid: Some(uid.into()),
         itype: Some("remote".into()),
-        name: Some(downloaded.name().into()),
+        name: Some(name.into()),
         file: Some(file.into()),
         url: Some(downloaded.url.into()),
         extra: downloaded.extra,
@@ -600,7 +617,8 @@ pub async fn save_file(
 mod tests {
     use super::{
         ChainUids, ITEM_GROUPS, ITEM_RULES, current_body, delete_uid, import_local, import_url,
-        read_file, reorder_uid, save_file, select_uid, update_all, update_uid,
+        import_url_with_name, read_file, reorder_uid, save_file, select_uid, update_all,
+        update_uid,
     };
     use crate::store::{Config, Paths, ensure_defaults, io};
     use clash_verge_profile::IProfiles;
@@ -741,6 +759,7 @@ Subscription-Userinfo: upload=5; download=6; total=7; expire=8\r\n";
 
     #[tokio::test]
     async fn importing_a_subscription_stores_its_body_and_metadata() {
+        let _guard = crate::env_lock();
         let (url, server) = serve(vec![(200, HEADERS_V1, V1)]).await;
         let (_tmp, paths, store) = store_home();
 
@@ -793,7 +812,52 @@ Subscription-Userinfo: upload=5; download=6; total=7; expire=8\r\n";
     }
 
     #[tokio::test]
+    async fn a_deep_link_name_wins_over_the_response_and_empty_names_fall_back() {
+        let _guard = crate::env_lock();
+        let (url, server) = serve(vec![(200, HEADERS_V1, V1), (200, HEADERS_V1, V1)]).await;
+        let (_tmp, paths, store) = store_home();
+
+        let summary = import_url_with_name(&store, url.clone(), Some("Work VPN".into()))
+            .await
+            .expect("the named import");
+        let named_uid = summary.current.expect("the first profile is current");
+        assert_eq!(
+            store
+                .profiles_snapshot()
+                .get_item(&named_uid)
+                .expect("the named entry")
+                .name
+                .as_deref(),
+            Some("Work VPN"),
+            "the deep link name overrides the header filename"
+        );
+
+        let summary = import_url_with_name(&store, url, Some("   ".into()))
+            .await
+            .expect("the blank name falls back");
+        let fallback_uid = summary
+            .items
+            .iter()
+            .find(|entry| entry.kind == "remote" && entry.uid != named_uid)
+            .expect("the second entry")
+            .uid
+            .clone();
+        assert_eq!(
+            store
+                .profiles_snapshot()
+                .get_item(&fallback_uid)
+                .expect("the fallback entry")
+                .name
+                .as_deref(),
+            Some("Demo Subscription")
+        );
+        server.await.expect("the server finishes");
+        let _ = paths;
+    }
+
+    #[tokio::test]
     async fn a_refused_or_unrelated_subscription_leaves_the_store_untouched() {
+        let _guard = crate::env_lock();
         let (url, server) = serve(vec![(404, "", "not found"), (200, "", "hello: world\n")]).await;
         let (_tmp, paths, store) = store_home();
         let before_index = std::fs::read_to_string(paths.profiles_index()).expect("the index");
@@ -828,6 +892,7 @@ Subscription-Userinfo: upload=5; download=6; total=7; expire=8\r\n";
 
     #[tokio::test]
     async fn updating_replaces_the_body_and_runtime_config_and_a_failed_update_keeps_the_old_one() {
+        let _guard = crate::env_lock();
         let (url, server) = serve(vec![
             (200, HEADERS_V1, V1),
             (200, HEADERS_V2, V2),
@@ -896,6 +961,7 @@ Subscription-Userinfo: upload=5; download=6; total=7; expire=8\r\n";
 
     #[tokio::test]
     async fn selecting_a_broken_profile_rolls_back_the_index_and_runtime_config() {
+        let _guard = crate::env_lock();
         let (url_a, server_a) = serve(vec![(200, "", V1)]).await;
         let (url_b, server_b) = serve(vec![(200, "", V2)]).await;
         let (_tmp, paths, store) = store_home();
@@ -958,6 +1024,7 @@ Subscription-Userinfo: upload=5; download=6; total=7; expire=8\r\n";
 
     #[tokio::test]
     async fn deleting_profiles_removes_files_and_promotes_the_next_current() {
+        let _guard = crate::env_lock();
         let (url_a, server_a) = serve(vec![(200, "", V1)]).await;
         let (url_b, server_b) = serve(vec![(200, "", V2)]).await;
         let (_tmp, paths, store) = store_home();
@@ -1194,6 +1261,7 @@ Subscription-Userinfo: upload=5; download=6; total=7; expire=8\r\n";
 
     #[tokio::test]
     async fn updating_all_refreshes_each_remote_and_reports_the_failures() {
+        let _guard = crate::env_lock();
         let (url_a, server_a) = serve(vec![(200, HEADERS_V1, V1), (200, HEADERS_V2, V2)]).await;
         let (url_b, server_b) = serve(vec![(200, HEADERS_V1, V1), (500, "", "boom")]).await;
         let (_tmp, paths, store) = store_home();
