@@ -2,6 +2,9 @@ name: Native design screenshots
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - openchamber/p13-native-b1
 
 permissions:
   contents: read
