@@ -30,6 +30,14 @@ pub async fn rules() -> Result<String, String> {
     Err(NO_CORE.into())
 }
 
+pub async fn rule_providers() -> Result<String, String> {
+    Err(NO_CORE.into())
+}
+
+pub async fn update_rule_provider(_name: String) -> Result<(), String> {
+    Err(NO_CORE.into())
+}
+
 pub async fn delay(_name: String, _provider: String) -> Result<u32, String> {
     Err(NO_CORE.into())
 }

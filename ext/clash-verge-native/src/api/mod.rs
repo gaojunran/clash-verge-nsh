@@ -167,8 +167,8 @@ mod web;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use endpoints::{
-    close_all_connections, close_connection, configs, delay, patch_config, proxy_view, rules,
-    select, version,
+    close_all_connections, close_connection, configs, delay, patch_config, proxy_view,
+    rule_providers, rules, select, update_rule_provider, version,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use ip::ip_info;
@@ -179,6 +179,6 @@ pub use test::{delay_nodes, test_delay};
 #[cfg(target_arch = "wasm32")]
 pub use web::{
     close_all_connections, close_connection, configs, connections, connections_count, delay,
-    delay_nodes, ip_info, memory, patch_config, proxy_view, rules, select, test_delay, traffic,
-    version,
+    delay_nodes, ip_info, memory, patch_config, proxy_view, rule_providers, rules, select,
+    test_delay, traffic, update_rule_provider, version,
 };

@@ -1,0 +1,22 @@
+{
+  "providers": {
+    "fixture-domain": {
+      "behavior": "Domain",
+      "format": "YamlRule",
+      "name": "fixture-domain",
+      "ruleCount": 2,
+      "type": "Rule",
+      "vehicleType": "File",
+      "updatedAt": "2026-12-15T12:53:05.15660374+08:00"
+    },
+    "fixture-http": {
+      "behavior": "Classical",
+      "format": "TextRule",
+      "name": "fixture-http",
+      "ruleCount": 2,
+      "type": "Rule",
+      "vehicleType": "HTTP",
+      "updatedAt": "2026-12-15T12:53:05.15660374+08:00"
+    }
+  }
+}

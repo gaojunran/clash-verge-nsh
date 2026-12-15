@@ -20,17 +20,39 @@
   `shell.rules.empty`，搜索无结果显示 `shell.rules.noMatch`。web target 没有内核 socket，
   `api::rules()` 的同签名替身返回错误，页面显示错误态而不是崩溃。
 
+## 规则提供者面板（P6）
+
+- 页头按钮：仅当 `Native.ruleProviders()` 返回至少一个提供者时显示（对齐上游
+  `provider-button.tsx` 在无提供者时返回 `null`）。按钮文案复用 `rules.page.provider.trigger`。
+- 数据：页面加载时并行调用 `Native.ruleProviders()`，即 `api::rule_providers()`
+  （`GET /providers/rules`，`models::RuleProviders`），序列化成 JSON 后由 TSX 按名称排序；
+  读取失败只隐藏按钮，不影响规则列表。
+- 对话框：列出每个提供者的 `name`、`ruleCount`、`type`、`vehicleType`、`updatedAt`
+  （本地时间 `YYYY-MM-DD HH:mm:ss`）。每行一个「更新」按钮调用
+  `Native.updateRuleProvider(name)`（`PUT /providers/rules/{name}`），成功后重新读取
+  `ruleProviders()` 与 `mihomoRules()`，使 `updatedAt` 与规则数刷新；失败信息显示在对话框内。
+  web target 的两个函数在 `api/web.rs` 有同签名替身，返回没有 socket 的错误。
+- 夹具：`ext/clash-verge-native/tests/fixtures/rule-providers.json` 由
+  `scripts/mihomo-fixtures.sh` 从真实内核抓取（file + HTTP 两种提供者），`models.rs` 的测试
+  断言 behavior/format/type/vehicleType/ruleCount/updatedAt 全部按真实字段解析。
+
 ## i18n
 
 页面标题用上游 `rules.page.title`；搜索框与两种空态文案在 `locales/shell.yml` 的
 `shell.rules.search`、`shell.rules.empty`、`shell.rules.noMatch`（15 种语言）。
-原先的 `shell.comingSoon.rules` 已随页面接入删除。
+提供者面板的字段标签和状态在 `shell.rules.provider.{type,vehicle,ruleCount,updating,none}`
+（15 种语言）。原先的 `shell.comingSoon.rules` 已随页面接入删除。
 
 ## 验收
 
 - `nsh test`：`app/pages.test.tsx` 的规则页测试覆盖 3 条规则渲染与行号 1..3、
-  大小写不敏感过滤、无匹配空态、请求失败后的错误态与重试、空规则列表。
-- `cargo test`：扩展测试保持通过（本增量不改 Rust）。
-- 截图：`.tmp/shots/design/p3-rules-light.png`、`p3-rules-dark.png`（1100×720，
-  GTK 原生窗口 + 真实内核 14 条规则；dark 由侧栏主题按钮真实切换）。web target 截图
-  `.tmp/shots/design/p3-rules-web.png` 显示内核不可用错误态。
+  大小写不敏感过滤、无匹配空态、请求失败后的错误态与重试、空规则列表，以及提供者对话框
+  列出 name/type/vehicle/ruleCount/updatedAt、点击更新调用 `updateRuleProvider` 后刷新时间戳与规则数。
+- `cargo test`：`models.rs` 用真实 `rule-providers.json` 快照解析 RuleProviders。
+- 真内核 curl：`GET /providers/rules` 取 `updatedAt`，`PUT /providers/rules/p6-http` 返回 204 后
+  再取，`updatedAt` 从 `2026-12-15T13:14:40.116596708+08:00` 变为
+  `2026-12-15T13:14:41.395598001+08:00`，`ruleCount` 与 `vehicleType: HTTP` 不变。
+- 截图：`.tmp/shots/p6/rules-providers-light.png`、`rules-providers-dark.png`（1100×720，
+  GTK 原生窗口 + 真实内核，dark 由侧栏主题按钮真实切换）。web target 仍能编译并显示
+  内核不可用错误态。
+- 旧的 P3 规则页截图：`.tmp/shots/design/p3-rules-light.png`、`p3-rules-dark.png`。
