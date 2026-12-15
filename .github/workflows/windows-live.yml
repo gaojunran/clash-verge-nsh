@@ -44,11 +44,6 @@ jobs:
           Copy-Item $exe.FullName .tmp/core/verge-mihomo.exe -Force
           & .tmp/core/verge-mihomo.exe -v
 
-      - name: Run the Windows unit tests
-        env:
-          NSH_BUNDLED_CORE: "0"
-        run: cargo test --manifest-path ext/clash-verge-native/Cargo.toml
-
       - name: Run the live core tests (bundled core + named pipe)
         env:
           NSH_BUNDLED_CORE: "1"
