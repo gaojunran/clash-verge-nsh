@@ -6,7 +6,7 @@ export function SettingList(props: { title?: string; children: JSX.Element }) {
   return (
     <View class="gap-2">
       <If when={props.title}>
-        <Text class="text-[13px] font-medium text-muted-foreground">{props.title}</Text>
+        <Text class="text-(length:--text-body) font-medium text-muted-foreground">{props.title}</Text>
       </If>
       <View>{props.children}</View>
     </View>

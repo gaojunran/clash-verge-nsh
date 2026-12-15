@@ -16,8 +16,8 @@ accent colors in `theme.json` (`cssVars.light.primary` / `dark.primary`, or
   embedded executable icon.
 - `icon.icns` — 16–1024 macOS ICNS derived from the same source.
 - `icon.ico` — 16–256 Windows ICO derived from the same source.
-- `icon-light.svg` / `icon-dark.svg` — the sidebar logo in the light (`#0A66D8`)
-  and dark (`#4C9AFF`) accent.
+- `icon-light.svg` / `icon-dark.svg` — the sidebar logo in the light (`#0759BD`)
+  and dark (`#54A0FF`) accent.
 
 Run `mise exec -- node scripts/icons/build.mjs` after changing the accent or
 source art. The script finds a local Chromium/`chrome-headless-shell` (or `$CHROME`)

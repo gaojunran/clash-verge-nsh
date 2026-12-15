@@ -31,7 +31,6 @@ function RateTile(props: {
   testID: string;
   title: string;
   icon: typeof up;
-  tone: "primary" | "secondary";
   bytes: number;
 }) {
   const parts = () => trafficParts(props.bytes);
@@ -39,7 +38,6 @@ function RateTile(props: {
     <StatTile
       testID={props.testID}
       icon={props.icon}
-      tone={props.tone}
       title={props.title}
       value={parts()[0]}
       unit={`${parts()[1]}/s`}
@@ -51,7 +49,6 @@ function TotalTile(props: {
   testID: string;
   title: string;
   icon: typeof up;
-  tone: "primary" | "secondary" | "error";
   bytes: number;
 }) {
   const parts = () => trafficParts(props.bytes);
@@ -59,7 +56,6 @@ function TotalTile(props: {
     <StatTile
       testID={props.testID}
       icon={props.icon}
-      tone={props.tone}
       title={props.title}
       value={parts()[0]}
       unit={parts()[1]}
@@ -84,7 +80,7 @@ export function TrafficStatsCard() {
   const peak = () => Math.max(1024, ...samples().flatMap((sample) => [sample.up, sample.down]));
 
   return (
-    <Card testID="home-traffic" title={t("home.page.cards.trafficStats")} icon={speed} tone="secondary">
+    <Card testID="home-traffic" title={t("home.page.cards.trafficStats")} icon={speed}>
       <View class="gap-2">
         <If when={trafficGraph()}>
           <View class="h-[130px] overflow-hidden rounded-(--radius-control) bg-surface-2">
@@ -116,7 +112,6 @@ export function TrafficStatsCard() {
               testID="traffic-up"
               title={t("home.components.traffic.metrics.uploadSpeed")}
               icon={up}
-              tone="secondary"
               bytes={traffic().up}
             />
           </View>
@@ -125,7 +120,6 @@ export function TrafficStatsCard() {
               testID="traffic-down"
               title={t("home.components.traffic.metrics.downloadSpeed")}
               icon={down}
-              tone="primary"
               bytes={traffic().down}
             />
           </View>
@@ -133,7 +127,6 @@ export function TrafficStatsCard() {
             <StatTile
               testID="traffic-connections"
               icon={link}
-              tone="success"
               title={t("home.components.traffic.metrics.activeConnections")}
               value={String(connections())}
               unit=""
@@ -144,7 +137,6 @@ export function TrafficStatsCard() {
               testID="traffic-uploaded"
               title={t("shared.labels.uploaded")}
               icon={cloudUpload}
-              tone="secondary"
               bytes={traffic().upTotal}
             />
           </View>
@@ -153,7 +145,6 @@ export function TrafficStatsCard() {
               testID="traffic-downloaded"
               title={t("shared.labels.downloaded")}
               icon={cloudDownload}
-              tone="primary"
               bytes={traffic().downTotal}
             />
           </View>
@@ -163,7 +154,6 @@ export function TrafficStatsCard() {
                 testID="traffic-memory"
                 title={t("home.components.traffic.metrics.memoryUsage")}
                 icon={memoryIcon}
-                tone="error"
                 bytes={memory().inuse}
               />
             </View>

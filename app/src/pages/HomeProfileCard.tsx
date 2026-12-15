@@ -35,7 +35,6 @@ export function HomeProfileCard(props: { summary: () => Summary; onOpenProfiles:
       testID="home-profile"
       title={name()}
       icon={cloudUpload}
-      tone="info"
       action={
         <Button
           testID="home-profile-open"

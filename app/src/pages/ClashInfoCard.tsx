@@ -95,7 +95,6 @@ export function ClashInfoCard(props: {
       testID="clash-info"
       title={t("home.components.clashInfo.title")}
       icon={developerBoard}
-      tone="warning"
       action={
         <View class="flex-row items-center gap-1">
           <View testID="core-status">

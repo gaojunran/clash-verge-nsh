@@ -247,7 +247,7 @@ export function CoreLogs() {
                     {formatTime(entry().time)}
                   </Text>
                   <View class="w-[84px] shrink-0 items-start">
-                    <Chip label={levelLabel(entry().level)} tone={levelTone(entry().level)} soft />
+                    <Chip label={levelLabel(entry().level)} tone={levelTone(entry().level)} />
                   </View>
                   <Text class="min-w-0 flex-1 font-mono text-xs leading-6 text-foreground">
                     {entry().msg}

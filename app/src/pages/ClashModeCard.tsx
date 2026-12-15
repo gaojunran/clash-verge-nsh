@@ -23,7 +23,7 @@ export function ClashModeCard(props: { mode: string; busy: boolean; onSwitch: (m
   };
 
   return (
-    <Card title={t("home.page.cards.proxyMode")} icon={router} tone="info">
+    <Card title={t("home.page.cards.proxyMode")} icon={router}>
       <View class="gap-3">
         <SegmentedControl
           items={MODES.map((entry) => ({

@@ -10,8 +10,7 @@
 - **自带内核**：打包时把稳定版 mihomo v1.19.35 内嵌进 Rust 扩展，首次使用时释放到应用数据目录，离线可用。
 - **独立数据目录**：应用 id 为 `io.github.clash-verge-rev.clash-verge-nsh`，与 Tauri 版
   （`io.github.clash-verge-rev.clash-verge-rev`）互不影响。
-- **界面与文案**：沿用上游 clash-verge-rev 的视觉设计（图标卡头、两列首页、侧栏流量与主题切换）、
-  应用图标和 15 种语言文案；支持浅色 / 深色 / 跟随系统。
+- **界面与文案**：原生感重设计（中性暗色优先 token、平台自适应外壳/字体/圆角/密度、系统窗口按钮与材质降级、克制动效；见 `docs/native-design.md`），保留上游 clash-verge-rev 的信息架构与 15 种语言文案；支持浅色 / 深色 / 跟随系统。
 
 ## 能做什么
 
@@ -45,24 +44,24 @@
 
 ## 截图
 
-> 以下截图均为 1100×720 的 GTK 原生宿主真实窗口（真实 Rust 扩展与内核数据，截图方法见
+> 以下截图为 B5 原生感重设计完成后，1100×720 的 GTK 原生宿主真实窗口（真实 Rust 扩展与内核数据，截图方法见
 > `docs/linux-screenshots.md`），深色由应用内主题按钮实际切换。
 
 | 首页（浅色） | 首页（深色） |
 |---|---|
 | ![首页浅色](docs/images/home-light.png) | ![首页深色](docs/images/home-dark.png) |
 
-| 代理与链式代理（浅色） | 连接（深色） |
+| 代理（浅色） | 代理（深色） |
 |---|---|
-| ![代理链式代理](docs/images/proxies-chain-light.png) | ![连接](docs/images/connections-dark.png) |
+| ![代理浅色](docs/images/proxies-light.png) | ![代理深色](docs/images/proxies-dark.png) |
 
-| 规则（浅色） | 设置（深色） |
+| 设置（浅色） | 设置（深色） |
 |---|---|
-| ![规则](docs/images/rules-light.png) | ![设置](docs/images/settings-dark.png) |
+| ![设置浅色](docs/images/settings-light.png) | ![设置深色](docs/images/settings-dark.png) |
 
-| 备份与 WebDAV（浅色） | 在线更新（浅色） |
+| 连接（浅色） | 规则（深色） |
 |---|---|
-| ![WebDAV 备份](docs/images/webdav-light.png) | ![更新](docs/images/update-available.png) |
+| ![连接浅色](docs/images/connections-light.png) | ![规则深色](docs/images/rules-dark.png) |
 
 ## 性能实测（对比上游 clash-verge-rev v2.6.0）
 

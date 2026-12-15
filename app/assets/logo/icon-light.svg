@@ -2,6 +2,6 @@
      in theme.json (light/dark primary) or override it when running
      scripts/icons/build.mjs, which derives the sidebar SVGs, PNG, .icns and .ico. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <rect x="64" y="64" width="896" height="896" rx="208" fill="#0A66D8"/>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="#0759BD"/>
   <path d="M 328 328 L 512 704 L 696 328" fill="none" stroke="#FFFFFF" stroke-width="92" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

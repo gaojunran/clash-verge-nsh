@@ -58,7 +58,6 @@ export function SystemInfoCard(props: { info: Info; onOpenSettings: () => void }
       testID="system-info"
       title={t("home.components.systemInfo.title")}
       icon={infoIcon}
-      tone="error"
       action={
         <IconButton
           testID="system-info-settings"

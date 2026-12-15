@@ -84,7 +84,6 @@ export function TestCard() {
       testID="home-tests"
       title={t("home.components.tests.title")}
       icon={delayTest}
-      tone="primary"
       action={
         <IconButton
           testID="home-tests-all"
@@ -117,7 +116,7 @@ export function TestCard() {
                 >
                   {item().name}
                 </Text>
-                <Text class={`text-[11px] ${tone(item())}`} style={{ numberOfLines: 1 }}>
+                <Text class={`text-(length:--text-caption) ${tone(item())}`} style={{ numberOfLines: 1 }}>
                   {label(item())}
                 </Text>
               </Button>

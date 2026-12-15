@@ -1746,14 +1746,14 @@ test("the proxies group header tests all nodes through delayNodes and recolors t
   await app.waitFor("id:group-Select");
   await app.press("id:group-Select");
   await app.waitFor("id:node-delay-Select-node-a");
-  expect(app.spanStyle("text:300").color).toBe("#0a66d8ff");
+  expect(app.spanStyle("text:300").color).toBe("#0759bdff");
 
   await app.press("id:delay-Select");
   await app.waitUntil(() => groupCalls.length === 1);
   expect(groupCalls).toEqual(["Select"]);
   await app.waitFor("text:80");
-  expect(app.spanStyle("text:80").color).toBe("#1e8e3eff");
-  expect(app.spanStyle("text:450").color).toBe("#b26a00ff");
+  expect(app.spanStyle("text:80").color).toBe("#147432ff");
+  expect(app.spanStyle("text:450").color).toBe("#8f5600ff");
   expect(app.spanStyle("text:Timeout").color).toBe("#c5221fff");
   expect(app.texts()).toContain("Timeout");
 });

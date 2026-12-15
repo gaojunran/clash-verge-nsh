@@ -20,7 +20,7 @@ const DOT: Record<ChipTone, string> = {
   error: "bg-destructive",
 };
 
-export function Chip(props: { label: string; tone?: ChipTone; outlined?: boolean; soft?: boolean }) {
+export function Chip(props: { label: string; tone?: ChipTone; outlined?: boolean }) {
   const tone = () => props.tone ?? "neutral";
   return (
     <View
@@ -31,7 +31,7 @@ export function Chip(props: { label: string; tone?: ChipTone; outlined?: boolean
       <If when={tone() !== "neutral"}>
         <View class={`size-1.5 shrink-0 rounded-full ${DOT[tone()]}`} />
       </If>
-      <Text class={`text-[12px] font-medium ${TEXT[tone()]}`}>{props.label}</Text>
+      <Text class={`text-(length:--text-caption) font-medium ${TEXT[tone()]}`}>{props.label}</Text>
     </View>
   );
 }

@@ -200,6 +200,14 @@ fi
 
 export DISPLAY=$DISPLAY_NUM
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
+# Optional reduced-motion run: GTK reads `gtk-enable-animations` from its
+# settings.ini; a private config dir keeps the host's GTK settings untouched.
+if [ -n "${NSH_SHOT_REDUCE_MOTION:-}" ]; then
+  reduce_cfg=$OUT/reduce-config
+  mkdir -p "$reduce_cfg/gtk-4.0"
+  printf '[Settings]\ngtk-enable-animations=0\n' >"$reduce_cfg/gtk-4.0/settings.ini"
+  export XDG_CONFIG_HOME=$reduce_cfg
+fi
 export XDG_RUNTIME_DIR=$OUT/xdg
 mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 # No GPU and no compositor: cairo draws the GTK window, WebKit skips its

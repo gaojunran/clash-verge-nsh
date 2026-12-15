@@ -6,14 +6,15 @@ resizes and moves the window through Xlib, and saves cropped screenshots with
 scrot. Plan lines (blank lines and # comments ignored):
 
     click X Y
-    move X Y
-    down
-    up
+    move X Y [SLEEP]   # moves the pointer; optional wait (default 0.1s)
+    down [SLEEP]       # button-1 down; optional wait (default 0.1s)
+    up [SLEEP]         # button-1 up; optional wait (default 0.1s)
     key KEYSYM
     scroll X Y STEPS   # wheel down STEPS times (negative scrolls up)
     resize W H
     sleep SECONDS
     shot PATH
+    frames PREFIX COUNT INTERVAL   # rapid window frames PREFIX-0000.png ...
 """
 import ctypes
 import ctypes.util
@@ -111,15 +112,15 @@ for raw in open(sys.argv[1], encoding="utf-8"):
     elif command == "move":
         libXtst.XTestFakeMotionEvent(display, -1, int(args[0]), int(args[1]), 0)
         libX11.XFlush(display)
-        time.sleep(0.1)
+        time.sleep(float(args[2]) if len(args) > 2 else 0.1)
     elif command == "down":
         libXtst.XTestFakeButtonEvent(display, 1, 1, 0)
         libX11.XFlush(display)
-        time.sleep(0.1)
+        time.sleep(float(args[0]) if args else 0.1)
     elif command == "up":
         libXtst.XTestFakeButtonEvent(display, 1, 0, 0)
         libX11.XFlush(display)
-        time.sleep(0.1)
+        time.sleep(float(args[0]) if args else 0.1)
     elif command == "key":
         keysym = libX11.XStringToKeysym(args[0].encode())
         keycode = libX11.XKeysymToKeycode(display, keysym)
@@ -146,5 +147,19 @@ for raw in open(sys.argv[1], encoding="utf-8"):
         time.sleep(float(args[0]))
     elif command == "shot":
         shot(args[0], wid)
+    elif command == "frames":
+        prefix, count, interval = args[0], int(args[1]), float(args[2])
+        os.makedirs(os.path.dirname(prefix) or ".", exist_ok=True)
+        x, y, width, height = geometry(wid)
+        area = f"{x},{y},{width},{height}"
+        for index in range(count):
+            subprocess.run(
+                ["scrot", "-z", "-a", area, f"{prefix}-{index:04d}.png"],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            time.sleep(interval)
+        print(f"frames {prefix}-0000.png .. {prefix}-{count - 1:04d}.png")
     else:
         raise SystemExit(f"native-plan: unknown command {command}")

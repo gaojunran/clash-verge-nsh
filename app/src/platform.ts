@@ -3,6 +3,7 @@
 import { platform as platformInfo, type Theme } from "nsh";
 import type { Backdrop, TitleBarOptions } from "nsh/desktop";
 import baseTheme from "../../theme.json";
+import { MOTION_INTERACTIVE_CLASS, MOTION_SLIDE_CLASS } from "./motion";
 
 export type PlatformName = "macos" | "windows" | "linux" | "other";
 
@@ -36,6 +37,8 @@ export interface PlatformTokens {
   logoSize: number;
   wordmarkWidth: number;
   fontSans: string;
+  bodySize: number;
+  captionSize: number;
 }
 
 /** The platform token values (points for lengths); `other` follows Linux. */
@@ -53,6 +56,8 @@ export const platformTokens: Record<PlatformName, PlatformTokens> = {
     logoSize: 24,
     wordmarkWidth: 72,
     fontSans: "system-ui, sans-serif",
+    bodySize: 13,
+    captionSize: 11,
   },
   windows: {
     radiusControl: 4,
@@ -67,6 +72,8 @@ export const platformTokens: Record<PlatformName, PlatformTokens> = {
     logoSize: 28,
     wordmarkWidth: 100,
     fontSans: "system-ui, sans-serif",
+    bodySize: 14,
+    captionSize: 12,
   },
   linux: {
     radiusControl: 6,
@@ -81,6 +88,8 @@ export const platformTokens: Record<PlatformName, PlatformTokens> = {
     logoSize: 32,
     wordmarkWidth: 112,
     fontSans: '"Cantarell", "Noto Sans", system-ui, sans-serif',
+    bodySize: 14,
+    captionSize: 12,
   },
   other: {
     radiusControl: 6,
@@ -95,6 +104,8 @@ export const platformTokens: Record<PlatformName, PlatformTokens> = {
     logoSize: 32,
     wordmarkWidth: 112,
     fontSans: '"Cantarell", "Noto Sans", system-ui, sans-serif',
+    bodySize: 14,
+    captionSize: 12,
   },
 };
 
@@ -115,6 +126,8 @@ export function themeForPlatform(name: PlatformName = platformName): Theme {
         "group-gap": `${tokens.groupGap}px`,
         "titlebar-height": `${tokens.titlebarHeight}px`,
         "sidebar-width": `${tokens.sidebarWidth}px`,
+        "text-body": `${tokens.bodySize}px`,
+        "text-caption": `${tokens.captionSize}px`,
       },
     },
   };
@@ -130,6 +143,8 @@ export interface ControlChrome {
   toggleThumbClass: string;
   /** Small inner radius for chips/badges inside a radius-control surface. */
   badgeRadius: number;
+  /** The badge radius as a Tailwind arbitrary-radius utility class. */
+  badgeRadiusClass: string;
 }
 
 /** Platform control dimensions and state classes shared by the control components. */
@@ -150,13 +165,14 @@ export function controlChrome(name: PlatformName = platformName): ControlChrome 
     popoverShadowClass: shadow.cls,
     toggleTrackClass:
       `h-(--control-height) w-[${width}px] shrink-0 rounded-full bg-foreground/22 p-[${pad}px] ` +
-      "transition-colors duration-[120ms] active:duration-[80ms] motion-reduce:transition-none " +
+      `${MOTION_INTERACTIVE_CLASS} ` +
       "hover:bg-foreground/30 active:bg-foreground/35 checked:bg-primary checked:hover:bg-primary/90 " +
       "checked:active:bg-primary/80 disabled:opacity-45 focus-visible:ring-2 focus-visible:ring-primary",
     toggleThumbClass:
-      `size-[${thumb}px] rounded-full bg-white shadow-sm transition-transform duration-150 ease-out ` +
-      `motion-reduce:transition-none checked:translate-x-[${travel}px]`,
+      `size-[${thumb}px] rounded-full bg-switch-thumb ${MOTION_SLIDE_CLASS} ` +
+      `checked:translate-x-[${travel}px]`,
     badgeRadius: Math.max(2, tokens.radiusControl - 2),
+    badgeRadiusClass: `rounded-[${Math.max(2, tokens.radiusControl - 2)}px]`,
   };
 }
 

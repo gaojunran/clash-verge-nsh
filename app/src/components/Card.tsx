@@ -5,9 +5,9 @@
 import { type ImageAsset, type JSX, Text, View } from "nsh";
 import { Icon } from "./Icon";
 
-export type Tone = "primary" | "secondary" | "info" | "success" | "warning" | "error";
+type Tone = "primary" | "secondary" | "info" | "success" | "warning" | "error";
 
-export const TINT: Record<Tone | "neutral", string> = {
+const TINT: Record<Tone | "neutral", string> = {
   neutral: "tint-muted-foreground",
   primary: "tint-primary",
   secondary: "tint-secondary",
@@ -20,9 +20,7 @@ export const TINT: Record<Tone | "neutral", string> = {
 export function Card(props: {
   title: string;
   icon: ImageAsset;
-  /** Kept for call-site compatibility; grouped surfaces use a monochrome icon. */
-  tone?: Tone;
-  /** Kept for call-site compatibility; status is shown in the body, not the icon. */
+  /** Only for icons carrying status (e.g. signal bars); grouped headers are monochrome. */
   iconTone?: Tone | "neutral";
   iconLabel?: string;
   action?: JSX.Element;

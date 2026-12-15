@@ -1,7 +1,6 @@
 // A borderless numeric block: neutral `surface-2` fill, monochrome icon and a
 // caption over a value + unit, without the old tone border and icon circle.
 import { type ImageAsset, Text, View } from "nsh";
-import type { Tone } from "./Card";
 import { Icon } from "./Icon";
 
 export function StatTile(props: {
@@ -9,8 +8,6 @@ export function StatTile(props: {
   title: string;
   value: string;
   unit: string;
-  /** Kept for call-site compatibility; the block itself is neutral. */
-  tone: Tone;
   testID?: string;
 }) {
   return (

@@ -41,6 +41,7 @@ import {
   type ResolvedChainItem,
 } from "../proxy-chain";
 import { coreStartVersion } from "../core-start";
+import { MOTION_INTERACTIVE_CLASS, MOTION_SLIDE_CLASS } from "../motion";
 import {
   delayOf,
   delayTone,
@@ -311,13 +312,14 @@ function GroupHeaderRow(props: {
         testID={`group-${header().group.name}`}
         accessibilityLabel={header().group.name}
         onPress={() => props.onToggle(header().group.name)}
-        class="flex-row items-center gap-2 border-b border-separator px-2 py-1.5 transition-colors duration-[120ms] motion-reduce:transition-none hover:bg-surface-2 active:bg-foreground/10"
+        class={`flex-row items-center gap-2 border-b border-separator px-2 py-1.5 ${MOTION_INTERACTIVE_CLASS} hover:bg-surface-2 active:bg-foreground/10`}
       >
         <If when={icon() !== ""}>
           <Image
             testID={`group-icon-${header().group.name}`}
             src={icon()}
-            style={{ width: 32, height: 32, marginRight: 12, borderRadius: 6, objectFit: "cover" }}
+            class="mr-3 size-8 shrink-0 rounded-(--radius-control)"
+            style={{ objectFit: "cover" }}
           />
         </If>
         <View class="min-w-0 flex-1 gap-0.5">
@@ -347,7 +349,7 @@ function GroupHeaderRow(props: {
           <Text class="text-xs text-foreground">{t("shell.proxies.testAll")}</Text>
         </Button>
         <View
-          class="transition-transform duration-200"
+          class={MOTION_SLIDE_CLASS}
           classList={{ "rotate-180": header().open }}
         >
           <Icon src={chevron} size={20} class="tint-muted-foreground" />
@@ -392,7 +394,7 @@ function NodeRow(props: {
           props.onSelect(node().group, row().name);
         }
       }}
-      class="group mb-0.5 mx-1 h-(--row-height) flex-row items-center gap-2 rounded-(--radius-control) px-2 transition-colors duration-[120ms] motion-reduce:transition-none"
+      class={`group mb-0.5 mx-1 h-(--row-height) flex-row items-center gap-2 rounded-(--radius-control) px-2 ${MOTION_INTERACTIVE_CLASS}`}
       classList={{
         "bg-primary/12": highlighted(),
         "bg-surface": !highlighted(),
@@ -441,7 +443,7 @@ function NodeRow(props: {
       </If>
       <If when={props.chainMode === true}>
         <If when={inChain()}>
-          <Chip label={chainLabel()} tone="primary" soft />
+          <Chip label={chainLabel()} tone="primary" />
         </If>
       </If>
       <If when={props.chainMode !== true && row().current}>

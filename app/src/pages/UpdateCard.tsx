@@ -142,7 +142,6 @@ export function UpdateCard() {
         testID="update-card"
         title={t("shell.update.title")}
         icon={cloudDownload}
-        tone="info"
         action={
           <IconButton
             testID="update-dismiss"

@@ -2,6 +2,7 @@
 // color with a sliding pill, no underline tail or press bounce.
 import { type ImageAsset, Text, View } from "nsh";
 import { Button } from "nsh/base";
+import { MOTION_INTERACTIVE_CLASS, MOTION_SLIDE_CLASS } from "../motion";
 import { Icon } from "./Icon";
 
 export interface SegmentItem {
@@ -12,7 +13,7 @@ export interface SegmentItem {
 }
 
 export const SEGMENTED_INDICATOR_CLASS =
-  "absolute inset-y-0 left-0 rounded-(--radius-control) bg-surface shadow-sm transition-transform duration-150 ease-out motion-reduce:transition-none";
+  `absolute inset-y-0 left-0 rounded-(--radius-control) bg-surface ${MOTION_SLIDE_CLASS}`;
 
 export function SegmentedControl(props: {
   items: SegmentItem[];
@@ -45,7 +46,7 @@ export function SegmentedControl(props: {
                 selected={selected()}
                 disabled={props.disabled}
                 onPress={() => props.onChange(item().value)}
-                class="relative h-full flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-3 transition-colors duration-[120ms] motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-45"
+                class={`relative h-full flex-1 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) px-3 ${MOTION_INTERACTIVE_CLASS} focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-45`}
               >
                 <If when={item().icon}>
                   <Icon
@@ -55,7 +56,7 @@ export function SegmentedControl(props: {
                   />
                 </If>
                 <Text
-                  class={`text-[13px] font-medium ${selected() ? "text-primary" : "text-muted-foreground"}`}
+                  class={`text-(length:--text-body) font-medium ${selected() ? "text-primary" : "text-muted-foreground"}`}
                   style={{ numberOfLines: 1 }}
                 >
                   {item().label}

@@ -3,6 +3,7 @@
 // disabled states (`docs/native-design-plan.md` §5.2).
 import { type JSX, Text } from "nsh";
 import { Button as BaseButton } from "nsh/base";
+import { MOTION_INTERACTIVE_CLASS } from "../motion";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -27,8 +28,8 @@ const VARIANT: Record<ButtonVariant, { root: string; text: string }> = {
 
 export const BUTTON_BASE_CLASS =
   "h-(--control-height) shrink-0 flex-row items-center justify-center gap-1.5 rounded-(--radius-control) " +
-  "border px-3 text-sm font-medium transition-colors duration-[120ms] active:duration-[80ms] " +
-  "motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-45";
+  `border px-3 text-sm font-medium ${MOTION_INTERACTIVE_CLASS} ` +
+  "focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-45";
 
 export function buttonClass(variant: ButtonVariant = "secondary", extra = ""): string {
   return `${BUTTON_BASE_CLASS} ${VARIANT[variant].root} ${extra}`;

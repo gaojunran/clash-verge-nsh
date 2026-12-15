@@ -137,7 +137,6 @@ export function NetworkCard(props: { verge: Record<string, unknown>; info: AppIn
       testID="home-network"
       title={t("home.page.cards.networkSettings")}
       icon={dns}
-      tone="primary"
     >
       <View class="gap-1">
         <SettingItem

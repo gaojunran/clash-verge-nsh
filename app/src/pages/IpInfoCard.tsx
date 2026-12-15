@@ -67,7 +67,6 @@ export function IpInfoCard() {
       testID="ip-info"
       title={t("home.components.ipInfo.title")}
       icon={location}
-      tone="info"
       action={
         <IconButton
           testID="ip-info-refresh"
@@ -147,7 +146,7 @@ export function IpInfoCard() {
             </View>
           </View>
           <View class="flex-row items-center justify-between border-t border-separator pt-2">
-            <Text class="text-[11px] text-muted-foreground">
+            <Text class="text-(length:--text-caption) text-muted-foreground">
               {`${visible()?.countryCode || "N/A"}, ${coordinate(visible()?.longitude ?? 0)}, ${coordinate(visible()?.latitude ?? 0)}`}
             </Text>
           </View>

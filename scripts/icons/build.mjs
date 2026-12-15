@@ -76,8 +76,9 @@ function render(svg, size) {
   return readFileSync(out);
 }
 
-const lightSvg = source.replaceAll("#0A66D8", accentLight);
-const darkSvg = source.replaceAll("#0A66D8", accentDark);
+const accentFill = /fill="#[0-9A-Fa-f]{6}"/;
+const lightSvg = source.replace(accentFill, `fill="${accentLight}"`);
+const darkSvg = source.replace(accentFill, `fill="${accentDark}"`);
 
 function writeIcns(pngs) {
   const entries = [

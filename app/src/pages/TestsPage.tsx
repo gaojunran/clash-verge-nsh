@@ -114,14 +114,14 @@ function NodeRowItem(props: {
           {row().name}
         </Text>
         <If when={row().provider}>
-          <Text class="text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+          <Text class="text-(length:--text-caption) text-muted-foreground" style={{ numberOfLines: 1 }}>
             {row().provider}
           </Text>
         </If>
       </View>
       <If
         when={!row().testing}
-        else={<Chip label={label()} tone="neutral" soft />}
+        else={<Chip label={label()} tone="neutral" />}
       >
         <Chip label={label()} tone={tone()} />
       </If>
@@ -175,7 +175,7 @@ function SiteRowItem(props: {
         </If>
       </View>
       <If when={props.testing()}>
-        <Chip label={t("home.components.currentProxy.status.testing")} tone="neutral" soft />
+        <Chip label={t("home.components.currentProxy.status.testing")} tone="neutral" />
       </If>
       <If when={!props.testing() && outcome() === null}>
         <Text class="text-xs text-muted-foreground">
@@ -383,7 +383,6 @@ export function TestsPage() {
               <Card
                 title={t("shell.tests.nodes")}
                 icon={delayTest}
-                tone="primary"
                 action={
                   <View class="w-56">
                     <FieldSelect
@@ -426,7 +425,7 @@ export function TestsPage() {
             </View>
 
             <View testID="tests-sites-card">
-              <Card title={t("home.components.tests.title")} icon={globe} tone="info">
+              <Card title={t("home.components.tests.title")} icon={globe}>
                 <View>
                   <Each of={sites}>
                     {(item, index) => (

@@ -6,6 +6,7 @@ import { cleanup, effect, signal, Text, View } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import { MOTION_INTERACTIVE_CLASS } from "../motion";
 import checkCircle from "../../assets/icons/ui/check-circle.svg";
 import clearIcon from "../../assets/icons/ui/clear.svg";
 import cloudDownload from "../../assets/icons/ui/cloud-download.svg";
@@ -124,7 +125,7 @@ function ProfileCard(props: {
   return (
     <View
       testID={`profile-${props.entry().uid}`}
-      class="flex-row items-center gap-3 rounded-(--radius-surface) px-3 py-2 pr-4 transition-colors duration-[120ms] motion-reduce:transition-none"
+      class={`flex-row items-center gap-3 rounded-(--radius-surface) px-3 py-2 pr-4 ${MOTION_INTERACTIVE_CLASS}`}
       classList={{
         "bg-primary/12": props.selected(),
         "bg-surface hover:bg-surface-2 active:bg-foreground/10": !props.selected(),
@@ -310,7 +311,6 @@ function ChainCard(props: {
       testID="profiles-chain"
       title={t("shell.profiles.chainTitle")}
       icon={developerBoard}
-      tone="secondary"
       noPadding
       action={
         <Text class="text-xs text-muted-foreground">{t("shell.profiles.chainHint")}</Text>

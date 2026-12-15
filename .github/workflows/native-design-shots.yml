@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - openchamber/p13-native-b1
+      - openchamber/p13-native-b5
 
 permissions:
   contents: read

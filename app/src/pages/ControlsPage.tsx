@@ -18,11 +18,12 @@ import { PageHeader } from "../components/PageHeader";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { TypeBadge } from "../components/TypeBadge";
+import { controlChrome } from "../platform";
 
 function Section(props: { title: string; children: JSX.Element; class?: string }) {
   return (
     <View class={`min-w-0 flex-1 gap-2.5 rounded-(--radius-control) border border-separator bg-card p-3 ${props.class ?? ""}`}>
-      <Text class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+      <Text class="text-(length:--text-caption) font-semibold uppercase tracking-wider text-muted-foreground">
         {props.title}
       </Text>
       {props.children}
@@ -34,12 +35,13 @@ function StateLabel(props: { label: string; children: JSX.Element }) {
   return (
     <View class="items-center gap-1">
       {props.children}
-      <Text class="text-[10px] text-muted-foreground">{props.label}</Text>
+      <Text class="text-(length:--text-caption) text-muted-foreground">{props.label}</Text>
     </View>
   );
 }
 
 export function ControlsPage() {
+  const chrome = controlChrome();
   const toggleA = signal(true);
   const toggleB = signal(false);
   const segment = signal("rule");
@@ -164,8 +166,8 @@ export function ControlsPage() {
                   testID="controls-checkbox-on"
                   checked={check()}
                   onChange={({ checked }) => check.set(checked)}
-                  indicatorClass="group size-[18px] shrink-0 items-center justify-center rounded-[4px] border border-input bg-surface checked:border-primary checked:bg-primary"
-                  indicator={<Text class="hidden text-[11px] font-bold text-primary-foreground group-checked:flex">✓</Text>}
+                  indicatorClass={`group size-[18px] shrink-0 items-center justify-center ${chrome.badgeRadiusClass} border border-input bg-surface checked:border-primary checked:bg-primary`}
+                  indicator={<Text class="hidden text-(length:--text-caption) font-semibold text-primary-foreground group-checked:flex">✓</Text>}
                 />
               </StateLabel>
               <StateLabel label="unchecked">
@@ -173,8 +175,8 @@ export function ControlsPage() {
                   testID="controls-checkbox-off"
                   checked={false}
                   onChange={() => {}}
-                  indicatorClass="group size-[18px] shrink-0 items-center justify-center rounded-[4px] border border-input bg-surface"
-                  indicator={<Text class="hidden text-[11px] font-bold text-primary-foreground group-checked:flex">✓</Text>}
+                  indicatorClass={`group size-[18px] shrink-0 items-center justify-center ${chrome.badgeRadiusClass} border border-input bg-surface`}
+                  indicator={<Text class="hidden text-(length:--text-caption) font-semibold text-primary-foreground group-checked:flex">✓</Text>}
                 />
               </StateLabel>
               <StateLabel label="disabled">
@@ -183,7 +185,7 @@ export function ControlsPage() {
                   checked={false}
                   disabled
                   onChange={() => {}}
-                  indicatorClass="group size-[18px] shrink-0 items-center justify-center rounded-[4px] border border-input bg-surface opacity-45"
+                  indicatorClass={`group size-[18px] shrink-0 items-center justify-center ${chrome.badgeRadiusClass} border border-input bg-surface opacity-45`}
                   indicator={<Text class="hidden" />}
                 />
               </StateLabel>

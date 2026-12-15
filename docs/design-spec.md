@@ -1,6 +1,6 @@
 # 设计规范与差距清单（对照 clash-verge-rev `56cae8e6`）
 
-> **视觉方向已被 `docs/native-design-plan.md` 取代。** 本文只保留为上游对照与历史记录；B0/B1 实施记录见 `docs/native-design.md`，后续 B2–B5 以 native design plan 为准。
+> **视觉方向已被 `docs/native-design-plan.md` 取代（B0–B5 已完成，最终实现、token、动效与对比度记录见 `docs/native-design.md`）。** 本文只保留为上游对照与历史记录，其中的 MUI 颜色、圆角、字号与布局数值不再作为当前实现规范。
 
 用户评价：「设计差一点」。本文把这个「差一点」拆成可执行的数值与结构，写清上游是什么、我们是什么、怎么改。
 

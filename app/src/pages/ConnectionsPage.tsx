@@ -24,6 +24,7 @@ import { PageHeader } from "../components/PageHeader";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { TypeBadge } from "../components/TypeBadge";
 import { byteRate, bytes } from "../proxy-view";
+import { MOTION_INTERACTIVE_CLASS } from "../motion";
 
 interface ConnectionRow {
   id: string;
@@ -235,7 +236,7 @@ function ColumnHeaderCell(props: {
           {t(column().label)}
         </Text>
         <If when={active()}>
-          <Text class="text-[10px] text-primary">{props.sort()?.desc ? "▼" : "▲"}</Text>
+          <Text class="text-(length:--text-caption) text-primary">{props.sort()?.desc ? "▼" : "▲"}</Text>
         </If>
       </View>
     </Button>
@@ -257,7 +258,7 @@ function ConnectionRowItem(props: {
     >
       <View
         testID={`connection-open-${row().id}`}
-        class="min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius-control) px-1.5 py-0.5 transition-colors duration-[120ms] motion-reduce:transition-none hover:bg-surface-2 active:bg-foreground/10"
+        class={`min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius-control) px-1.5 py-0.5 ${MOTION_INTERACTIVE_CLASS} hover:bg-surface-2 active:bg-foreground/10`}
         onPress={() => props.onOpen(row())}
       >
         <Each of={props.columns()} key={(column) => column.key}>
@@ -483,7 +484,7 @@ export function ConnectionsPage() {
           class="flex-1"
         />
         <If when={paused()}>
-          <Chip label={t("shell.connections.paused")} tone="warning" soft />
+          <Chip label={t("shell.connections.paused")} tone="warning" />
         </If>
       </View>
 

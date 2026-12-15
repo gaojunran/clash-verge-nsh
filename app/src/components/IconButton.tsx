@@ -3,6 +3,7 @@
 import type { ImageAsset } from "nsh";
 import { Button, Tooltip } from "nsh/base";
 import { platformName, platformTokens } from "../platform";
+import { MOTION_INTERACTIVE_CLASS, MOTION_POPOVER_CLASS, MOTION_POPOVER_STARTING_CLASS } from "../motion";
 import { Icon } from "./Icon";
 
 export function IconButton(props: {
@@ -26,8 +27,16 @@ export function IconButton(props: {
       disabled={props.disabled}
       selected={props.selected}
       onPress={props.onPress}
-      tooltip={<Tooltip class="rounded-(--radius-control) border border-separator bg-popover px-2 py-1 text-[11px] text-popover-foreground">{props.label}</Tooltip>}
-      class="h-(--control-height) w-(--control-height) items-center justify-center rounded-(--radius-control) transition-colors duration-[120ms] active:duration-[80ms] motion-reduce:transition-none hover:bg-surface-2 active:bg-foreground/10 selected:bg-primary/12 focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-45"
+      tooltip={
+        <Tooltip
+          class={`rounded-(--radius-control) border border-separator bg-popover px-2 py-1 text-(length:--text-caption) text-popover-foreground ${MOTION_POPOVER_CLASS}`}
+          startingClass={MOTION_POPOVER_STARTING_CLASS}
+          endingClass={MOTION_POPOVER_STARTING_CLASS}
+        >
+          {props.label}
+        </Tooltip>
+      }
+      class={`h-(--control-height) w-(--control-height) items-center justify-center rounded-(--radius-control) ${MOTION_INTERACTIVE_CLASS} hover:bg-surface-2 active:bg-foreground/10 selected:bg-primary/12 focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-45`}
     >
       <Icon
         src={props.icon}

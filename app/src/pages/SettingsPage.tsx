@@ -469,7 +469,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
   const languageName = () => languages().find(({ tag }) => tag === language())?.name ?? language();
 
   return (
-    <Card testID="settings-system" title={t("settings.sections.system.title")} icon={themeSystem} tone="primary">
+    <Card testID="settings-system" title={t("settings.sections.system.title")} icon={themeSystem}>
       <SettingGroups>
       <SettingList title={t("shell.settings.general")}>
         <SettingItem
@@ -796,7 +796,6 @@ function CoreCard(props: { info: AppInfo; corePath: string }) {
       testID="settings-core"
       title={t("settings.sections.clash.title")}
       icon={router}
-      tone="info"
       action={
         <Chip
           label={statusLabel()}
@@ -1018,7 +1017,6 @@ function ClashConfigCard(props: { verge: Record<string, unknown>; initial: Clash
       testID="settings-clash-config"
       title={t("shell.settings.clashConfig")}
       icon={settingsIcon}
-      tone="secondary"
     >
       <SettingGroups>
         <SettingList>
@@ -1204,7 +1202,6 @@ function DisplayCard(props: { verge: Record<string, unknown> }) {
       testID="settings-verge-basic"
       title={t("settings.components.verge.basic.title")}
       icon={developerBoard}
-      tone="success"
     >
       <SettingGroups>
         <SettingList title={t("shell.settings.display")}>
@@ -1496,7 +1493,6 @@ function AboutCard(props: {
       testID="settings-about"
       title={t("settings.components.verge.advanced.title")}
       icon={infoIcon}
-      tone="warning"
     >
       <SettingGroups>
         <SettingList title={t("shell.settings.about")}>

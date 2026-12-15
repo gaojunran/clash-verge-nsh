@@ -278,16 +278,16 @@ export function RulesPage() {
                         />
                       </View>
                       <View class="flex-row flex-wrap items-center gap-2">
-                        <Text class="text-[11px] text-muted-foreground">
+                        <Text class="text-(length:--text-caption) text-muted-foreground">
                           {`${t("shell.rules.provider.type")}: ${provider().type || "—"}`}
                         </Text>
-                        <Text class="text-[11px] text-muted-foreground">
+                        <Text class="text-(length:--text-caption) text-muted-foreground">
                           {`${t("shell.rules.provider.vehicle")}: ${provider().vehicleType || "—"}`}
                         </Text>
                       </View>
                       <Text
                         testID={`rule-provider-updated-${provider().name}`}
-                        class="text-[11px] text-muted-foreground"
+                        class="text-(length:--text-caption) text-muted-foreground"
                         style={{ numberOfLines: 1 }}
                       >
                         {`${t("shared.labels.updateAt")}: ${formatProviderTime(provider().updatedAt)}`}
