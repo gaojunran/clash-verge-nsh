@@ -957,7 +957,19 @@ mod tests {
             },
             time::Duration,
         };
-        use tokio::io::{AsyncBufReadExt as _, BufReader};
+        use tokio::io::{AsyncBufReadExt as _, AsyncRead, BufReader};
+
+        async fn forward(
+            stream: impl AsyncRead + Unpin + Send + 'static,
+            sender: tokio::sync::mpsc::Sender<String>,
+        ) {
+            let mut lines = BufReader::new(stream).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if sender.send(line).await.is_err() {
+                    break;
+                }
+            }
+        }
 
         let _exclusive = exclusive();
 
@@ -1024,23 +1036,34 @@ mod tests {
             .arg("-ext-ctl-unix")
             .arg(&legacy)
             .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .expect("the core starts with the legacy path");
-        let mut stderr = BufReader::new(child.stderr.take().expect("stderr")).lines();
+        let (sender, mut output) = tokio::sync::mpsc::channel(64);
+        let stdout = child.stdout.take().expect("stdout");
+        let stderr = child.stderr.take().expect("stderr");
+        let stdout_task = tokio::spawn(forward(stdout, sender.clone()));
+        let stderr_task = tokio::spawn(forward(stderr, sender));
         let mut captured = String::new();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while let Ok(Ok(Some(line))) = tokio::time::timeout_at(deadline, stderr.next_line()).await {
-            captured.push_str(&line);
-            captured.push('\n');
-            if line.contains("External controller unix listen error") {
-                break;
+        loop {
+            match tokio::time::timeout_at(deadline, output.recv()).await {
+                Ok(Some(line)) => {
+                    captured.push_str(&line);
+                    captured.push('\n');
+                    if line.contains("External controller unix listen error") {
+                        break;
+                    }
+                }
+                Ok(None) | Err(_) => break,
             }
         }
         let _ = child.kill().await;
         let _ = child.wait().await;
-        println!("legacy-path core stderr:\n{captured}");
+        stdout_task.abort();
+        stderr_task.abort();
+        println!("legacy-path core output:\n{captured}");
         assert!(
             captured.contains("External controller unix listen error")
                 && captured.contains("bind:"),
