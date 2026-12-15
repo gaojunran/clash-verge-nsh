@@ -64,6 +64,7 @@ const PATCH_KEYS: &[&str] = &[
     "mode",
     "external-controller",
     "secret",
+    "dns",
 ];
 
 /// Keys mihomo applies when it binds or authenticates, not on `PUT /configs`.
@@ -113,6 +114,10 @@ impl IClashTemp {
             Self::validate_value(key, value)?;
         }
         for (key, value) in patch {
+            if key.as_str() == Some("dns") && matches!(value, Value::Null) {
+                self.0.remove(key);
+                continue;
+            }
             let value = match (key.as_str(), value) {
                 (Some("external-controller"), Value::String(address)) => {
                     let address = address.trim();
@@ -154,6 +159,99 @@ impl IClashTemp {
     /// Removes the TUN section from the layer when the switch is turned off.
     pub fn remove_tun(&mut self) {
         self.0.remove("tun");
+    }
+
+    /// Upstream's default `dns` section (`src-tauri/src/utils/init.rs:339-414`),
+    /// used when DNS overwrite is switched on.
+    pub fn default_dns_config() -> Mapping {
+        let strings = |values: &[&str]| {
+            Value::Sequence(values.iter().map(|value| Value::from(*value)).collect())
+        };
+        let mut fallback_filter = Mapping::new();
+        fallback_filter.insert("geoip".into(), true.into());
+        fallback_filter.insert("geoip-code".into(), "CN".into());
+        fallback_filter.insert("ipcidr".into(), strings(&["240.0.0.0/4", "0.0.0.0/32"]));
+        fallback_filter.insert(
+            "domain".into(),
+            strings(&["+.google.com", "+.facebook.com", "+.youtube.com"]),
+        );
+
+        let mut dns = Mapping::new();
+        dns.insert("enable".into(), true.into());
+        dns.insert("ipv6".into(), true.into());
+        dns.insert("listen".into(), ":53".into());
+        dns.insert("enhanced-mode".into(), "fake-ip".into());
+        dns.insert("fake-ip-range".into(), "198.18.0.1/16".into());
+        dns.insert("fake-ip-range6".into(), "fdfe:dcba:9876::1/64".into());
+        dns.insert("fake-ip-filter-mode".into(), "blacklist".into());
+        dns.insert("prefer-h3".into(), false.into());
+        dns.insert("respect-rules".into(), false.into());
+        dns.insert("use-hosts".into(), false.into());
+        dns.insert("use-system-hosts".into(), false.into());
+        dns.insert(
+            "fake-ip-filter".into(),
+            strings(&[
+                "*.lan",
+                "*.local",
+                "*.arpa",
+                "time.*.com",
+                "ntp.*.com",
+                "+.market.xiaomi.com",
+                "localhost.ptlogin2.qq.com",
+                "*.msftncsi.com",
+                "www.msftconnecttest.com",
+            ]),
+        );
+        dns.insert(
+            "default-nameserver".into(),
+            strings(&[
+                "system",
+                "223.6.6.6",
+                "8.8.8.8",
+                "2400:3200::1",
+                "2001:4860:4860::8888",
+            ]),
+        );
+        dns.insert(
+            "nameserver".into(),
+            strings(&[
+                "8.8.8.8",
+                "https://doh.pub/dns-query",
+                "https://dns.alidns.com/dns-query",
+            ]),
+        );
+        dns.insert("fallback".into(), Value::Sequence(Vec::new()));
+        dns.insert("nameserver-policy".into(), Mapping::new().into());
+        dns.insert(
+            "proxy-server-nameserver".into(),
+            Value::Sequence(Vec::new()),
+        );
+        dns.insert("direct-nameserver".into(), Value::Sequence(Vec::new()));
+        dns.insert("direct-nameserver-follow-policy".into(), false.into());
+        dns.insert("fallback-filter".into(), fallback_filter.into());
+        dns
+    }
+
+    /// The default DNS patch as JSON (`{"dns": {...}}`), ready for
+    /// `patchClashConfig` when the DNS overwrite switch turns on.
+    pub fn default_dns_json() -> String {
+        let mut root = Mapping::new();
+        root.insert("dns".into(), Self::default_dns_config().into());
+        Self(root).to_json_string()
+    }
+
+    /// Makes the existing DNS section compatible with TUN: fake-ip enabled
+    /// with the default ranges, keeping hand-edited nameservers.
+    pub fn ensure_dns_fake_ip(&mut self) {
+        let Some(Value::Mapping(dns)) = self.0.get_mut("dns") else {
+            return;
+        };
+        dns.insert("enable".into(), true.into());
+        dns.insert("enhanced-mode".into(), "fake-ip".into());
+        dns.entry("fake-ip-range".into())
+            .or_insert("198.18.0.1/16".into());
+        dns.entry("fake-ip-range6".into())
+            .or_insert("fdfe:dcba:9876::1/64".into());
     }
 
     /// Parses the JSON object a patch call sends into the YAML mapping the layer holds.
@@ -238,10 +336,76 @@ impl IClashTemp {
                 Some(_) => Ok(()),
                 None => Err("patchClashConfig: \"secret\" must be a string".into()),
             },
+            "dns" => match value {
+                Value::Null => Ok(()),
+                Value::Mapping(dns) => Self::validate_dns(dns),
+                _ => Err("patchClashConfig: \"dns\" must be a mapping or null".into()),
+            },
             _ => Err(format!(
                 "patchClashConfig: \"{key}\" is not an editable Clash setting"
             )),
         }
+    }
+
+    fn validate_dns(dns: &Mapping) -> Result<(), String> {
+        let invalid = |key: &str, expected: &str| {
+            format!("patchClashConfig: \"dns.{key}\" must be {expected}")
+        };
+        for (key, value) in dns {
+            let key = key
+                .as_str()
+                .ok_or_else(|| "patchClashConfig: every dns key must be a string".to_owned())?;
+            match key {
+                "enable"
+                | "ipv6"
+                | "prefer-h3"
+                | "respect-rules"
+                | "use-hosts"
+                | "use-system-hosts"
+                | "direct-nameserver-follow-policy" => {
+                    if value.as_bool().is_none() {
+                        return Err(invalid(key, "true or false"));
+                    }
+                }
+                "listen" | "fake-ip-range" | "fake-ip-range6" => {
+                    if value.as_str().is_none() {
+                        return Err(invalid(key, "a string"));
+                    }
+                }
+                "enhanced-mode" => match value.as_str() {
+                    Some("fake-ip" | "redir-host") => {}
+                    _ => return Err(invalid(key, "fake-ip or redir-host")),
+                },
+                "fake-ip-filter-mode" => match value.as_str() {
+                    Some("blacklist" | "whitelist") => {}
+                    _ => return Err(invalid(key, "blacklist or whitelist")),
+                },
+                "fake-ip-filter"
+                | "default-nameserver"
+                | "nameserver"
+                | "fallback"
+                | "proxy-server-nameserver"
+                | "direct-nameserver" => {
+                    let valid = value
+                        .as_sequence()
+                        .is_some_and(|items| items.iter().all(|item| item.as_str().is_some()));
+                    if !valid {
+                        return Err(invalid(key, "a list of strings"));
+                    }
+                }
+                "nameserver-policy" | "fallback-filter" => {
+                    if value.as_mapping().is_none() {
+                        return Err(invalid(key, "a mapping"));
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "patchClashConfig: \"dns.{key}\" is not an editable DNS setting"
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn json_to_yaml(value: &serde_json::Value) -> Value {
@@ -608,7 +772,17 @@ mod tests {
         let paths = Paths::at("/tmp/app");
         let before = IClashTemp::template(&paths);
         let invalid = [
-            (r#"{"dns": {"enable": true}}"#, "not an editable"),
+            (r#"{"dns": {"enable": "yes"}}"#, "true or false"),
+            (
+                r#"{"dns": {"enhanced-mode": "direct"}}"#,
+                "fake-ip or redir-host",
+            ),
+            (r#"{"dns": {"nameserver": [53]}}"#, "a list of strings"),
+            (
+                r#"{"dns": {"unknown-key": true}}"#,
+                "not an editable DNS setting",
+            ),
+            (r#"{"dns": 42}"#, "a mapping or null"),
             (r#"{"mixed-port": 0}"#, "port number"),
             (r#"{"mixed-port": 70000}"#, "port number"),
             (r#"{"mixed-port": "7890"}"#, "port number"),
@@ -631,6 +805,70 @@ mod tests {
                 "a refused patch leaves the layer unchanged: {json}"
             );
         }
+    }
+
+    #[test]
+    fn the_default_dns_patch_matches_upstream_and_null_removes_the_section() {
+        let paths = Paths::at("/tmp/app");
+        let mut clash = IClashTemp::template(&paths);
+        let patch = IClashTemp::patch_from_json(&IClashTemp::default_dns_json())
+            .expect("the default DNS patch parses");
+        clash
+            .patch_config(&patch)
+            .expect("the default DNS patch is accepted");
+        let dns = clash
+            .0
+            .get("dns")
+            .and_then(Value::as_mapping)
+            .expect("dns section");
+        assert_eq!(dns.get("enable"), Some(&Value::Bool(true)));
+        assert_eq!(dns.get("enhanced-mode"), Some(&Value::from("fake-ip")));
+        assert_eq!(
+            dns.get("fake-ip-range"),
+            Some(&Value::from("198.18.0.1/16"))
+        );
+        assert_eq!(dns.get("listen"), Some(&Value::from(":53")));
+        assert_eq!(
+            dns.get("default-nameserver"),
+            Some(&Value::Sequence(vec![
+                "system".into(),
+                "223.6.6.6".into(),
+                "8.8.8.8".into(),
+                "2400:3200::1".into(),
+                "2001:4860:4860::8888".into(),
+            ]))
+        );
+
+        let remove = IClashTemp::patch_from_json(r#"{"dns": null}"#).expect("valid JSON");
+        clash.patch_config(&remove).expect("null removes dns");
+        assert!(clash.0.get("dns").is_none());
+    }
+
+    #[test]
+    fn ensure_dns_fake_ip_overrides_redir_host_and_keeps_nameservers() {
+        let paths = Paths::at("/tmp/app");
+        let mut clash = IClashTemp::template(&paths);
+        let patch = IClashTemp::patch_from_json(
+            r#"{"dns": {"enable": false, "enhanced-mode": "redir-host", "nameserver": ["1.1.1.1"]}}"#,
+        )
+        .expect("valid JSON");
+        clash.patch_config(&patch).expect("accepted");
+        clash.ensure_dns_fake_ip();
+        let dns = clash
+            .0
+            .get("dns")
+            .and_then(Value::as_mapping)
+            .expect("dns section");
+        assert_eq!(dns.get("enable"), Some(&Value::Bool(true)));
+        assert_eq!(dns.get("enhanced-mode"), Some(&Value::from("fake-ip")));
+        assert_eq!(
+            dns.get("fake-ip-range"),
+            Some(&Value::from("198.18.0.1/16"))
+        );
+        assert_eq!(
+            dns.get("nameserver"),
+            Some(&Value::Sequence(vec!["1.1.1.1".into()]))
+        );
     }
 
     #[test]

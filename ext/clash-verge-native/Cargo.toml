@@ -124,7 +124,7 @@ tristr = { git = "https://github.com/Tunglies/tristr", rev = "d849e5cff47a570849
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1.54", features = ["sync", "rt", "macros", "process", "time", "io-util", "net"] }
+tokio = { version = "1.54", features = ["sync", "rt", "macros", "process", "time", "io-util", "net", "test-util"] }
 
 # P1 links the whole upstream crate set so the git rev is proven to resolve in
 # one place; only `clash-verge-i18n` answers a call until P2's runtime uses the

@@ -8,7 +8,15 @@
 //! `gsettings` failures are otherwise invisible (the crate only checks that the
 //! command spawned, not that it exited successfully).
 
-use tokio::sync::Mutex;
+use std::{
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use tokio::sync::{Mutex, Notify};
 
 use crate::store::{Config, verge::IVerge};
 
@@ -145,6 +153,100 @@ pub async fn sync_system_proxy(store: &Config) -> Result<(), String> {
     .await
 }
 
+/// Upstream's guard interval (`proxy_guard_duration`), at least one second.
+pub fn guard_interval(store: &Config) -> Duration {
+    let seconds = store
+        .verge_snapshot()
+        .proxy_guard_duration
+        .unwrap_or(30)
+        .max(1);
+    Duration::from_secs(seconds)
+}
+
+/// The guard only rewrites the OS proxy while both switches are on.
+fn guard_enabled(store: &Config) -> bool {
+    let verge = store.verge_snapshot();
+    verge.enable_system_proxy.unwrap_or(false) && verge.enable_proxy_guard.unwrap_or(false)
+}
+
+/// Re-applies the system proxy once, if the guard is active. Returns whether
+/// the OS was touched. The applier is a parameter so tests can record calls.
+pub async fn reapply_guard_with<F, Fut>(store: &Config, apply: F) -> Result<bool, String>
+where
+    F: Fn(u16, String, bool) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let verge = store.verge_snapshot();
+    if !verge.enable_system_proxy.unwrap_or(false) || !verge.enable_proxy_guard.unwrap_or(false) {
+        return Ok(false);
+    }
+    apply(mixed_port(store), bypass_for(&verge), true).await?;
+    Ok(true)
+}
+
+/// The timer loop: applies at once when both switches are on, then every
+/// `proxy_guard_duration` seconds, waking early when the settings change.
+pub async fn guard_loop_with<F, Fut>(store: &'static Config, wake: Arc<Notify>, apply: F)
+where
+    F: Fn(u16, String, bool) -> Fut + Send + Sync,
+    Fut: std::future::Future<Output = Result<(), String>> + Send,
+{
+    loop {
+        if guard_enabled(store) {
+            if let Err(error) = reapply_guard_with(store, &apply).await {
+                eprintln!("proxy guard: {error}");
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(guard_interval(store)) => {}
+                _ = wake.notified() => {}
+            }
+        } else {
+            wake.notified().await;
+        }
+    }
+}
+
+static GUARD_STARTED: AtomicBool = AtomicBool::new(false);
+static GUARD_WAKE: OnceLock<Arc<Notify>> = OnceLock::new();
+
+/// Starts the background guard once per process on its own runtime thread.
+/// Called when the shell mounts; it does not need the UI reactive runtime.
+pub fn start_proxy_guard() {
+    if GUARD_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let wake = GUARD_WAKE.get_or_init(|| Arc::new(Notify::new())).clone();
+    let store = crate::store::config();
+    let spawned = std::thread::Builder::new()
+        .name("proxy-guard".into())
+        .spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                eprintln!("proxy guard: could not build its runtime");
+                return;
+            };
+            runtime.block_on(guard_loop_with(
+                store,
+                wake,
+                |port, bypass, enable| async move { apply_os(port, bypass, enable).await },
+            ));
+        });
+    if let Err(error) = spawned {
+        GUARD_STARTED.store(false, Ordering::SeqCst);
+        eprintln!("proxy guard: could not start its thread: {error}");
+    }
+}
+
+/// Wakes the guard task after `verge.yaml` changed so a new interval or a
+/// switched-off guard takes effect at once.
+pub fn wake_proxy_guard() {
+    if let Some(wake) = GUARD_WAKE.get() {
+        wake.notify_one();
+    }
+}
+
 pub async fn enable_system_proxy(enabled: bool) -> Result<(), String> {
     enable(crate::store::config(), enabled).await
 }
@@ -154,7 +256,10 @@ mod tests {
     use std::path::Path;
     use std::sync::{Arc, Mutex as StdMutex};
 
-    use super::{DEFAULT_BYPASS, bypass_for, format_bypass, mixed_port, sync_using};
+    use super::{
+        DEFAULT_BYPASS, bypass_for, format_bypass, guard_interval, mixed_port, reapply_guard_with,
+        sync_using,
+    };
     use crate::store::{Config, Paths, ensure_defaults, io, verge::IVerge};
     use sysproxy::Sysproxy;
 
@@ -291,6 +396,123 @@ mod tests {
             .await
             .expect("a disabled switch is left alone");
         assert_eq!(calls.lock().unwrap().len(), before);
+    }
+
+    #[tokio::test]
+    async fn guard_interval_uses_upstream_default_and_clamps_to_one_second() {
+        let tmp = tempfile::tempdir().expect("a temporary directory");
+        let store = store_at(tmp.path());
+        assert_eq!(guard_interval(&store), std::time::Duration::from_secs(30));
+        for (value, expected) in [(0u64, 1u64), (1, 1), (15, 15)] {
+            store
+                .patch_verge(&IVerge {
+                    proxy_guard_duration: Some(value),
+                    ..Default::default()
+                })
+                .await
+                .expect("the duration is saved");
+            assert_eq!(
+                guard_interval(&store),
+                std::time::Duration::from_secs(expected)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn guard_reapplies_only_when_both_switches_are_on() {
+        let tmp = tempfile::tempdir().expect("a temporary directory");
+        let store = store_at(tmp.path());
+        let calls = Arc::new(StdMutex::new(Vec::new()));
+        let record = |port: u16, bypass: String, enable: bool| {
+            let calls = Arc::clone(&calls);
+            async move {
+                calls.lock().unwrap().push((port, bypass, enable));
+                Ok::<(), String>(())
+            }
+        };
+
+        for (system, guard, applies) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (true, true, true),
+        ] {
+            store
+                .patch_verge(&IVerge {
+                    enable_system_proxy: Some(system),
+                    enable_proxy_guard: Some(guard),
+                    ..Default::default()
+                })
+                .await
+                .expect("switches saved");
+            let before = calls.lock().unwrap().len();
+            let changed = reapply_guard_with(&store, &record)
+                .await
+                .expect("guard tick");
+            assert_eq!(changed, applies);
+            assert_eq!(calls.lock().unwrap().len(), before + usize::from(applies));
+        }
+        assert_eq!(
+            calls.lock().unwrap().last(),
+            Some(&(7897, DEFAULT_BYPASS.to_string(), true))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn guard_loop_reapplies_each_interval_and_stops_when_switched_off() {
+        let tmp = tempfile::tempdir().expect("a temporary directory");
+        let store = store_at(tmp.path());
+        store
+            .patch_verge(&IVerge {
+                enable_system_proxy: Some(true),
+                enable_proxy_guard: Some(true),
+                proxy_guard_duration: Some(2),
+                ..Default::default()
+            })
+            .await
+            .expect("guard on");
+        let store: &'static Config = Box::leak(Box::new(store));
+        let wake = Arc::new(tokio::sync::Notify::new());
+        let calls = Arc::new(StdMutex::new(Vec::new()));
+        let handle = tokio::spawn(super::guard_loop_with(store, wake.clone(), {
+            let calls = Arc::clone(&calls);
+            move |port, bypass, enable| {
+                let calls = Arc::clone(&calls);
+                async move {
+                    calls.lock().unwrap().push((port, bypass, enable));
+                    Ok::<(), String>(())
+                }
+            }
+        }));
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(calls.lock().unwrap().len(), 1, "starts with one apply");
+
+        tokio::time::advance(std::time::Duration::from_secs(2)).await;
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(calls.lock().unwrap().len(), 2, "ticks after the interval");
+
+        store
+            .patch_verge(&IVerge {
+                enable_proxy_guard: Some(false),
+                ..Default::default()
+            })
+            .await
+            .expect("guard off");
+        wake.notify_one();
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        let after_off = calls.lock().unwrap().len();
+        tokio::time::advance(std::time::Duration::from_secs(20)).await;
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(calls.lock().unwrap().len(), after_off, "off stops rewrites");
+        handle.abort();
     }
 
     struct EnvGuard {

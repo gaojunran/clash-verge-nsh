@@ -419,4 +419,40 @@ mod tests {
         assert_eq!(verge.start_page.as_deref(), Some("/"));
         assert_eq!(verge.app_log_max_size, Some(128));
     }
+
+    #[test]
+    fn silent_start_proxy_guard_and_hotkeys_patch_and_round_trip() {
+        let mut verge = IVerge::template();
+        assert_eq!(verge.enable_silent_start, Some(false));
+        assert_eq!(verge.enable_proxy_guard, Some(false));
+        assert_eq!(verge.proxy_guard_duration, Some(30));
+        assert_eq!(verge.enable_global_hotkey, Some(true));
+
+        let patch = IVerge {
+            enable_silent_start: Some(true),
+            enable_proxy_guard: Some(true),
+            proxy_guard_duration: Some(15),
+            hotkeys: Some(vec!["open_or_close_dashboard,Ctrl+Shift+K".into()]),
+            enable_global_hotkey: Some(false),
+            ..IVerge::default()
+        };
+        verge.patch_config(&patch);
+        assert_eq!(verge.enable_silent_start, Some(true));
+        assert_eq!(verge.enable_proxy_guard, Some(true));
+        assert_eq!(verge.proxy_guard_duration, Some(15));
+        assert_eq!(
+            verge.hotkeys.as_deref(),
+            Some(&["open_or_close_dashboard,Ctrl+Shift+K".to_string()][..])
+        );
+        assert_eq!(verge.enable_global_hotkey, Some(false));
+
+        let text = serde_yaml_ng::to_string(&verge).expect("verge serializes");
+        let parsed: IVerge = serde_yaml_ng::from_str(&text).expect("verge parses");
+        assert_eq!(parsed.enable_silent_start, Some(true));
+        assert_eq!(parsed.proxy_guard_duration, Some(15));
+        assert_eq!(
+            parsed.hotkeys.as_deref(),
+            Some(&["open_or_close_dashboard,Ctrl+Shift+K".to_string()][..])
+        );
+    }
 }

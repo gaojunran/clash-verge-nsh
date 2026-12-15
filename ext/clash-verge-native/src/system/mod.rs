@@ -13,7 +13,7 @@ mod autostart;
 mod proxy;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use proxy::{enable_system_proxy, sync_system_proxy};
+pub use proxy::{enable_system_proxy, start_proxy_guard, sync_system_proxy, wake_proxy_guard};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn enable_auto_launch(enabled: bool) -> Result<(), String> {
@@ -23,4 +23,4 @@ pub async fn enable_auto_launch(enabled: bool) -> Result<(), String> {
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
-pub use web::{enable_auto_launch, enable_system_proxy};
+pub use web::{enable_auto_launch, enable_system_proxy, start_proxy_guard, wake_proxy_guard};

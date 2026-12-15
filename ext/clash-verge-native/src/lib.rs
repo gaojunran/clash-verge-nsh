@@ -103,6 +103,13 @@ impl Native {
         system::enable_auto_launch(enabled).await
     }
 
+    /// Starts the proxy guard timer once per process: while both
+    /// `enable_system_proxy` and `enable_proxy_guard` are on, it re-applies the
+    /// system proxy every `proxy_guard_duration` seconds.
+    pub fn start_proxy_guard() {
+        system::start_proxy_guard();
+    }
+
     /// The privileged service's install state: `notInstalled`, `installed` or
     /// `versionMismatch`, with the version and protocol it answered with.
     pub async fn service_status() -> service::ServiceStatus {
@@ -143,11 +150,40 @@ impl Native {
         store::patch_clash(patch).await
     }
 
+    /// Upstream's default `dns` patch as JSON, for the DNS overwrite switch.
+    pub fn dns_template() -> String {
+        store::dns_template_json()
+    }
+
     /// Re-reads `verge.yaml`, `config.yaml` and `profiles.yaml` from disk.
     /// Rejects with the files that did not parse, whose layers keep their last
     /// good values.
     pub async fn reload_config() -> Result<(), String> {
         store::reload().await
+    }
+
+    /// Shows the desktop's save dialog for a backup zip and resolves with the
+    /// chosen path, or `None` when cancelled.
+    pub async fn pick_backup_save_path() -> Result<Option<String>, String> {
+        store::pick_backup_save_path().await
+    }
+
+    /// Shows the desktop's file dialog for a backup zip and resolves with the
+    /// chosen path, or `None` when cancelled.
+    pub async fn pick_backup_file() -> Result<Option<String>, String> {
+        store::pick_backup_file().await
+    }
+
+    /// Exports `profiles/`, `verge.yaml`, `config.yaml` and `profiles.yaml` to
+    /// a zip at `path`.
+    pub async fn export_backup(path: String) -> Result<(), String> {
+        store::export_backup(path).await
+    }
+
+    /// Validates a backup zip, replaces the config files and `profiles/`,
+    /// reloads the store, re-renders and hot-reloads a running core.
+    pub async fn import_backup(path: String) -> Result<(), String> {
+        store::import_backup(path).await
     }
 
     /// What the core is doing, from memory: `sidecar` or `notRunning`, the process,

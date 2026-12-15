@@ -16,6 +16,7 @@ import { Chip } from "../components/Chip";
 import { Icon } from "../components/Icon";
 import { SettingItem } from "../components/SettingItem";
 import { SettingList } from "../components/SettingList";
+import { HOTKEY_FUNCTIONS, formatHotkeys, hotkeysVersion, parseHotkeys } from "../hotkeys";
 import { language, languages, setLanguage } from "../i18n";
 import { memoryUsage, setMemoryUsage, setTrafficGraph, trafficGraph } from "../preferences";
 import { routes, type Route } from "../routes";
@@ -147,6 +148,10 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
   const startPage = signal(routes.some((route) => startValue(route) === storedStart) ? storedStart : "/");
   const systemProxy = signal(props.verge.enable_system_proxy === true);
   const autoLaunch = signal(props.verge.enable_auto_launch === true);
+  const silentStart = signal(props.verge.enable_silent_start === true);
+  const proxyGuard = signal(props.verge.enable_proxy_guard === true);
+  const guardDuration = signal(String(props.verge.proxy_guard_duration ?? 30));
+  const savedGuardDuration = signal(Number(props.verge.proxy_guard_duration ?? 30));
   const tunEnabled = signal(props.verge.enable_tun_mode === true);
   const systemError = signal("");
   const systemBusy = signal(false);
@@ -266,6 +271,53 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
     systemBusy.set(false);
   };
 
+  const saveVergePatch = async (
+    patch: Record<string, unknown>,
+    applySaved: (saved: Record<string, unknown>) => void,
+  ) => {
+    if (systemBusy()) return;
+    systemBusy.set(true);
+    systemError.set("");
+    try {
+      const saved = parseObject(await Native.patchVerge(JSON.stringify(patch)));
+      applySaved(saved);
+    } catch (failure) {
+      systemError.set(errorMessage(failure));
+    }
+    systemBusy.set(false);
+  };
+
+  const toggleSilentStart = (checked: boolean) =>
+    void saveVergePatch({ enable_silent_start: checked }, (saved) =>
+      silentStart.set(
+        "enable_silent_start" in saved ? saved.enable_silent_start === true : checked,
+      ),
+    );
+
+  const toggleProxyGuard = (checked: boolean) =>
+    void saveVergePatch({ enable_proxy_guard: checked }, (saved) =>
+      proxyGuard.set("enable_proxy_guard" in saved ? saved.enable_proxy_guard === true : checked),
+    );
+
+  const commitGuardDuration = async () => {
+    if (systemBusy()) return;
+    const value = Number(guardDuration().trim());
+    if (!Number.isInteger(value) || value < 1 || value > 86400) {
+      systemError.set(t("shell.settings.guard.invalidDuration"));
+      return;
+    }
+    if (value === savedGuardDuration()) {
+      guardDuration.set(String(value));
+      return;
+    }
+    await saveVergePatch({ proxy_guard_duration: value }, (saved) => {
+      const stored =
+        typeof saved.proxy_guard_duration === "number" ? saved.proxy_guard_duration : value;
+      savedGuardDuration.set(stored);
+      guardDuration.set(String(stored));
+    });
+  };
+
   const startDisplay = () => {
     const route = routes.find((entry) => startValue(entry) === startPage()) ?? routes[0];
     return t(route.label);
@@ -332,6 +384,18 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
             }
           />
         </SettingItem>
+        <SettingItem
+          label={t("settings.sections.system.fields.silentStart")}
+          hint={t("settings.sections.system.tooltips.silentStart")}
+        >
+          <SettingSwitch
+            testID="setting-silent-start"
+            label={t("settings.sections.system.fields.silentStart")}
+            checked={silentStart()}
+            disabled={systemBusy()}
+            onChange={toggleSilentStart}
+          />
+        </SettingItem>
       </SettingList>
       <SettingList title={t("shell.settings.network")}>
         <SettingItem label={t("settings.sections.system.toggles.systemProxy")}>
@@ -347,6 +411,35 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
                 (value) => systemProxy.set(value),
               )
             }
+          />
+        </SettingItem>
+        <SettingItem
+          label={t("settings.modals.sysproxy.fields.proxyGuard")}
+          hint={t("settings.modals.sysproxy.tooltips.proxyGuard")}
+        >
+          <SettingSwitch
+            testID="setting-proxy-guard"
+            label={t("settings.modals.sysproxy.fields.proxyGuard")}
+            checked={proxyGuard()}
+            disabled={systemBusy()}
+            onChange={toggleProxyGuard}
+          />
+        </SettingItem>
+        <SettingItem label={t("settings.modals.sysproxy.fields.guardDuration")}>
+          <Input
+            testID="setting-proxy-guard-duration"
+            accessibilityLabel={t("settings.modals.sysproxy.fields.guardDuration")}
+            value={guardDuration()}
+            onChange={({ value }) => {
+              guardDuration.set(value);
+              if (systemError()) systemError.set("");
+            }}
+            onBlur={() => void commitGuardDuration()}
+            onSubmit={() => void commitGuardDuration()}
+            keyboardType="number-pad"
+            autoCorrect={false}
+            disabled={systemBusy()}
+            class={CLASH_INPUT}
           />
         </SettingItem>
         <SettingItem
@@ -573,6 +666,15 @@ function ClashConfigCard(props: { verge: Record<string, unknown> }) {
   const allowLan = () => config()["allow-lan"] === true;
   const ipv6 = () => config()["ipv6"] !== false;
   const unifiedDelay = () => config()["unified-delay"] !== false;
+  const dnsEnabled = () => {
+    const dns = config()["dns"];
+    return (
+      !!dns &&
+      typeof dns === "object" &&
+      !Array.isArray(dns) &&
+      (dns as Record<string, unknown>).enable === true
+    );
+  };
   const externalEnabled = () => userVerge()["enable_external_controller"] === true;
 
   const commit = async (patch: Record<string, unknown>) => {
@@ -602,6 +704,20 @@ function ClashConfigCard(props: { verge: Record<string, unknown> }) {
     }
     if (value === config()["mixed-port"]) return;
     await commit({ "mixed-port": value });
+  };
+
+  const toggleDns = async (checked: boolean) => {
+    if (busy()) return;
+    busy.set(true);
+    error.set("");
+    try {
+      const patch = checked ? parseObject(Native.dnsTemplate()) : { dns: null };
+      const updated = parseObject(await Native.patchClashConfig(JSON.stringify(patch)));
+      config.set(updated);
+    } catch (failure) {
+      error.set(errorMessage(failure));
+    }
+    busy.set(false);
   };
 
   const setExternalController = async (enabled: boolean) => {
@@ -738,6 +854,18 @@ function ClashConfigCard(props: { verge: Record<string, unknown> }) {
               onChange={(checked) => void commit({ "unified-delay": checked })}
             />
           </SettingItem>
+          <SettingItem
+            label={t("settings.sections.clash.form.fields.dnsOverwrite")}
+            hint={t("shell.settings.dns.hint")}
+          >
+            <SettingSwitch
+              testID="clash-dns-overwrite"
+              label={t("settings.sections.clash.form.fields.dnsOverwrite")}
+              checked={dnsEnabled()}
+              disabled={busy()}
+              onChange={(checked) => void toggleDns(checked)}
+            />
+          </SettingItem>
           <SettingItem label={t("settings.sections.externalController.fields.enable")}>
             <SettingSwitch
               testID="clash-external-controller"
@@ -789,7 +917,40 @@ function ClashConfigCard(props: { verge: Record<string, unknown> }) {
   );
 }
 
-function DisplayCard() {
+function DisplayCard(props: { verge: Record<string, unknown> }) {
+  const hotkeyOpen = signal(false);
+  const hotkeyEnabled = signal(props.verge.enable_global_hotkey !== false);
+  const savedHotkeys = signal<Record<string, string>>(parseHotkeys(props.verge.hotkeys));
+  const hotkeyMap = signal<Record<string, string>>(parseHotkeys(props.verge.hotkeys));
+  const hotkeyError = signal("");
+  const hotkeyBusy = signal(false);
+
+  const setHotkey = (id: string, value: string) =>
+    hotkeyMap.update((map) => ({ ...map, [id]: value }));
+
+  const saveHotkeys = async () => {
+    if (hotkeyBusy()) return;
+    hotkeyBusy.set(true);
+    hotkeyError.set("");
+    try {
+      const hotkeys = formatHotkeys(hotkeyMap());
+      const saved = parseObject(
+        await Native.patchVerge(
+          JSON.stringify({ hotkeys, enable_global_hotkey: hotkeyEnabled() }),
+        ),
+      );
+      hotkeyEnabled.set(saved.enable_global_hotkey !== false);
+      const map = parseHotkeys("hotkeys" in saved ? saved.hotkeys : hotkeys);
+      savedHotkeys.set(map);
+      hotkeyMap.set(map);
+      hotkeysVersion.set(hotkeysVersion() + 1);
+      hotkeyOpen.set(false);
+    } catch (failure) {
+      hotkeyError.set(errorMessage(failure));
+    }
+    hotkeyBusy.set(false);
+  };
+
   return (
     <Card
       testID="settings-verge-basic"
@@ -815,11 +976,155 @@ function DisplayCard() {
           />
         </SettingItem>
       </SettingList>
+      <View class="mt-5">
+        <SettingList title={t("shell.settings.hotkeys")}>
+          <SettingItem
+            label={t("settings.components.verge.basic.fields.hotkeySetting")}
+            hint={t("shell.settings.hotkey.hint")}
+          >
+            <CoreButton
+              testID="setting-hotkey-open"
+              label={t("shell.settings.edit")}
+              onPress={() => {
+                hotkeyError.set("");
+                hotkeyMap.set(savedHotkeys());
+                hotkeyOpen.set(true);
+              }}
+            />
+          </SettingItem>
+        </SettingList>
+      </View>
+      <Dialog
+        testID="hotkey-dialog"
+        open={hotkeyOpen()}
+        animation="fade"
+        accessibilityLabel={t("settings.modals.hotkey.title")}
+        onOpenChange={(event) => {
+          if (!event.open) hotkeyOpen.set(false);
+        }}
+        backdropClass="bg-black/40"
+        class="m-auto w-[470px] gap-3 rounded-2xl bg-card p-5"
+      >
+        <Text class="text-lg font-medium text-card-foreground">
+          {t("settings.modals.hotkey.title")}
+        </Text>
+        <View class="flex-row items-center justify-between gap-3 border-b border-border pb-2">
+          <Text class="text-sm text-card-foreground">
+            {t("settings.modals.hotkey.toggles.enableGlobal")}
+          </Text>
+          <SettingSwitch
+            testID="hotkey-enable-global"
+            label={t("settings.modals.hotkey.toggles.enableGlobal")}
+            checked={hotkeyEnabled()}
+            disabled={hotkeyBusy()}
+            onChange={(checked) => hotkeyEnabled.set(checked)}
+          />
+        </View>
+        <View class="gap-2">
+          <Each of={HOTKEY_FUNCTIONS}>
+            {(entry) => (
+              <View class="flex-row items-center gap-3">
+                <Text class="flex-1 text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
+                  {t(entry().label)}
+                </Text>
+                <Input
+                  testID={`hotkey-${entry().id}`}
+                  accessibilityLabel={t(entry().label)}
+                  value={hotkeyMap()[entry().id] ?? ""}
+                  onChange={({ value }) => setHotkey(entry().id, value)}
+                  placeholder={t("shell.settings.hotkey.placeholder")}
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  disabled={hotkeyBusy()}
+                  class={CLASH_INPUT}
+                />
+              </View>
+            )}
+          </Each>
+        </View>
+        <If when={hotkeyError() !== ""}>
+          <Text testID="hotkey-error" class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
+            {hotkeyError()}
+          </Text>
+        </If>
+        <View class="flex-row justify-end gap-2">
+          <Button
+            testID="hotkey-cancel"
+            disabled={hotkeyBusy()}
+            onPress={() => hotkeyOpen.set(false)}
+            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8 disabled:opacity-50"
+          >
+            <Text class="text-sm text-card-foreground">{t("shared.actions.cancel")}</Text>
+          </Button>
+          <Button
+            testID="hotkey-save"
+            disabled={hotkeyBusy()}
+            onPress={() => void saveHotkeys()}
+            class="h-8 flex-row items-center rounded-lg border border-primary bg-primary px-3 hover:bg-primary/90 active:bg-primary/80 disabled:opacity-50"
+          >
+            <Text class="text-sm font-medium text-primary-foreground">
+              {t("shared.actions.save")}
+            </Text>
+          </Button>
+        </View>
+      </Dialog>
     </Card>
   );
 }
 
 function AboutCard(props: { info: AppInfo }) {
+  const backupBusy = signal(false);
+  const backupMessage = signal("");
+  const backupError = signal("");
+  const restorePath = signal("");
+
+  const exportBackup = async () => {
+    if (backupBusy()) return;
+    backupBusy.set(true);
+    backupMessage.set("");
+    backupError.set("");
+    try {
+      const path = await Native.pickBackupSavePath();
+      if (path) {
+        await Native.exportBackup(path);
+        backupMessage.set(`${t("shell.settings.backup.exported")}: ${path}`);
+      }
+    } catch (failure) {
+      backupError.set(errorMessage(failure));
+    }
+    backupBusy.set(false);
+  };
+
+  const chooseRestore = async () => {
+    if (backupBusy()) return;
+    backupBusy.set(true);
+    backupMessage.set("");
+    backupError.set("");
+    try {
+      const path = await Native.pickBackupFile();
+      if (path) restorePath.set(path);
+    } catch (failure) {
+      backupError.set(errorMessage(failure));
+    }
+    backupBusy.set(false);
+  };
+
+  const restoreBackup = async () => {
+    const path = restorePath();
+    restorePath.set("");
+    if (!path || backupBusy()) return;
+    backupBusy.set(true);
+    backupMessage.set("");
+    backupError.set("");
+    try {
+      await Native.importBackup(path);
+      backupMessage.set(t("settings.modals.backup.messages.localBackupImported"));
+    } catch (failure) {
+      backupError.set(errorMessage(failure));
+    }
+    backupBusy.set(false);
+  };
+
   return (
     <Card
       testID="settings-about"
@@ -834,6 +1139,80 @@ function AboutCard(props: { info: AppInfo }) {
         <SettingItem label={t("shell.native.dataDir")} value={props.info.dataDir || "—"} />
         <SettingItem label={t("shell.core.path")} value={Native.corePath() || "—"} />
       </SettingList>
+      <View class="mt-5">
+        <SettingList title={t("shell.settings.backup")}>
+          <SettingItem
+            label={t("settings.components.verge.advanced.fields.backupSetting")}
+            hint={t("shell.settings.backup.hint")}
+          >
+            <View class="flex-row items-center gap-2">
+              <CoreButton
+                testID="backup-export"
+                label={t("settings.modals.backup.actions.exportBackup")}
+                disabled={backupBusy()}
+                onPress={() => void exportBackup()}
+              />
+              <CoreButton
+                testID="backup-import"
+                label={t("settings.modals.backup.actions.importBackup")}
+                disabled={backupBusy()}
+                onPress={() => void chooseRestore()}
+              />
+            </View>
+          </SettingItem>
+        </SettingList>
+      </View>
+      <If when={backupMessage() !== ""}>
+        <Text testID="backup-message" class="mt-3 text-xs text-primary" style={{ numberOfLines: 2 }}>
+          {backupMessage()}
+        </Text>
+      </If>
+      <If when={backupError() !== ""}>
+        <Text testID="backup-error" class="mt-3 text-xs text-destructive" style={{ numberOfLines: 3 }}>
+          {backupError()}
+        </Text>
+      </If>
+      <Dialog
+        testID="backup-restore-dialog"
+        open={restorePath() !== ""}
+        animation="fade"
+        accessibilityLabel={t("settings.modals.backup.messages.confirmRestore")}
+        onOpenChange={(event) => {
+          if (!event.open) restorePath.set("");
+        }}
+        backdropClass="bg-black/40"
+        class="m-auto w-[420px] gap-3 rounded-2xl bg-card p-5"
+      >
+        <Text class="text-lg font-medium text-card-foreground">
+          {t("settings.modals.backup.actions.restore")}
+        </Text>
+        <Text class="text-sm text-muted-foreground">
+          {t("settings.modals.backup.messages.confirmRestore")}
+        </Text>
+        <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 2 }}>
+          {restorePath()}
+        </Text>
+        <View class="flex-row justify-end gap-2">
+          <Button
+            testID="backup-restore-cancel"
+            disabled={backupBusy()}
+            onPress={() => restorePath.set("")}
+            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8 disabled:opacity-50"
+          >
+            <Text class="text-sm text-card-foreground">{t("shared.actions.cancel")}</Text>
+          </Button>
+          <Button
+            testID="backup-restore-confirm"
+            disabled={backupBusy()}
+            onPress={() => void restoreBackup()}
+            class="h-8 flex-row items-center rounded-lg border border-primary bg-primary px-3 hover:bg-primary/90 active:bg-primary/80 disabled:opacity-50"
+          >
+            <Text class="text-sm font-medium text-primary-foreground">
+              {t("settings.modals.backup.actions.restore")}
+            </Text>
+          </Button>
+        </View>
+      </Dialog>
     </Card>
   );
 }
@@ -849,7 +1228,7 @@ export function SettingsPage() {
       </View>
       <View class="flex-1 gap-3">
         <ClashConfigCard verge={verge} />
-        <DisplayCard />
+        <DisplayCard verge={verge} />
         <AboutCard info={info} />
       </View>
     </View>

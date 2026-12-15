@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use clash_verge_draft::DraftTransaction;
 use clash_verge_profile::IProfiles;
-use serde_yaml_ng::Mapping;
+use serde_yaml_ng::{Mapping, Value};
 
 use super::{
     CLASH_HEADER, Config, PROFILES_HEADER, VERGE_HEADER,
@@ -137,6 +137,29 @@ pub async fn commit_profiles<R>(
     Ok((changed, generated))
 }
 
+/// Under TUN, DNS must stay on and in fake-ip mode so the virtual adapter's
+/// hijacked queries keep resolving to the fake range the kernel routes.
+fn normalize_dns_for_tun(store: &Config, patch: &mut Mapping) -> Result<(), String> {
+    if !store.verge_snapshot().enable_tun_mode.unwrap_or(false) {
+        return Ok(());
+    }
+    match patch.get_mut("dns") {
+        None => Ok(()),
+        Some(Value::Null) => Err(
+            "TUN mode requires fake-ip DNS: DNS overwrite cannot be disabled while TUN mode is enabled"
+                .into(),
+        ),
+        Some(Value::Mapping(dns)) => {
+            dns.insert("enable".into(), true.into());
+            dns.insert("enhanced-mode".into(), "fake-ip".into());
+            dns.entry("fake-ip-range".into())
+                .or_insert("198.18.0.1/16".into());
+            Ok(())
+        }
+        Some(_) => Ok(()),
+    }
+}
+
 /// Applies `patch` to `config.yaml` under the write lock, renders
 /// `clash-verge.yaml`, and hands a running core the new config according to
 /// `effect`. A failure before the commit restores every snapshot, the drafts and
@@ -147,7 +170,7 @@ pub async fn commit_profiles<R>(
 /// without a running core (`tests::a_patch_hot_reloads_and_a_port_restarts`).
 pub async fn commit_clash<F, Fut>(
     store: &Config,
-    patch: Mapping,
+    mut patch: Mapping,
     apply: F,
 ) -> Result<IClashTemp, String>
 where
@@ -155,6 +178,7 @@ where
     Fut: std::future::Future<Output = Result<(), String>>,
 {
     let _write = super::lock_write().await;
+    normalize_dns_for_tun(store, &mut patch)?;
     let mut snapshots = Vec::new();
     capture(&mut snapshots, store.paths().clash())?;
     capture(&mut snapshots, &store.paths().runtime_config)?;
@@ -259,6 +283,7 @@ where
         clash.edit_draft(|draft| {
             if enable {
                 draft.ensure_tun_defaults();
+                draft.ensure_dns_fake_ip();
             } else {
                 draft.remove_tun();
             }
@@ -512,7 +537,7 @@ rules:
         let before = std::fs::read(paths.clash()).expect("config.yaml");
         let touched = std::cell::Cell::new(false);
 
-        let error = commit_clash(&store, patch(r#"{"dns":{"enable":true}}"#), |_| {
+        let error = commit_clash(&store, patch(r#"{"tun":{}}"#), |_| {
             touched.set(true);
             async { Ok(()) }
         })
@@ -526,6 +551,134 @@ rules:
         assert!(
             !paths.runtime_config.exists(),
             "nothing is rendered from a refused patch"
+        );
+    }
+
+    #[tokio::test]
+    async fn dns_overwrite_patch_renders_fake_ip_dns_and_removes_it_when_disabled() {
+        let (_tmp, paths) = home();
+        let store = Config::at(paths.clone());
+        let effects = std::cell::RefCell::new(Vec::new());
+        let default_dns = IClashTemp::default_dns_json();
+
+        commit_clash(&store, patch(&default_dns), |effect| {
+            effects.borrow_mut().push(effect);
+            async { Ok(()) }
+        })
+        .await
+        .expect("the default DNS patch is applied");
+
+        assert_eq!(effects.borrow().as_slice(), [CoreEffect::Reload]);
+        let saved = store.clash_snapshot();
+        let dns = saved
+            .0
+            .get("dns")
+            .and_then(|value| value.as_mapping())
+            .expect("dns saved");
+        assert_eq!(dns.get("enable"), Some(&true.into()));
+        assert_eq!(dns.get("enhanced-mode"), Some(&"fake-ip".into()));
+        assert_eq!(dns.get("fake-ip-range"), Some(&"198.18.0.1/16".into()));
+        let rendered_dns = rendered(&paths)
+            .get("dns")
+            .and_then(|value| value.as_mapping())
+            .expect("dns rendered")
+            .clone();
+        assert_eq!(rendered_dns.get("enable"), Some(&true.into()));
+        assert_eq!(rendered_dns.get("enhanced-mode"), Some(&"fake-ip".into()));
+
+        commit_clash(&store, patch(r#"{"dns":null}"#), |_| async { Ok(()) })
+            .await
+            .expect("DNS overwrite is removed");
+        assert!(store.clash_snapshot().0.get("dns").is_none());
+        assert!(rendered(&paths).get("dns").is_none());
+    }
+
+    #[tokio::test]
+    async fn tun_forces_fake_ip_dns_and_refuses_disabling_it() {
+        let (_tmp, paths) = home();
+        let store = Config::at(paths.clone());
+        store
+            .patch_verge(&IVerge {
+                enable_tun_mode: Some(true),
+                ..Default::default()
+            })
+            .await
+            .expect("TUN is on");
+
+        commit_clash(
+            &store,
+            patch(
+                r#"{"dns":{"enable":false,"enhanced-mode":"redir-host","nameserver":["1.1.1.1"]}}"#,
+            ),
+            |_| async { Ok(()) },
+        )
+        .await
+        .expect("the DNS patch is accepted under TUN");
+        let saved = store.clash_snapshot();
+        let dns = saved
+            .0
+            .get("dns")
+            .and_then(|value| value.as_mapping())
+            .expect("dns saved")
+            .clone();
+        assert_eq!(dns.get("enable"), Some(&true.into()));
+        assert_eq!(dns.get("enhanced-mode"), Some(&"fake-ip".into()));
+        assert_eq!(dns.get("fake-ip-range"), Some(&"198.18.0.1/16".into()));
+        assert_eq!(
+            dns.get("nameserver"),
+            Some(&serde_yaml_ng::Value::Sequence(vec!["1.1.1.1".into()]))
+        );
+        let rendered_dns = rendered(&paths)
+            .get("dns")
+            .and_then(|value| value.as_mapping())
+            .expect("dns rendered")
+            .clone();
+        assert_eq!(rendered_dns.get("enhanced-mode"), Some(&"fake-ip".into()));
+
+        let before = std::fs::read(paths.clash()).expect("config.yaml");
+        let error = commit_clash(&store, patch(r#"{"dns":null}"#), |_| async { Ok(()) })
+            .await
+            .expect_err("TUN refuses disabling DNS overwrite");
+        assert!(error.contains("TUN mode requires fake-ip DNS"), "{error}");
+        assert_eq!(std::fs::read(paths.clash()).expect("config.yaml"), before);
+    }
+
+    #[tokio::test]
+    async fn enabling_tun_turns_an_existing_redir_host_dns_section_into_fake_ip() {
+        let (_tmp, paths) = home();
+        let store = Config::at(paths.clone());
+        commit_clash(
+            &store,
+            patch(
+                r#"{"dns":{"enable":true,"enhanced-mode":"redir-host","nameserver":["1.1.1.1"]}}"#,
+            ),
+            |_| async { Ok(()) },
+        )
+        .await
+        .expect("redir-host DNS saved before TUN");
+        commit_verge_tun(
+            &store,
+            &IVerge {
+                enable_tun_mode: Some(true),
+                ..Default::default()
+            },
+            |_enabled, _mode| async { Ok(()) },
+            |_mode| async { Ok(()) },
+        )
+        .await
+        .expect("TUN switches on");
+        let saved = IClashTemp::load(&paths).expect("config.yaml parses");
+        let dns = saved
+            .0
+            .get("dns")
+            .and_then(|value| value.as_mapping())
+            .expect("dns saved")
+            .clone();
+        assert_eq!(dns.get("enhanced-mode"), Some(&"fake-ip".into()));
+        assert_eq!(dns.get("fake-ip-range"), Some(&"198.18.0.1/16".into()));
+        assert_eq!(
+            dns.get("nameserver"),
+            Some(&serde_yaml_ng::Value::Sequence(vec!["1.1.1.1".into()]))
         );
     }
 

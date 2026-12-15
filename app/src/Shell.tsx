@@ -3,10 +3,8 @@
 // with no window (`application.quitMode: "explicit"` in nsh.json).
 import { cleanup, colorScheme, effect, signal, View } from "nsh";
 import { Scrollbar } from "nsh/base";
-import { Application, Tray, currentWindow, isAvailable } from "nsh/desktop";
-import { t } from "nsh/i18n";
+import { currentWindow, isAvailable } from "nsh/desktop";
 import { Native } from "clash-verge-native";
-import tray from "../assets/icons/tray.svg";
 import { RoutePage } from "./pages/RoutePage";
 import { routes, type RouteId } from "./routes";
 import { Sidebar } from "./sidebar/Sidebar";
@@ -28,23 +26,6 @@ export function Shell() {
 
   // The close button hides the window; the app keeps running in the tray.
   win?.on("closePress", () => win?.hide());
-  // A later launch on Windows and Linux asks the app to show itself again.
-  Application.on("reopen", () => win?.focus());
-
-  effect(() => {
-    Tray.set({
-      icon: tray,
-      tooltip: "Clash Verge",
-      onClick: () => win?.focus(),
-      menu: [
-        { label: t("shell.tray.show"), onSelect: () => win?.focus() },
-        { label: t("shell.tray.hide"), onSelect: () => win?.hide() },
-        { type: "separator" },
-        { role: "quit", label: t("shell.tray.quit") },
-      ],
-    });
-  });
-  cleanup(() => Tray.set(null));
 
   effect(() => {
     const thumb = colorScheme() === "dark" ? "bg-[#555555]" : "bg-[#90939980]";

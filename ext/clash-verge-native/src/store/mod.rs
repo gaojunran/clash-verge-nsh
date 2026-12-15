@@ -12,6 +12,8 @@
 // The shared save → render → hot-reload transaction (`docs/p3-plan.md` §0.1-1).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod apply;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod backup;
 pub mod clash;
 pub mod dirs;
 pub mod io;
@@ -38,6 +40,11 @@ const PROFILES_HEADER: &str = "# Profiles Config for Clash Verge";
 /// The fixed uids the renderer looks for (`docs/p2-runtime.md` §2 P2-A 5).
 const MERGE_UID: &str = "Merge";
 const SCRIPT_UID: &str = "Script";
+
+/// Upstream's default `dns` patch as JSON, for the DNS overwrite switch.
+pub fn dns_template_json() -> String {
+    IClashTemp::default_dns_json()
+}
 
 /// What the shell shows about the store: where the app keeps its files, and how
 /// the core is reached. `appInfo()` in `docs/p2-runtime.md` §2 P2-A, plus the
@@ -145,6 +152,22 @@ mod web {
         Err(NO_FILES.into())
     }
 
+    pub async fn pick_backup_file() -> Result<Option<String>, String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn pick_backup_save_path() -> Result<Option<String>, String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn export_backup(_path: String) -> Result<(), String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn import_backup(_path: String) -> Result<(), String> {
+        Err(NO_FILES.into())
+    }
+
     pub async fn update_all_profiles() -> Result<crate::render::ProfileUpdateAll, String> {
         Err(NO_FILES.into())
     }
@@ -170,10 +193,11 @@ mod web {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{
-    Config, IRuntime, app_info, clash_json, config, core_name, delete_profile,
-    import_local_profile, import_profile, lock_write, patch_clash, patch_verge, paths,
-    pick_profile_file, read_profile_file, reconcile_tun_unavailable, reload, reorder_profile,
-    save_profile_file, select_profile, update_all_profiles, update_profile, verge_json,
+    Config, IRuntime, app_info, clash_json, config, core_name, delete_profile, export_backup,
+    import_backup, import_local_profile, import_profile, lock_write, patch_clash, patch_verge,
+    paths, pick_backup_file, pick_backup_save_path, pick_profile_file, read_profile_file,
+    reconcile_tun_unavailable, reload, reorder_profile, save_profile_file, select_profile,
+    update_all_profiles, update_profile, verge_json,
 };
 /// The other layers' tests build a home with it; the store's own call it directly.
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -183,8 +207,9 @@ pub use native::{ensure_defaults, install_for_tests};
 // same store surface (`§1.6`).
 #[allow(unused_imports)]
 pub use web::{
-    app_info, clash_json, core_name, delete_profile, import_local_profile, import_profile,
-    patch_clash, patch_verge, paths, pick_profile_file, read_profile_file, reload, reorder_profile,
+    app_info, clash_json, core_name, delete_profile, export_backup, import_backup,
+    import_local_profile, import_profile, patch_clash, patch_verge, paths, pick_backup_file,
+    pick_backup_save_path, pick_profile_file, read_profile_file, reload, reorder_profile,
     save_profile_file, select_profile, update_all_profiles, update_profile, verge_json,
 };
 
@@ -201,7 +226,7 @@ mod native {
 
     use super::{
         AppInfo, CLASH_HEADER, IClashTemp, IVerge, MERGE_UID, PROFILES_HEADER, Paths, SCRIPT_UID,
-        VERGE_HEADER, apply, io, profiles,
+        VERGE_HEADER, apply, backup, io, profiles,
     };
 
     /// What rendering a profile produced (`src-tauri/src/config/runtime.rs:6`).
@@ -514,6 +539,7 @@ mod native {
         let patch: IVerge =
             serde_json::from_str(&patch).map_err(|error| format!("patchVerge: {error}"))?;
         let patched = apply::patch_verge(config(), &patch).await?;
+        crate::system::wake_proxy_guard();
         serde_json::to_string(&patched).map_err(|error| format!("patchVerge: {error}"))
     }
 
@@ -531,10 +557,14 @@ mod native {
         let patch = IClashTemp::patch_from_json(&patch)?;
         let changes_port = patch.keys().any(|key| key.as_str() == Some("mixed-port"));
         let patched = apply::patch_clash(config(), patch).await?;
-        if changes_port && let Err(error) = crate::system::sync_system_proxy(config()).await {
-            return Err(format!(
-                "the configuration was saved, but the system proxy was not updated: {error}"
-            ));
+        if changes_port {
+            let synced = crate::system::sync_system_proxy(config()).await;
+            crate::system::wake_proxy_guard();
+            if let Err(error) = synced {
+                return Err(format!(
+                    "the configuration was saved, but the system proxy was not updated: {error}"
+                ));
+            }
         }
         Ok(patched.to_json_string())
     }
@@ -568,6 +598,26 @@ mod native {
 
     pub async fn pick_profile_file() -> Result<Option<String>, String> {
         profiles::pick_local_file().await
+    }
+
+    pub async fn pick_backup_file() -> Result<Option<String>, String> {
+        backup::pick_file().await
+    }
+
+    pub async fn pick_backup_save_path() -> Result<Option<String>, String> {
+        backup::pick_save_path().await
+    }
+
+    pub async fn export_backup(path: String) -> Result<(), String> {
+        let paths = config().paths().clone();
+        let target = std::path::PathBuf::from(path);
+        nsh_core::element::blocking(move || backup::export_to(&paths, &target))
+            .await
+            .map_err(|error| format!("backup export did not finish: {error}"))?
+    }
+
+    pub async fn import_backup(path: String) -> Result<(), String> {
+        backup::import_to(config(), &std::path::PathBuf::from(path)).await
     }
 
     pub async fn update_all_profiles() -> Result<crate::render::ProfileUpdateAll, String> {
