@@ -242,14 +242,14 @@ export function CoreLogs() {
               style={{ flex: 1 }}
             >
               {(entry) => (
-                <View class="flex-row items-start gap-2 border-b border-border py-2">
+                <View class="min-h-(--row-height) flex-row items-start gap-2 border-b border-separator py-2">
                   <Text class="w-[116px] shrink-0 font-mono text-xs leading-6 text-muted-foreground">
                     {formatTime(entry().time)}
                   </Text>
                   <View class="w-[84px] shrink-0 items-start">
                     <Chip label={levelLabel(entry().level)} tone={levelTone(entry().level)} soft />
                   </View>
-                  <Text class="min-w-0 flex-1 font-mono text-xs leading-6 text-card-foreground">
+                  <Text class="min-w-0 flex-1 font-mono text-xs leading-6 text-foreground">
                     {entry().msg}
                   </Text>
                 </View>

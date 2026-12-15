@@ -124,10 +124,10 @@ function ProfileCard(props: {
   return (
     <View
       testID={`profile-${props.entry().uid}`}
-      class="flex-row items-center gap-3 rounded-lg bg-card px-4 py-2"
+      class="flex-row items-center gap-3 rounded-(--radius-surface) px-3 py-2 pr-4 transition-colors duration-[120ms] motion-reduce:transition-none"
       classList={{
-        "-ml-[3px] border-l-[3px] border-primary": props.selected(),
-        "hover:bg-foreground/4 active:bg-foreground/6": !props.selected(),
+        "bg-primary/12": props.selected(),
+        "bg-surface hover:bg-surface-2 active:bg-foreground/10": !props.selected(),
       }}
       onPress={() => {
         if (!props.selected() && !props.busy()) props.onSelect();
@@ -135,10 +135,10 @@ function ProfileCard(props: {
     >
       <View class="min-w-0 flex-1 gap-0.5">
         <Text
-          class="text-lg font-medium"
+          class="text-base font-medium"
           classList={{
             "text-primary": props.selected(),
-            "text-card-foreground": !props.selected(),
+            "text-foreground": !props.selected(),
           }}
           style={{ numberOfLines: 1 }}
         >
@@ -237,7 +237,7 @@ function RuntimeStatus(props: {
   onRetry: () => void;
 }) {
   return (
-    <View testID="profiles-runtime" class="rounded-lg bg-card px-4 py-2">
+    <View testID="profiles-runtime" class="rounded-(--radius-surface) bg-surface px-3 py-2">
       <If when={props.busy()}>
         <Loading label={t("shell.profiles.generating")} />
       </If>
@@ -264,7 +264,7 @@ function RuntimeStatus(props: {
           </View>
           <View class="flex-row items-center gap-2">
             <Text class="shrink-0 text-xs text-muted-foreground">{t("shell.profiles.keys")}</Text>
-            <Text testID="profiles-keys" class="text-xs font-medium text-card-foreground">
+            <Text testID="profiles-keys" class="text-xs font-medium text-foreground">
               {String(props.generated()?.keys.length ?? 0)}
             </Text>
           </View>
@@ -321,9 +321,9 @@ function ChainCard(props: {
           {(item) => (
             <View
               testID={`chain-item-${item().uid}`}
-              class="flex-row items-center gap-3 border-b border-border px-4 py-2 last:border-b-0"
+              class="min-h-(--row-height) flex-row items-center gap-3 border-b border-separator px-3 py-1.5 last:border-b-0"
             >
-              <Text class="w-[72px] shrink-0 text-sm font-medium text-card-foreground">
+              <Text class="w-[72px] shrink-0 text-sm font-medium text-foreground">
                 {t(item().label)}
               </Text>
               <Text
@@ -865,7 +865,7 @@ export function ProfilesPage() {
 
       <If when={dragging()}>
         <View class="bg-primary/10 px-2.5 py-1.5">
-          <Text class="text-sm text-primary">{t("shell.profiles.dropHint")}</Text>
+          <Text class="text-sm text-foreground">{t("shell.profiles.dropHint")}</Text>
         </View>
       </If>
 

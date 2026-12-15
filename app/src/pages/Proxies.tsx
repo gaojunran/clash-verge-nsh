@@ -76,6 +76,14 @@ const DELAY_CLASS = {
   error: "text-destructive",
 } as const;
 
+const DELAY_DOT_CLASS = {
+  neutral: "bg-muted-foreground/50",
+  success: "bg-success",
+  primary: "bg-primary",
+  warning: "bg-warning",
+  error: "bg-destructive",
+} as const;
+
 /** One visible member of a group: what a press selects, and where it is measured. */
 interface MemberRow {
   name: string;
@@ -298,12 +306,12 @@ function GroupHeaderRow(props: {
   const header = () => props.item() as HeaderItem;
   const icon = () => (props.groupIcons ? groupIconSrc(header().group.icon) : "");
   return (
-    <View class="bg-background pb-2">
+    <View class="bg-background pb-1">
       <View
         testID={`group-${header().group.name}`}
         accessibilityLabel={header().group.name}
         onPress={() => props.onToggle(header().group.name)}
-        class="flex-row items-center gap-2 rounded-lg bg-card px-2 py-2"
+        class="flex-row items-center gap-2 border-b border-separator px-2 py-1.5 transition-colors duration-[120ms] motion-reduce:transition-none hover:bg-surface-2 active:bg-foreground/10"
       >
         <If when={icon() !== ""}>
           <Image
@@ -313,20 +321,20 @@ function GroupHeaderRow(props: {
           />
         </If>
         <View class="min-w-0 flex-1 gap-0.5">
-          <Text class="text-base font-bold text-card-foreground" style={{ numberOfLines: 1 }}>
+          <Text class="text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>
             {header().group.name}
           </Text>
           <View class="flex-row items-center gap-2">
             <TypeBadge label={header().group.type} />
             <Text
-              class="flex-1 text-[13px] text-muted-foreground"
+              class="flex-1 text-xs text-muted-foreground"
               style={{ numberOfLines: 1 }}
             >
               {header().group.now ?? ""}
             </Text>
           </View>
         </View>
-        <Chip label={String(header().rows.length)} tone="primary" soft />
+        <Chip label={String(header().rows.length)} />
         <Button
           testID={`delay-${header().group.name}`}
           accessibilityLabel={t("shell.proxies.testAll")}
@@ -361,7 +369,9 @@ function NodeRow(props: {
 }) {
   const node = () => props.item() as NodeItem;
   const row = () => node().row;
-  const delayClass = () => DELAY_CLASS[delayTone(row().delay)];
+  const delayToneOf = () => delayTone(row().delay);
+  const delayClass = () => DELAY_CLASS[delayToneOf()];
+  const delayDotClass = () => DELAY_DOT_CLASS[delayToneOf()];
   const inChain = () => props.chainMode === true && (props.chainIndex ?? -1) >= 0;
   const chainLabel = () => {
     const index = props.chainIndex ?? -1;
@@ -382,11 +392,11 @@ function NodeRow(props: {
           props.onSelect(node().group, row().name);
         }
       }}
-      class="group mb-2 h-10 flex-row items-center gap-2 rounded-lg pr-2"
+      class="group mb-0.5 mx-1 h-(--row-height) flex-row items-center gap-2 rounded-(--radius-control) px-2 transition-colors duration-[120ms] motion-reduce:transition-none"
       classList={{
-        "-ml-[3px] border-l-[3px] border-primary bg-primary/15 pl-[11px] dark:bg-primary/35": highlighted(),
-        "bg-card pl-2 dark:bg-[#24252F]": !highlighted(),
-        "hover:bg-muted active:bg-accent": !highlighted() && row().selectable,
+        "bg-primary/12": highlighted(),
+        "bg-surface": !highlighted(),
+        "hover:bg-surface-2 active:bg-foreground/10": !highlighted() && row().selectable,
         "opacity-50": !row().selectable || (props.chainMode === true && !isChainableRow(row())),
       }}
     >
@@ -394,28 +404,34 @@ function NodeRow(props: {
         class="flex-1 text-sm"
         classList={{
           "font-medium text-primary": highlighted(),
-          "text-card-foreground": !highlighted(),
+          "text-foreground": !highlighted(),
         }}
         style={{ numberOfLines: 1 }}
       >
         {row().name}
       </Text>
       <If when={row().selectable && props.chainMode !== true} else={
-        <Text
-          testID={`node-delay-${node().group}-${row().name}`}
-          class={`text-xs ${delayClass()}`}
-        >
-          {formatDelay(row().delay)}
-        </Text>
+        <View class="flex-row items-center gap-1.5 shrink-0">
+          <View class={`size-1.5 shrink-0 rounded-full ${delayDotClass()}`} />
+          <Text
+            testID={`node-delay-${node().group}-${row().name}`}
+            class={`text-xs ${delayClass()}`}
+          >
+            {formatDelay(row().delay)}
+          </Text>
+        </View>
       }>
-        <Text
-          testID={`node-delay-${node().group}-${row().name}`}
-          class={`text-xs group-hover:hidden ${delayClass()}`}
-        >
-          {formatDelay(row().delay)}
-        </Text>
+        <View class="flex-row items-center gap-1.5 shrink-0 group-hover:hidden">
+          <View class={`size-1.5 shrink-0 rounded-full ${delayDotClass()}`} />
+          <Text
+            testID={`node-delay-${node().group}-${row().name}`}
+            class={`text-xs ${delayClass()}`}
+          >
+            {formatDelay(row().delay)}
+          </Text>
+        </View>
         <View
-          class="hidden h-6 items-center rounded px-1.5 hover:bg-primary/15 group-hover:flex"
+          class="hidden h-6 items-center rounded-(--radius-control) px-1.5 hover:bg-primary/12 group-hover:flex"
           onPress={() => {
             if (!props.busy) props.onMeasure(row());
           }}
@@ -494,9 +510,9 @@ function ChainPanel(props: {
         ? t("proxies.page.actions.disconnect")
         : t("proxies.page.actions.connect");
   return (
-    <View testID="proxies-chain-panel" class="w-[340px] shrink-0 gap-3 rounded-2xl bg-card p-4">
+    <View testID="proxies-chain-panel" class="w-[340px] shrink-0 gap-3 rounded-(--radius-surface) bg-surface p-3">
       <View class="flex-row items-center justify-between gap-2">
-        <Text class="text-base font-bold text-card-foreground">
+        <Text class="text-sm font-semibold text-foreground">
           {t("proxies.page.chain.header")}
         </Text>
         <View class="flex-row items-center gap-1.5">
@@ -521,14 +537,8 @@ function ChainPanel(props: {
         </View>
       </View>
 
-      <View
-        class="rounded-lg border p-2"
-        classList={{
-          "border-warning/30 bg-warning/10": props.items.length === 1,
-          "border-primary/25 bg-primary/10": props.items.length !== 1,
-        }}
-      >
-        <Text class="text-xs text-foreground">
+      <View class="rounded-(--radius-control) bg-surface-2 p-2">
+        <Text class="text-xs text-muted-foreground">
           {props.items.length === 1
             ? t("proxies.page.chain.minimumNodesHint")
             : t("proxies.page.chain.instruction")}
@@ -566,20 +576,12 @@ function ChainPanel(props: {
         {(item, index) => (
           <View
             testID={`chain-item-${item().name}`}
-            class="mb-2 flex-row items-center gap-2 rounded-lg border bg-background px-2 py-2"
-            classList={{
-              "border-success": props.items.length > 1 && index() === 0,
-              "border-warning": props.items.length > 1 && index() === props.items.length - 1,
-              "border-border": !(
-                props.items.length > 1 &&
-                (index() === 0 || index() === props.items.length - 1)
-              ),
-              "opacity-55": !item().resolved,
-            }}
+            class="mb-2 flex-row items-center gap-2 rounded-(--radius-control) bg-surface-2 px-2 py-1"
+            classList={{ "opacity-55": !item().resolved }}
           >
             <Chip label={roleLabel(index())} tone={roleTone(index())} />
             <Text
-              class="min-w-0 flex-1 text-sm font-medium text-card-foreground"
+              class="min-w-0 flex-1 text-sm font-medium text-foreground"
               style={{ numberOfLines: 1 }}
             >
               {item().name}
@@ -1082,20 +1084,14 @@ export function ProxiesPage() {
         <Button
           testID="proxies-chain-toggle"
           accessibilityLabel={t("proxies.page.actions.toggleChain")}
-          variant={chainMode() ? "primary" : "secondary"}
+          variant="secondary"
           selected={chainMode()}
           disabled={busy()}
           onPress={() => void toggleChainMode()}
           class="gap-1.5 px-2.5"
         >
-          <Icon
-            src={link}
-            size={16}
-            class={chainMode() ? "tint-primary-foreground" : "tint-foreground"}
-          />
-          <Text
-            class={`text-sm font-medium ${chainMode() ? "text-primary-foreground" : "text-foreground"}`}
-          >
+          <Icon src={link} size={16} class="tint-foreground" />
+          <Text class="text-sm font-medium text-foreground">
             {t("proxies.page.actions.toggleChain")}
           </Text>
         </Button>
@@ -1148,7 +1144,7 @@ export function ProxiesPage() {
           />
           <SortSelect value={sort()} onChange={(next) => sort.set(next)} />
           <View class="flex-row items-center gap-1.5">
-            <Text class="text-sm text-card-foreground">{t("shell.proxies.showHidden")}</Text>
+            <Text class="text-sm text-foreground">{t("shell.proxies.showHidden")}</Text>
             <ToggleSwitch
               testID="proxies-show-hidden"
               label={t("shell.proxies.showHidden")}
@@ -1177,8 +1173,8 @@ export function ProxiesPage() {
         <View class="min-h-0 flex-1 flex-row gap-3">
           <View class="min-w-0 flex-1 gap-2">
             <If when={mode() === "rule" && chainGroups().length > 0}>
-              <View class="flex-row items-center justify-between gap-2 rounded-xl bg-card px-3 py-2">
-                <Text class="text-sm font-medium text-card-foreground">
+              <View class="flex-row items-center justify-between gap-2 rounded-(--radius-control) bg-surface px-2 py-1.5">
+                <Text class="text-sm font-medium text-foreground">
                   {t("proxies.page.rules.title")}
                 </Text>
                 <ChainGroupSelect

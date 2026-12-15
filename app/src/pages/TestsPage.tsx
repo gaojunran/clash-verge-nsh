@@ -107,11 +107,10 @@ function NodeRowItem(props: {
   return (
     <View
       testID={`tests-node-${row().recordId}`}
-      class="flex-row items-center gap-2 border-b border-border py-1.5 last:border-b-0"
-      style={{ minHeight: 42 }}
+      class="min-h-(--row-height) flex-row items-center gap-2 border-b border-separator py-1.5 last:border-b-0"
     >
       <View class="min-w-0 flex-1 gap-0.5">
-        <Text class="text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
+        <Text class="text-sm text-foreground" style={{ numberOfLines: 1 }}>
           {row().name}
         </Text>
         <If when={row().provider}>
@@ -160,11 +159,10 @@ function SiteRowItem(props: {
   return (
     <View
       testID={`tests-site-${item().uid}`}
-      class="flex-row items-center gap-3 border-b border-border py-2 last:border-b-0"
-      style={{ minHeight: 50 }}
+      class="min-h-(--row-height) flex-row items-center gap-3 border-b border-separator py-2 last:border-b-0"
     >
       <View class="min-w-0 flex-1 gap-0.5">
-        <Text class="text-sm font-medium text-card-foreground" style={{ numberOfLines: 1 }}>
+        <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
           {item().name}
         </Text>
         <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
@@ -387,7 +385,7 @@ export function TestsPage() {
                 icon={delayTest}
                 tone="primary"
                 action={
-                  <View style={{ width: 230 }}>
+                  <View class="w-56">
                     <FieldSelect
                       testID="tests-group"
                       label={t("shell.tests.group")}
@@ -403,7 +401,7 @@ export function TestsPage() {
                   </View>
                 }
               >
-                <View style={{ height: 188 }}>
+                <View class="h-48">
                   <List
                     each={nodeRows()}
                     keyExtractor={(row) => row.key}

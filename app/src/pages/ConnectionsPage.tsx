@@ -22,6 +22,7 @@ import { Input } from "../components/Input";
 import { PageContent } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
 import { ToggleSwitch } from "../components/ToggleSwitch";
+import { TypeBadge } from "../components/TypeBadge";
 import { byteRate, bytes } from "../proxy-view";
 
 interface ConnectionRow {
@@ -154,15 +155,11 @@ function ConnectionCell(props: { column: () => ColumnDef; row: () => ConnectionR
   if (column().key === "host") {
     return (
       <View class={`${COLUMN_WIDTHS.host} gap-0.5`}>
-        <Text class="text-sm font-medium text-card-foreground" style={{ numberOfLines: 1 }}>
+        <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
           {row().host}
         </Text>
         <View class="flex-row items-center gap-1.5">
-          <View class="shrink-0 rounded border border-foreground/20 px-1">
-            <Text class="text-[10px] text-muted-foreground">
-              {`${row().kind}(${row().network})`}
-            </Text>
-          </View>
+          <TypeBadge label={`${row().kind}(${row().network})`} />
           <If when={row().process}>
             <Text class="min-w-0 flex-1 text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
               {row().process}
@@ -185,7 +182,7 @@ function ConnectionCell(props: { column: () => ColumnDef; row: () => ConnectionR
                     {formatTime(row().start)}
                   </Text>
                 }>
-                  <Text class="text-xs text-card-foreground" style={{ numberOfLines: 1 }}>
+                  <Text class="text-xs text-foreground" style={{ numberOfLines: 1 }}>
                     {row().rule || "—"}
                   </Text>
                 </If>
@@ -195,22 +192,22 @@ function ConnectionCell(props: { column: () => ColumnDef; row: () => ConnectionR
                 </Text>
               </If>
             }>
-              <Text class="text-xs text-secondary" style={{ numberOfLines: 1 }}>
+              <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                 {byteRate(row().uploadSpeed)}
               </Text>
             </If>
           }>
-            <Text class="text-xs text-primary" style={{ numberOfLines: 1 }}>
+            <Text class="text-xs text-foreground" style={{ numberOfLines: 1 }}>
               {byteRate(row().downloadSpeed)}
             </Text>
           </If>
         }>
-          <Text class="text-xs text-secondary" style={{ numberOfLines: 1 }}>
+          <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
             {`↑ ${bytes(row().upload)}`}
           </Text>
         </If>
       }>
-        <Text class="text-xs text-primary" style={{ numberOfLines: 1 }}>
+        <Text class="text-xs text-foreground" style={{ numberOfLines: 1 }}>
           {`↓ ${bytes(row().download)}`}
         </Text>
       </If>
@@ -231,7 +228,7 @@ function ColumnHeaderCell(props: {
       variant="ghost"
       accessibilityLabel={t(column().label)}
       onPress={() => props.onSort(column().key)}
-      class={`${COLUMN_WIDTHS[column().key]} h-auto justify-start items-center gap-1 px-1 py-0.5`}
+      class={`${COLUMN_WIDTHS[column().key]} h-auto justify-start items-center gap-1 px-1 py-1`}
     >
       <View class="min-w-0 flex-row items-center gap-1">
         <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
@@ -256,12 +253,11 @@ function ConnectionRowItem(props: {
   return (
     <View
       testID={`connection-${row().id}`}
-      class="flex-row items-center gap-2 border-b border-border px-3 py-2"
-      style={{ minHeight: 56 }}
+      class="min-h-(--row-height) flex-row items-center gap-2 border-b border-separator px-3 py-1.5"
     >
       <View
         testID={`connection-open-${row().id}`}
-        class="min-w-0 flex-1 flex-row items-center gap-2 rounded px-1 hover:bg-foreground/4"
+        class="min-w-0 flex-1 flex-row items-center gap-2 rounded-(--radius-control) px-1.5 py-0.5 transition-colors duration-[120ms] motion-reduce:transition-none hover:bg-surface-2 active:bg-foreground/10"
         onPress={() => props.onOpen(row())}
       >
         <Each of={props.columns()} key={(column) => column.key}>
@@ -282,9 +278,9 @@ function ConnectionRowItem(props: {
 
 function DetailRow(props: { label: string; value: string }) {
   return (
-    <View class="flex-row items-start justify-between gap-3 border-b border-border py-1.5">
+    <View class="flex-row items-start justify-between gap-3 border-b border-separator py-1.5">
       <Text class="w-[96px] shrink-0 text-xs text-muted-foreground">{props.label}</Text>
-      <Text class="min-w-0 flex-1 text-right text-xs text-card-foreground">{props.value || "—"}</Text>
+      <Text class="min-w-0 flex-1 text-right text-xs text-foreground">{props.value || "—"}</Text>
     </View>
   );
 }
@@ -520,7 +516,7 @@ export function ConnectionsPage() {
         </If>
         <If when={failure() === "" && running() && visible().length > 0}>
           <View class="min-h-0 flex-1">
-            <View class="flex-row items-center gap-2 border-b border-border px-3 py-1.5">
+            <View class="min-h-(--row-height) flex-row items-center gap-2 border-b border-separator px-3 py-0.5">
               <Each of={visibleColumns()} key={(column) => column.key}>
                 {(column) => (
                   <ColumnHeaderCell column={column} sort={sorting} onSort={toggleSort} />
@@ -577,8 +573,8 @@ export function ConnectionsPage() {
         <View class="gap-2">
           <Each of={COLUMNS} key={(column) => column.key}>
             {(column) => (
-              <View class="flex-row items-center justify-between gap-3 border-b border-border pb-2">
-                <Text class="text-sm text-card-foreground">{t(column().label)}</Text>
+              <View class="flex-row items-center justify-between gap-3 border-b border-separator pb-2">
+                <Text class="text-sm text-foreground">{t(column().label)}</Text>
                 <ToggleSwitch
                   testID={`connections-column-${column().key}`}
                   label={t(column().label)}

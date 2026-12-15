@@ -111,8 +111,8 @@ export function ProviderButton(props: {
           onPress={show}
           class="gap-1.5 px-2.5"
         >
-          <Icon src={router} size={16} class="tint-primary" />
-          <Text class="text-sm font-medium text-primary">
+          <Icon src={router} size={16} class="tint-foreground" />
+          <Text class="text-sm font-medium text-foreground">
             {t("proxies.page.provider.title")}
           </Text>
         </Button>
@@ -178,12 +178,12 @@ export function ProviderButton(props: {
           {(provider) => (
             <View
               testID={`provider-row-${provider().name}`}
-              class="mb-2 flex-row items-center gap-3 rounded-(--radius-control) bg-surface-2 px-3 py-2.5"
+              class="mb-2 flex-row items-center gap-3 rounded-(--radius-control) bg-surface-2 px-3 py-2"
             >
               <View class="min-w-0 flex-1 gap-1">
                 <View class="flex-row flex-wrap items-center gap-1.5">
                   <Text
-                    class="max-w-[220px] text-sm font-medium text-card-foreground"
+                    class="max-w-[220px] text-sm font-medium text-foreground"
                     style={{ numberOfLines: 1 }}
                   >
                     {provider().name}
@@ -192,8 +192,6 @@ export function ProviderButton(props: {
                   <TypeBadge label={provider().vehicleType} />
                   <Chip
                     label={t("proxies.page.labels.nodeCount", { count: provider().proxyCount })}
-                    tone="primary"
-                    soft
                   />
                 </View>
                 <Text
@@ -212,8 +210,8 @@ export function ProviderButton(props: {
                 onPress={() => void updateOne(provider().name)}
                 class="gap-1 px-2"
               >
-                <Icon src={retry} size={14} class="tint-primary" />
-                <Text class="text-xs text-primary">
+                <Icon src={retry} size={14} class="tint-foreground" />
+                <Text class="text-xs text-foreground">
                   {updating().includes(provider().name)
                     ? "…"
                     : t("proxies.page.provider.actions.update")}
