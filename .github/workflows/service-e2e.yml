@@ -2,6 +2,9 @@ name: Service E2E
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - openchamber/p9-service-mac-win
 
 permissions:
   contents: read
