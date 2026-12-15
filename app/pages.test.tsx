@@ -5,6 +5,8 @@
 // answers, and which one it sends when a mode or a node is switched.
 import { expect, open, test } from "nsh/test";
 import type { OpenOptions } from "nsh/test";
+import type { MenuItem } from "nsh/desktop";
+import { buildTrayMenu, createTrayModel, type TrayEnvironment } from "./src/tray";
 
 /** One group with two nodes, the shape `ProxyViewV1` serializes to. */
 const VIEW = {
@@ -1813,4 +1815,205 @@ test("a service-mode core is shown as service mode in the home card and settings
   await app.waitFor("id:setting-core-mode");
   expect(app.texts()).toContain("Service mode");
   expect(app.accessibility("id:setting-tun")?.checked).toBe("true");
+});
+
+/** A tray stand-in whose reads and writes share one mutable config, as the native store does. */
+function trayStubs(overrides: Partial<TrayEnvironment> = {}) {
+  const calls: string[] = [];
+  const copied: string[] = [];
+  const notices: string[] = [];
+  let mode = "rule";
+  let running = true;
+  let service = { state: "installed" };
+  const verge = { enable_system_proxy: false, enable_tun_mode: false };
+  const env: TrayEnvironment = {
+    readAppInfo: () => ({ mixedPort: 7890, externalController: "127.0.0.1:9090" }),
+    readVerge: () => JSON.stringify(verge),
+    mihomoConfigs: async () => {
+      if (!running) throw new Error("the core is not running");
+      return { mode };
+    },
+    serviceStatus: async () => service,
+    patchMode: async (next) => {
+      calls.push(`mode:${next}`);
+      mode = next;
+    },
+    setSystemProxy: async (enabled) => {
+      calls.push(`proxy:${enabled}`);
+      verge.enable_system_proxy = enabled;
+    },
+    patchVerge: async (patch) => {
+      calls.push(`verge:${patch}`);
+      Object.assign(verge, JSON.parse(patch));
+    },
+    restartCore: async () => {
+      calls.push("restart");
+    },
+    copyText: async (text) => {
+      copied.push(text);
+      return "written";
+    },
+    notify: (message) => {
+      notices.push(message);
+    },
+    ...overrides,
+  };
+  return {
+    env,
+    calls,
+    copied,
+    notices,
+    setRunning: (value: boolean) => {
+      running = value;
+    },
+    setService: (state: string) => {
+      service = { state };
+    },
+  };
+}
+
+test("the tray menu follows upstream's order and shows the checked state of the pages", async () => {
+  const stubs = trayStubs({
+    readVerge: () => JSON.stringify({ enable_system_proxy: true, enable_tun_mode: true }),
+    mihomoConfigs: async () => ({ mode: "global" }),
+  });
+  const model = createTrayModel(stubs.env, () => {});
+  await model.refresh();
+  const menu = buildTrayMenu(model.state(), model.actions);
+  expect(menu.map((item) => ("type" in item ? "separator" : item.label))).toEqual([
+    "Show Window",
+    "separator",
+    "Rule Mode",
+    "Global Mode",
+    "Direct Mode",
+    "separator",
+    "System Proxy",
+    "TUN Mode",
+    "separator",
+    "Copy Mixed Port",
+    "Copy External Controller Address",
+    "separator",
+    "Restart Core",
+    "separator",
+    "Quit",
+  ]);
+  const items = menu.filter((item): item is Exclude<MenuItem, { type: "separator" }> => !("type" in item));
+  const byLabel = (label: string) => items.find((item) => item.label === label);
+  expect(byLabel("Rule Mode")?.checked).toBe(false);
+  expect(byLabel("Global Mode")?.checked).toBe(true);
+  expect(byLabel("Direct Mode")?.checked).toBe(false);
+  expect(byLabel("Rule Mode")?.disabled).toBe(false);
+  expect(byLabel("System Proxy")?.checked).toBe(true);
+  expect(byLabel("TUN Mode")?.checked).toBe(true);
+  expect(byLabel("TUN Mode")?.disabled).toBe(false);
+  expect(byLabel("Quit")?.role).toBe("quit");
+  expect(items.every((item) => typeof item.onSelect === "function" || item.role === "quit")).toBe(true);
+});
+
+test("the tray menu disables mode switches without a core and TUN without the service", async () => {
+  const stubs = trayStubs({
+    readVerge: () => JSON.stringify({ enable_tun_mode: true }),
+    mihomoConfigs: async () => {
+      throw new Error("the core is not running");
+    },
+    serviceStatus: async () => ({ state: "notInstalled" }),
+  });
+  const model = createTrayModel(stubs.env, () => {});
+  await model.refresh();
+  const menu = buildTrayMenu(model.state(), model.actions);
+  const items = menu.filter((item): item is Exclude<MenuItem, { type: "separator" }> => !("type" in item));
+  const byLabel = (label: string) => items.find((item) => item.label === label);
+  expect(byLabel("Rule Mode")?.checked).toBe(false);
+  expect(byLabel("Rule Mode")?.disabled).toBe(true);
+  expect(byLabel("Global Mode")?.disabled).toBe(true);
+  expect(byLabel("Direct Mode")?.disabled).toBe(true);
+  expect(byLabel("TUN Mode")?.checked).toBe(false);
+  expect(byLabel("TUN Mode")?.disabled).toBe(true);
+});
+
+test("the tray actions call the native switches, copy the connection values and refresh checks", async () => {
+  const stubs = trayStubs();
+  const shown: string[] = [];
+  const model = createTrayModel(stubs.env, () => shown.push("show"));
+  await model.refresh();
+  expect(model.state().mode).toBe("rule");
+  expect(model.state().coreRunning).toBe(true);
+
+  model.actions.show();
+  expect(shown).toEqual(["show"]);
+
+  await model.actions.setMode("global");
+  expect(stubs.calls).toContain("mode:global");
+  expect(model.state().mode).toBe("global");
+
+  await model.actions.toggleSystemProxy();
+  expect(stubs.calls).toContain("proxy:true");
+  expect(model.state().systemProxy).toBe(true);
+  await model.actions.toggleSystemProxy();
+  expect(stubs.calls).toContain("proxy:false");
+  expect(model.state().systemProxy).toBe(false);
+
+  await model.actions.toggleTun();
+  expect(stubs.calls).toContain('verge:{"enable_tun_mode":true}');
+  expect(model.state().tunEnabled).toBe(true);
+  await model.actions.toggleTun();
+  expect(stubs.calls).toContain('verge:{"enable_tun_mode":false}');
+  expect(model.state().tunEnabled).toBe(false);
+
+  await model.actions.copyMixedPort();
+  await model.actions.copyExternalController();
+  expect(stubs.copied).toEqual(["7890", "127.0.0.1:9090"]);
+  expect(stubs.notices).toEqual([
+    "Copy Mixed Port: 7890",
+    "Copy External Controller Address: 127.0.0.1:9090",
+  ]);
+
+  await model.actions.restartCore();
+  expect(stubs.calls).toContain("restart");
+
+  // Page edits are picked up by the same poll the tray runs.
+  const edited = trayStubs({
+    readVerge: () => JSON.stringify({ enable_system_proxy: true, enable_tun_mode: true }),
+    mihomoConfigs: async () => ({ mode: "direct" }),
+  });
+  const polled = createTrayModel(edited.env, () => {});
+  await polled.refresh();
+  expect(polled.state().mode).toBe("direct");
+  expect(polled.state().systemProxy).toBe(true);
+  expect(polled.state().tunEnabled).toBe(true);
+});
+
+test("a failed tray action notifies and leaves the checked state unchanged", async () => {
+  const stubs = trayStubs({
+    patchMode: async () => {
+      throw new Error("the core refused the patch");
+    },
+    setSystemProxy: async () => {
+      throw new Error("the system proxy did not change");
+    },
+    patchVerge: async () => {
+      throw new Error("TUN mode requires the privileged service");
+    },
+    copyText: async () => "failed",
+    restartCore: async () => {
+      throw new Error("the core could not start");
+    },
+  });
+  const model = createTrayModel(stubs.env, () => {});
+  await model.refresh();
+  await model.actions.setMode("global");
+  await model.actions.toggleSystemProxy();
+  await model.actions.toggleTun();
+  await model.actions.copyMixedPort();
+  await model.actions.restartCore();
+  expect(stubs.notices).toEqual([
+    "the core refused the patch",
+    "the system proxy did not change",
+    "TUN mode requires the privileged service",
+    "Copy Mixed Port: Could not copy to clipboard",
+    "the core could not start",
+  ]);
+  expect(model.state().mode).toBe("rule");
+  expect(model.state().systemProxy).toBe(false);
+  expect(model.state().tunEnabled).toBe(false);
 });
