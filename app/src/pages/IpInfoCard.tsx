@@ -6,6 +6,7 @@
 import { signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import { afterFirstFrame } from "../first-frame";
 import eye from "../../assets/icons/ui/eye.svg";
 import eyeOff from "../../assets/icons/ui/eye-off.svg";
 import location from "../../assets/icons/ui/location.svg";
@@ -57,7 +58,7 @@ export function IpInfoCard() {
       busy.set(false);
     }
   };
-  void load(false);
+  afterFirstFrame(() => void load(false));
 
   const visible = () => info();
 

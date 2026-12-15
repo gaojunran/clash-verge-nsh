@@ -1,5 +1,6 @@
 // The app shell: a window of the app's own title bar, the sidebar of the eight
 // pages, and the page the sidebar selects.
+import { perfEnabled, perfMark } from "./src/perf";
 import { cleanup, effect, mount, setColorScheme, signal, Clipboard, UrlScheme } from "nsh";
 import { Application, Tray, Window } from "nsh/desktop";
 import { t } from "nsh/i18n";
@@ -13,6 +14,8 @@ import { bumpCoreStart } from "./src/core-start";
 import { notifyEvent, startCoreExitWatcher } from "./src/notify";
 import { themeMode } from "./src/theme";
 import { pollProfileAutoUpdate } from "./src/profile-auto-update";
+import { afterFirstFrame } from "./src/first-frame";
+import { startStreams, traffic } from "./src/streams";
 import {
   buildTrayMenu,
   createTrayModel,
@@ -22,10 +25,13 @@ import {
 } from "./src/tray";
 import { mainWindowOpen, showMainWindow } from "./src/window";
 
+perfMark("app-body-start");
 // The user's language and appearance, or the system's, before the first frame.
 applyLanguage(startupLanguage());
+perfMark("app-language-done");
 setColorScheme(themeMode());
-const traffic = await Native.traffic();
+perfMark("app-theme-done");
+perfMark("app-ready");
 
 // What the tray reads and calls: the live core and the stored switches, so the
 // menu's check marks follow what the pages show.
@@ -48,30 +54,45 @@ function trayEnvironment(): TrayEnvironment {
 }
 
 function AppRoot() {
-  // The proxy guard runs in Rust; this starts its timer once per process, inside
-  // the mounted tree so the spawned task has a reactive owner.
-  effect(() => {
-    Native.startProxyGuard();
-    Native.startProfileAutoUpdate();
-    void Native.startCoreOnLaunch()
-      .then(() => bumpCoreStart())
-      .catch((error) => console.warn(`starting the core on launch failed: ${error}`));
-    void Native.replayProxyChain().catch((error) =>
-      console.warn(`replaying the persisted proxy chain failed: ${error}`),
-    );
-  });
-
+  perfMark("approot-render-start");
   // The tray lives above the window: it must exist when the window is hidden by
   // a silent start, so it is set here rather than in the Shell.
   const trayModel = createTrayModel(trayEnvironment(), () => showMainWindow());
   const trayState = signal(trayModel.state());
   cleanup(trayModel.subscribe((state) => trayState.set(state)));
-  const trayTick = setInterval(() => void trayModel.refresh(), 1000);
+  const trayTick = setInterval(() => {
+    perfMark("tray-tick");
+    void trayModel.refresh().then(() => perfMark("tray-refresh-done"));
+  }, 1000);
   cleanup(() => clearInterval(trayTick));
-  void pollProfileAutoUpdate();
-  const autoUpdateTick = setInterval(() => void pollProfileAutoUpdate(), 1000);
+  const autoUpdateTick = setInterval(() => {
+    perfMark("autoupdate-tick");
+    void pollProfileAutoUpdate();
+  }, 1000);
   cleanup(() => clearInterval(autoUpdateTick));
-  void trayModel.refresh();
+
+  // The proxy guard, streams and launch core start after the first frame, so
+  // the first render waits for none of their work. The guard runs in Rust; its
+  // timer starts inside the mounted tree so the spawned task has a reactive owner.
+  effect(() => {
+    afterFirstFrame(() => {
+      perfMark("launch-effect-start");
+      startStreams();
+      Native.startProxyGuard();
+      Native.startProfileAutoUpdate();
+      void Native.startCoreOnLaunch()
+        .then(() => {
+          perfMark("core-launch-js-resolved");
+          bumpCoreStart();
+        })
+        .catch((error) => console.warn(`starting the core on launch failed: ${error}`));
+      void Native.replayProxyChain().catch((error) =>
+        console.warn(`replaying the persisted proxy chain failed: ${error}`),
+      );
+      void pollProfileAutoUpdate();
+      void trayModel.refresh();
+    });
+  });
 
   const trayTooltip = signal(formatTrayTooltip(0, 0));
   cleanup(
@@ -127,4 +148,7 @@ function AppRoot() {
   );
 }
 
+perfMark("app-before-mount");
 mount(() => <AppRoot />);
+perfMark("mount-returned");
+if (perfEnabled) requestAnimationFrame(() => perfMark("first-raf"));

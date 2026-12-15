@@ -156,7 +156,8 @@ mod native {
 
     use super::{ChainSummary, Generated, ProfileEntry, ProfileSummary, chain, write};
     use crate::store::{
-        Config, IRuntime, Paths, clash::IClashTemp, profiles, profiles::ChainUids, verge::IVerge,
+        Config, IRuntime, Paths, RuntimeGroups, clash::IClashTemp, profiles,
+        profiles::ChainUids, verge::IVerge,
     };
 
     /// The store's own chain logs: per chain item, `(level, message)`.
@@ -216,12 +217,15 @@ mod native {
     /// profile takes effect on the next generate. Upstream renders the drafts its
     /// own UI writes; P2 has no such UI yet, and the files are the only input.
     pub(super) async fn generate_at(store: &Config) -> Result<Generated, String> {
+        crate::perf::mark("render-generate-start");
         // The reload below replaces committed layers, so it belongs to one
         // transaction with the runtime replacement at the end.
         let _write = crate::store::lock_write().await;
+        crate::perf::mark("render-lock-acquired");
         store
             .reload()
             .map_err(|error| format!("reading the config store: {error}"))?;
+        crate::perf::mark("render-reloaded");
         render_current(store).await
     }
 
@@ -229,23 +233,29 @@ mod native {
     /// shared apply pipeline calls this while its profiles draft is uncommitted
     /// (and already holds the write lock).
     pub(crate) async fn render_current(store: &Config) -> Result<Generated, String> {
+        crate::perf::mark("render-current-start");
         let profiles = store.profiles_snapshot();
         let proxy_chain = store.runtime_snapshot().proxy_chain;
         let (mut rendered, keys, logs) = render_runtime_config(store, &profiles)
             .await
             .map_err(|error| format!("rendering the profile: {error}"))?;
+        crate::perf::mark("render-pipeline-done");
         if !proxy_chain.is_empty() {
             crate::store::chain::apply(&mut rendered, &proxy_chain, false)?;
         }
+        let groups = RuntimeGroups::from_config(&rendered);
         let path = write::write(store.paths(), &mut rendered)
             .map_err(|error| format!("writing the runtime config: {error}"))?;
+        crate::perf::mark("render-written");
+        drop(rendered);
 
         store.replace_runtime(IRuntime {
-            config: Some(rendered),
+            groups: Some(groups),
             exists_keys: keys.clone(),
             chain_logs: logs.clone(),
             proxy_chain,
         });
+        crate::perf::mark("render-replaced");
 
         let mut keys: Vec<String> = keys.iter().map(String::from).collect();
         keys.sort();
@@ -282,6 +292,7 @@ mod native {
     ) -> Result<(Mapping, HashSet<String>, ChainLogs), String> {
         let settings = settings(&store.clash_snapshot(), &store.verge_snapshot());
         let profile = collect_profile_items(store.paths(), profiles).await?;
+        crate::perf::mark("render-profile-read");
         let RenderedConfig {
             config,
             exists_keys,
@@ -296,6 +307,7 @@ mod native {
             clash_verge_profile_script::execute,
         )
         .await;
+        crate::perf::mark("render-pipeline-ran");
 
         let logs = logs
             .into_iter()
@@ -528,6 +540,11 @@ rules:
         assert_eq!(keys_of(&config, "proxies"), 2, "both proxies: {config:?}");
         assert_eq!(keys_of(&config, "proxy-groups"), 1, "the one group");
         assert_eq!(keys_of(&config, "rules"), 2, "both rules");
+        let groups = store
+            .runtime_snapshot()
+            .groups
+            .expect("the runtime keeps the group summary");
+        assert_eq!(groups.order, ["Group"], "the config's group order");
 
         let port = config.get("mixed-port").and_then(|value| value.as_u64());
         assert_eq!(port, Some(7897), "config.yaml's mixed port: {config:?}");

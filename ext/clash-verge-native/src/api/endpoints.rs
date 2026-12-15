@@ -71,7 +71,7 @@ pub(super) async fn load_view() -> Result<clash_verge_proxy_view::ProxyViewV1, S
     let runtime = store::config().runtime();
     let rendered = runtime.latest_arc();
     super::view::load(
-        rendered.config.as_ref(),
+        rendered.groups.as_ref(),
         client.get_json::<super::view::ViewProxies>("/proxies"),
         client.get_json::<super::view::ViewProviders>("/providers/proxies"),
     )

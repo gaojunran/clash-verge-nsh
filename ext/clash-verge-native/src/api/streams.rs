@@ -223,9 +223,13 @@ async fn traffic_pump(signal: Signal<Traffic>) {
                 })
                 .await;
             let parsed = |text: String| {
-                serde_json::from_str::<models::Traffic>(&text)
+                let value = serde_json::from_str::<models::Traffic>(&text)
                     .ok()
-                    .map(Traffic::from)
+                    .map(Traffic::from);
+                if value.is_some() {
+                    crate::perf::mark("stream-traffic");
+                }
+                value
             };
             if opened.is_ok() && !drain(signal, received, parsed).await {
                 return;
@@ -245,9 +249,13 @@ async fn memory_pump(signal: Signal<Memory>) {
                 })
                 .await;
             let parsed = |text: String| {
-                serde_json::from_str::<models::Memory>(&text)
+                let value = serde_json::from_str::<models::Memory>(&text)
                     .ok()
-                    .map(Memory::from)
+                    .map(Memory::from);
+                if value.is_some() {
+                    crate::perf::mark("stream-memory");
+                }
+                value
             };
             if opened.is_ok() && !drain(signal, received, parsed).await {
                 return;
@@ -278,6 +286,7 @@ async fn connections_pump(snapshot: Signal<ConnectionsSnapshot>, count: Signal<u
                     };
                     let next = tracker.track(frame, Instant::now());
                     let active = next.active.len() as u32;
+                    crate::perf::mark("stream-connections");
                     if !snapshot.try_set(next) || !count.try_set(active) {
                         return;
                     }

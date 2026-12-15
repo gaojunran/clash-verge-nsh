@@ -40,7 +40,10 @@ function parseArgs(argv) {
     scrollSeconds: 8,
     out: path.join(TMP, "result.json"),
     smoke: false,
+    openEnv: [],
+    scrollShot: false,
   };
+  let scrollSecondsGiven = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const next = () => argv[++i];
@@ -48,15 +51,20 @@ function parseArgs(argv) {
     else if (arg === "--ours-tar") options.oursTar = next();
     else if (arg === "--samples") options.samples = Number(next());
     else if (arg === "--idle-seconds") options.idleSeconds = Number(next());
-    else if (arg === "--scroll-seconds") options.scrollSeconds = Number(next());
+    else if (arg === "--scroll-seconds") {
+      options.scrollSeconds = Number(next());
+      scrollSecondsGiven = true;
+    }
     else if (arg === "--out") options.out = next();
+    else if (arg === "--open-env") options.openEnv.push(next());
+    else if (arg === "--scroll-shot") options.scrollShot = true;
     else if (arg === "--smoke") options.smoke = true;
     else throw new Error(`unknown argument: ${arg}`);
   }
   if (options.smoke) {
     options.samples = 1;
     options.idleSeconds = 5;
-    options.scrollSeconds = 1.5;
+    if (!scrollSecondsGiven) options.scrollSeconds = 1.5;
   }
   return options;
 }
@@ -291,9 +299,9 @@ function mainPid(app) {
 }
 
 function socketPath(app) {
-  // Upstream v2.6 keeps its sidecar socket in the per-user temporary directory
-  // on macOS (`sidecar_ipc_path_for`); ours keeps it under the app home.
-  return app === upstream ? path.join(tmpdir(), "verge-mihomo.sock") : path.join(app.home, "verge-mihomo.sock");
+  // Both apps keep their sidecar socket in the per-user temporary directory on
+  // macOS (`sidecar_ipc_path_for` / `Paths::core_ipc`).
+  return path.join(tmpdir(), "verge-mihomo.sock");
 }
 
 function socketReady(app) {
@@ -551,7 +559,7 @@ function footprintFor(pid) {
     pid,
     status: result.status,
     bytes,
-    raw: raw.slice(0, 1200),
+    raw: raw.slice(0, 4096),
   };
 }
 
@@ -731,8 +739,25 @@ function patchVerge(app, key, value) {
   writeFileSync(file, next.join("\n"));
 }
 
+function openApp(app) {
+  const args = [];
+  if (app === ours) {
+    for (const entry of options.openEnv) args.push("--env", entry);
+  }
+  args.push(app.installedApp);
+  run("open", args, { timeout: 15_000 });
+}
+
+function readOursPerfLog(app) {
+  const file = path.join(app.home, "logs/app.log");
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => line.includes("[perf]") || line.includes("nsh::fps"));
+}
+
 async function launchApp(app) {
-  run("open", [app.installedApp], { timeout: 15_000 });
+  openApp(app);
   return waitFor(() => mainPid(app), { timeoutMs: 12_000, label: `${app.id} main process` });
 }
 
@@ -823,7 +848,7 @@ async function runSample(app, sampleIndex, bigProfile) {
   const baselineHash = startupStream.frames[startupStream.frames.length - 1].hash;
   const launchAt = Date.now() / 1000;
   let firstFrameAt = null;
-  run("open", [app.installedApp], { timeout: 15_000 });
+  openApp(app);
   const deadline = Date.now() + 4500;
   while (firstFrameAt === null && Date.now() < deadline) {
     const frame = startupStream.frames.find(
@@ -835,7 +860,12 @@ async function runSample(app, sampleIndex, bigProfile) {
   if (startupStream.child.exitCode === null) startupStream.child.kill("SIGTERM");
   await startupStream.done;
   const firstFrameMs = firstFrameAt === null ? null : Math.round((firstFrameAt - launchAt) * 1000);
-  record.startup = { firstFrameMs, baselineHash };
+  record.startup = {
+    firstFrameMs,
+    baselineHash,
+    launchAtMs: Math.round(launchAt * 1000),
+    firstFrameAtMs: firstFrameAt === null ? null : Math.round(firstFrameAt * 1000),
+  };
   persist();
   let pid = await waitFor(() => mainPid(app), { timeoutMs: 12_000, label: `${app.id} main process` });
   log(`[${options.target}] sample ${sampleIndex + 1} ${app.id}: first frame ${firstFrameMs} ms, pid ${pid}`);
@@ -922,6 +952,10 @@ async function runSample(app, sampleIndex, bigProfile) {
   const scrollStream = startStream(options.scrollSeconds + 1.5, scrollRegion);
   await scrollStream.ready;
   await sleep(300);
+  const hudShot =
+    options.scrollShot && app === ours && options.scrollSeconds >= 2
+      ? setTimeout(() => saveShot(options.target, `s${sampleIndex}-${app.id}-scroll-hud`), 5500)
+      : null;
   const scrollResult = await scrollAndMeasure(app, pid, [
     "scroll",
     String(bounds.x + 480),
@@ -930,6 +964,7 @@ async function runSample(app, sampleIndex, bigProfile) {
     String(scrollCount),
     String(1 / 60),
   ]);
+  if (hudShot) clearTimeout(hudShot);
   await scrollStream.done;
   const scrollCpu = {
     wallSeconds: scrollResult.wallSeconds,
@@ -940,9 +975,12 @@ async function runSample(app, sampleIndex, bigProfile) {
   const scrollTo = scrollResult.scrollTo;
   const scrollFrames = scrollStream.frames.filter((frame) => frame.ts >= scrollFrom - 0.02 && frame.ts <= scrollTo + 0.02);
   const intervals = [];
+  const longGaps = [];
   let changedFrames = 0;
   for (let i = 1; i < scrollFrames.length; i += 1) {
-    intervals.push((scrollFrames[i].ts - scrollFrames[i - 1].ts) * 1000);
+    const gap = (scrollFrames[i].ts - scrollFrames[i - 1].ts) * 1000;
+    intervals.push(gap);
+    if (gap > 20) longGaps.push({ at: Math.round(scrollFrames[i].ts * 1000), ms: Math.round(gap * 10) / 10 });
     if (scrollFrames[i].hash !== scrollFrames[i - 1].hash) changedFrames += 1;
   }
   const scrollDuration = Math.max(0.001, (scrollTo - scrollFrom));
@@ -958,6 +996,7 @@ async function runSample(app, sampleIndex, bigProfile) {
     frameIntervalMsMax: intervals.length ? Math.max(...intervals) : null,
     longFramesOver20ms: intervals.filter((entry) => entry > 20).length,
     longFramesOver33ms: intervals.filter((entry) => entry > 33).length,
+    longGaps,
   };
   record.proxies.scroll = { cpu: scrollCpu, smoothness };
   persist();
@@ -977,6 +1016,11 @@ async function runSample(app, sampleIndex, bigProfile) {
     `[${options.target}] sample ${sampleIndex + 1} ${app.id}: connections rss=${(connectionsMemory.rssBytes / 1e6).toFixed(1)} MB footprint=${connectionsMemory.footprintBytes === null ? "?" : (connectionsMemory.footprintBytes / 1e6).toFixed(1)} MB`,
   );
   record.connections = { memory: connectionsMemory, trafficOutput: connectionsTraffic };
+  if (app === ours) {
+    const perfLog = readOursPerfLog(app);
+    record.perfLog = perfLog.slice(-4000);
+    for (const line of record.perfLog) log(`[perf] ${line}`);
+  }
   persist();
   await trafficHandle.stop();
   await killAllApps();

@@ -31,6 +31,7 @@ pub mod service;
 
 // The rendering chain behind `generateConfig()`: it needs the store's files, so
 // the web build answers with an empty summary instead (`render`'s `web` module).
+mod perf;
 mod render;
 
 // The core's API (P2-D): the transport is a fork of `tauri-plugin-mihomo` and needs
@@ -74,6 +75,16 @@ impl Native {
     /// The extension's version.
     pub fn version() -> String {
         env!("CARGO_PKG_VERSION").to_owned()
+    }
+
+    /// Whether `CLASH_VERGE_PERF=1` asks the shell for `[perf]` timing lines.
+    pub fn perf_diagnostics() -> bool {
+        perf::enabled()
+    }
+
+    /// The `CLASH_VERGE_PERF` experiment mode string (empty when unset).
+    pub fn perf_experiment() -> String {
+        perf::mode()
     }
 
     /// The system's language, resolved by the upstream app's own crate
@@ -333,11 +344,16 @@ impl Native {
     /// The launch path: renders the current profile into the runtime config the core
     /// reads and then starts it, the same order upstream uses at startup.
     pub async fn start_core_on_launch() -> Result<(), String> {
+        perf::mark("core-launch-start");
         if let Err(error) = render::generate().await {
             eprintln!("startup: rendering the current profile failed: {error}");
         }
+        perf::mark("core-launch-rendered");
         core::resume_tun().await?;
-        core::start().await
+        perf::mark("core-launch-resumed");
+        let result = core::start().await;
+        perf::mark("core-launch-started");
+        result
     }
 
     /// Stops the core and resolves once its process is gone.

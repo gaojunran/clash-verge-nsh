@@ -2,6 +2,7 @@
 // updates, service installation and abnormal core exits), so they reach the
 // user even while the window is hidden in the tray.
 import { Notifications } from "nsh";
+import { perfMark } from "./perf";
 
 export function notifyEvent(id: string, body: string, title = "Clash Verge") {
   Notifications.show({ id, title, body }).catch(() => {});
@@ -26,6 +27,7 @@ export function startCoreExitWatcher(
 ): () => void {
   let wasRunning = read().mode !== "notRunning";
   return schedule(() => {
+    perfMark("core-exit-tick");
     const status = read();
     const running = status.mode !== "notRunning";
     if (wasRunning && !running && status.lastError !== "") report(status.lastError);

@@ -5,6 +5,8 @@
 import { cleanup, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import { perfMark } from "../perf";
+import { afterFirstFrame } from "../first-frame";
 import dns from "../../assets/icons/ui/dns.svg";
 import { Card } from "../components/Card";
 import { notifyEvent } from "../notify";
@@ -37,6 +39,7 @@ function errorMessage(error: unknown): string {
 type AppInfo = ReturnType<typeof Native.appInfo>;
 
 export function NetworkCard(props: { verge: Record<string, unknown>; info: AppInfo }) {
+  perfMark("network-render-start");
   const verge = props.verge;
   const systemProxy = signal(verge.enable_system_proxy === true);
   const tunEnabled = signal(verge.enable_tun_mode === true);
@@ -58,7 +61,7 @@ export function NetworkCard(props: { verge: Record<string, unknown>; info: AppIn
       error.set(errorMessage(failure));
     }
   };
-  void refreshService();
+  afterFirstFrame(() => void refreshService());
 
   const syncTunFromVerge = async () => {
     try {

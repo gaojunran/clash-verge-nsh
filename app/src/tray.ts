@@ -5,6 +5,7 @@
 import type { MenuItem } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { byteRate } from "./proxy-view";
+import { perfMark } from "./perf";
 
 export type TrayMode = "rule" | "global" | "direct";
 
@@ -69,6 +70,7 @@ export function startTrayTooltip(
 ): () => void {
   let last = "";
   const tick = () => {
+    perfMark("tray-tooltip-tick");
     const { up, down } = read();
     const next = formatTrayTooltip(up, down);
     if (next === last) return;

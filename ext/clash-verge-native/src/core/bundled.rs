@@ -33,10 +33,13 @@ pub fn ensure(paths: &Paths, name: &str) -> Result<(), String> {
             return Ok(());
         }
         let target = paths.core_binary(name);
+        crate::perf::mark("core-bundled-check-start");
         if binary::is_executable(&target) {
+            crate::perf::mark("core-bundled-present");
             return Ok(());
         }
         materialize(&target, PACKAGE, VERSION)?;
+        crate::perf::mark("core-bundled-extracted");
         eprintln!(
             "core: extracted bundled mihomo {VERSION} to {}",
             target.display()

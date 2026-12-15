@@ -6,6 +6,7 @@ import { openUrl, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import { afterFirstFrame } from "../first-frame";
 import cloudDownload from "../../assets/icons/ui/cloud-download.svg";
 import close from "../../assets/icons/ui/close.svg";
 import { Card } from "../components/Card";
@@ -76,7 +77,7 @@ export function UpdateCard() {
       error.set(errorMessage(failure));
     }
   };
-  setTimeout(() => void check(), 0);
+  afterFirstFrame(() => void check());
 
   const percent = () => {
     const all = total();

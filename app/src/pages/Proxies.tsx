@@ -9,6 +9,7 @@ import { cleanup, computed, effect, Image, List, signal, Storage, Text, View } f
 import { Button, Dialog, Input, Select, Switch, type SelectItem } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import { perfMark } from "../perf";
 import checkCircle from "../../assets/icons/ui/check-circle.svg";
 import chevron from "../../assets/icons/ui/chevron.svg";
 import clear from "../../assets/icons/ui/clear.svg";
@@ -687,12 +688,14 @@ export function ProxiesPage() {
 
   let last = "";
   const load = async () => {
+    perfMark("proxies-load-start");
     try {
       const started = performance.now();
       const [raw, settings] = await Promise.all([
         Native.proxyView(),
         Native.mihomoConfigs(),
       ]);
+      perfMark("proxies-load-fetched");
       const fetched = performance.now();
       mode.set(settings.mode);
       // A poll that found the same list changes nothing: rewriting it would rebuild
@@ -727,7 +730,10 @@ export function ProxiesPage() {
   // A delay changes without anyone pressing anything — a url-test group picks again, a
   // health check runs — so the list follows the core rather than the last read, on
   // upstream's 15-second refetch cadence (`proxy-groups.tsx`).
-  const tick = setInterval(() => void load(), 15000);
+  const tick = setInterval(() => {
+    perfMark("proxies-15s-tick");
+    void load();
+  }, 15000);
   cleanup(() => clearInterval(tick));
 
   const switchMode = async (next: string) => {
