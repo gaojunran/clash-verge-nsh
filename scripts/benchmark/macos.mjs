@@ -63,6 +63,20 @@ function parseArgs(argv) {
 const options = parseArgs(process.argv.slice(2));
 const startedAt = new Date().toISOString();
 const LOG = [];
+const statePayload = {
+  meta: { startedAt, target: options.target },
+  sizes: null,
+  samples: [],
+  log: LOG,
+};
+
+function persist(extra = {}) {
+  statePayload.meta.updatedAt = new Date().toISOString();
+  Object.assign(statePayload.meta, extra);
+  try {
+    writeFileSync(options.out, JSON.stringify(statePayload, null, 2));
+  } catch {}
+}
 
 function log(...parts) {
   const line = parts.join(" ");
@@ -446,7 +460,10 @@ function relatedProcesses(app, mainPidValue) {
 }
 
 function footprintFor(pid) {
-  const result = run("footprint", ["-p", String(pid), "-f", "bytes"], { allowFailure: true, timeout: 8_000 });
+  let result = run("footprint", ["-p", String(pid), "-f", "bytes"], { allowFailure: true, timeout: 12_000 });
+  if (result.status !== 0) {
+    result = run("footprint", ["-p", String(pid), "-f", "bytes"], { allowFailure: true, timeout: 12_000 });
+  }
   const raw = `${result.stdout}\n${result.stderr}`;
   let bytes = null;
   const patterns = [
@@ -490,6 +507,18 @@ function measureMemory(app, mainPidValue) {
   return { rssBytes, footprintBytes, processes: rows, allProcessMatch: related.map((p) => p.command) };
 }
 
+function cpuSnapshot(app, mainPidValue) {
+  const map = new Map();
+  for (const process of relatedProcesses(app, mainPidValue)) {
+    map.set(process.pid, {
+      pid: process.pid,
+      command: process.command,
+      seconds: parseCpuTime(process.time),
+    });
+  }
+  return map;
+}
+
 function cpuSecondsByRelated(app, mainPidValue) {
   const related = relatedProcesses(app, mainPidValue);
   const total = related.reduce((sum, process) => sum + parseCpuTime(process.time), 0);
@@ -498,16 +527,29 @@ function cpuSecondsByRelated(app, mainPidValue) {
 
 async function measureCpu(app, mainPidValue, seconds, tickLabel = "") {
   const main = mainPidValue ?? mainPid(app);
-  const before = cpuSecondsByRelated(app, main);
+  const before = cpuSnapshot(app, main);
   const wallStart = Date.now();
   await sleep(seconds * 1000);
-  const after = cpuSecondsByRelated(app, main);
+  const after = cpuSnapshot(app, main);
   const wall = (Date.now() - wallStart) / 1000;
+  const processes = [];
+  for (const [pid, entry] of after) {
+    const previous = before.get(pid)?.seconds ?? 0;
+    const cpuSeconds = Math.max(0, entry.seconds - previous);
+    processes.push({
+      pid,
+      command: entry.command,
+      cpuSeconds,
+      percentOfOneCore: (cpuSeconds / wall) * 100,
+    });
+  }
+  const totalSeconds = processes.reduce((sum, entry) => sum + entry.cpuSeconds, 0);
   return {
     label: tickLabel,
     wallSeconds: wall,
-    cpuSeconds: Math.max(0, after.seconds - before.seconds),
-    percentOfOneCore: (Math.max(0, after.seconds - before.seconds) / wall) * 100,
+    cpuSeconds: totalSeconds,
+    percentOfOneCore: (totalSeconds / wall) * 100,
+    processes,
   };
 }
 
@@ -628,12 +670,16 @@ async function launchApp(app) {
 
 async function clickSettingsAndStartCore(app) {
   await navigateSidebar(app, "settings");
-  await sleep(500);
+  await sleep(600);
   const bounds = windowBounds(app);
-  // Scroll the settings page to the Clash Setting card and press Start.
-  run(BENCH, ["scroll", String(bounds.x + 500), String(bounds.y + 400), "-100", "12"], { timeout: 5_000 });
-  await sleep(500);
+  saveShot(options.target, `${app.id}-settings`);
+  // Scroll the settings page to the bottom where the Clash Setting card sits.
+  run(BENCH, ["scroll", String(bounds.x + 500), String(bounds.y + 400), "-100", "24"], { timeout: 5_000 });
+  await sleep(800);
+  saveShot(options.target, `${app.id}-settings-scrolled`);
   clickRelative(app, 435, 365);
+  await sleep(400);
+  saveShot(options.target, `${app.id}-settings-after-start`);
   await waitFor(() => socketReady(app), { timeoutMs: 15_000, label: `${app.id} core socket` });
 }
 
@@ -675,6 +721,9 @@ function startTraffic() {
 // One measured sample for one app
 
 async function runSample(app, sampleIndex, bigProfile) {
+  const record = { index: sampleIndex, app: app.id };
+  statePayload.samples.push(record);
+  persist();
   log(`[${options.target}] sample ${sampleIndex + 1} ${app.id}: restore home`);
   await killAllApps();
   restoreHome(app, path.join(TMP, `snapshot-${app.id}`));
@@ -703,6 +752,8 @@ async function runSample(app, sampleIndex, bigProfile) {
   if (startupStream.child.exitCode === null) startupStream.child.kill("SIGTERM");
   await startupStream.done;
   const firstFrameMs = firstFrameAt === null ? null : Math.round((firstFrameAt - launchAt) * 1000);
+  record.startup = { firstFrameMs, baselineHash };
+  persist();
   const pid = await waitFor(() => mainPid(app), { timeoutMs: 12_000, label: `${app.id} main process` });
   log(`[${options.target}] sample ${sampleIndex + 1} ${app.id}: first frame ${firstFrameMs} ms, pid ${pid}`);
 
@@ -728,7 +779,11 @@ async function runSample(app, sampleIndex, bigProfile) {
   log(
     `[${options.target}] sample ${sampleIndex + 1} ${app.id}: home rss=${(homeMemory.rssBytes / 1e6).toFixed(1)} MB footprint=${homeMemory.footprintBytes === null ? "?" : (homeMemory.footprintBytes / 1e6).toFixed(1)} MB`,
   );
+  record.home = { memory: homeMemory };
+  persist();
   const idleCpu = await measureCpu(app, pid, options.idleSeconds, "homeIdle");
+  record.home.idleCpu = idleCpu;
+  persist();
   log(
     `[${options.target}] sample ${sampleIndex + 1} ${app.id}: idle CPU ${idleCpu.percentOfOneCore.toFixed(2)}%`,
   );
@@ -754,6 +809,8 @@ async function runSample(app, sampleIndex, bigProfile) {
   }
   const clickToStableMs = lastChangeTs === null ? null : Math.round((lastChangeTs - clickAt) * 1000);
   log(`[${options.target}] sample ${sampleIndex + 1} ${app.id}: click proxies -> stable ${clickToStableMs} ms`);
+  record.proxies = { clickToStableMs, clickStreamFrames: clickStream.frames.length };
+  persist();
   await sleep(700);
   saveShot(options.target, `s${sampleIndex}-${app.id}-proxies`);
 
@@ -763,6 +820,8 @@ async function runSample(app, sampleIndex, bigProfile) {
   await sleep(1800);
   saveShot(options.target, `s${sampleIndex}-${app.id}-proxies-open`);
   const proxiesMemory = measureMemory(app, pid);
+  record.proxies.memory = proxiesMemory;
+  persist();
   log(
     `[${options.target}] sample ${sampleIndex + 1} ${app.id}: proxies rss=${(proxiesMemory.rssBytes / 1e6).toFixed(1)} MB footprint=${proxiesMemory.footprintBytes === null ? "?" : (proxiesMemory.footprintBytes / 1e6).toFixed(1)} MB`,
   );
@@ -810,6 +869,8 @@ async function runSample(app, sampleIndex, bigProfile) {
     longFramesOver20ms: intervals.filter((entry) => entry > 20).length,
     longFramesOver33ms: intervals.filter((entry) => entry > 33).length,
   };
+  record.proxies.scroll = { cpu: scrollCpu, smoothness };
+  persist();
   log(
     `[${options.target}] sample ${sampleIndex + 1} ${app.id}: scroll CPU ${scrollCpu.percentOfOneCore.toFixed(2)}%, capture ${smoothness.captureFps.toFixed(1)} fps, changed ${smoothness.changedFps.toFixed(1)} fps, p95 ${smoothness.frameIntervalMsP95?.toFixed(1)} ms`,
   );
@@ -825,22 +886,11 @@ async function runSample(app, sampleIndex, bigProfile) {
   log(
     `[${options.target}] sample ${sampleIndex + 1} ${app.id}: connections rss=${(connectionsMemory.rssBytes / 1e6).toFixed(1)} MB footprint=${connectionsMemory.footprintBytes === null ? "?" : (connectionsMemory.footprintBytes / 1e6).toFixed(1)} MB`,
   );
+  record.connections = { memory: connectionsMemory, trafficOutput: connectionsTraffic };
+  persist();
   await trafficHandle.stop();
   await killAllApps();
-
-  return {
-    index: sampleIndex,
-    app: app.id,
-    startup: { firstFrameMs, baselineHash },
-    home: { memory: homeMemory, idleCpu },
-    proxies: {
-      clickToStableMs,
-      clickStreamFrames: clickStream.frames.length,
-      memory: proxiesMemory,
-      scroll: { cpu: scrollCpu, smoothness },
-    },
-    connections: { memory: connectionsMemory, trafficOutput: connectionsTraffic },
-  };
+  return record;
 }
 
 // ---------------------------------------------------------------------------
@@ -957,12 +1007,21 @@ async function main() {
   run("swiftc", [path.join(AX_DIR, "benchctl.swift"), "-O", "-o", BENCH], { timeout: 180_000 });
   const screens = run(BENCH, ["screens"], { allowFailure: true }).stdout;
   log("screens:\n" + screens);
+  Object.assign(statePayload.meta, {
+    samples: options.samples,
+    idleSeconds: options.idleSeconds,
+    scrollSeconds: options.scrollSeconds,
+    smoke: options.smoke,
+    screens,
+  });
   baselineWebkit = baselineWebkitPids();
   log(`baseline webkit pids: ${[...baselineWebkit].join(",") || "none"}`);
 
   const bigProfile = path.join(TMP, "big-profile.yaml");
   run(process.execPath, [path.join(ROOT, "scripts/big-profile.mjs"), "--nodes", "3000", "--out", bigProfile]);
   const sizes = installApps();
+  statePayload.sizes = sizes;
+  persist();
   log(`sizes: ${JSON.stringify(sizes)}`);
 
   // Warm each app once, seeding and snapshotting its home.
@@ -970,47 +1029,19 @@ async function main() {
     await prepareHome(app, bigProfile);
   }
 
-  const samples = [];
   for (let index = 0; index < options.samples; index += 1) {
     const order = index % 2 === 0 ? [upstream, ours] : [ours, upstream];
     for (const app of order) {
-      const sample = await runSample(app, index, bigProfile);
-      samples.push(sample);
-      writeFileSync(
-        options.out,
-        JSON.stringify(
-          {
-            meta: {
-              startedAt,
-              updatedAt: new Date().toISOString(),
-              target: options.target,
-              samples: options.samples,
-              idleSeconds: options.idleSeconds,
-              scrollSeconds: options.scrollSeconds,
-              smoke: options.smoke,
-              screens,
-            },
-            sizes,
-            samples,
-            log: LOG,
-          },
-          null,
-          2,
-        ),
-      );
+      await runSample(app, index, bigProfile);
     }
   }
-  const final = JSON.parse(readFileSync(options.out, "utf8"));
-  final.meta.finishedAt = new Date().toISOString();
-  final.log = LOG;
-  writeFileSync(options.out, JSON.stringify(final, null, 2));
+  persist({ finishedAt: new Date().toISOString() });
   log("benchmark done");
 }
 
 main().catch((error) => {
   log(`ERROR: ${error?.stack ?? error}`);
-  try {
-    writeFileSync(options.out, JSON.stringify({ error: String(error?.stack ?? error), log: LOG }, null, 2));
-  } catch {}
+  statePayload.error = String(error?.stack ?? error);
+  persist();
   process.exitCode = 1;
 });
