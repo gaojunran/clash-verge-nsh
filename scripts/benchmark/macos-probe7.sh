@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -u
-WKDIR=/tmp/probe6
+WKDIR=/tmp/probe7
 mkdir -p "$WKDIR"
 
 cat > "$WKDIR/input.swift" <<'EOF'
@@ -52,12 +52,12 @@ on run argv
           try
             if value of e is not missing value then set v to value of e as text
           end try
-          set line to (r & "|" & n & "|" & d & "|" & v)
-          if needle is "" or line contains needle then
+          set outLine to (r & "|" & n & "|" & d & "|" & v)
+          if needle is "" or outLine contains needle then
             set p to position of e
             set sz to size of e
-            set line to line & "|" & (item 1 of p) & "," & (item 2 of p) & "|" & (item 1 of sz) & "x" & (item 2 of sz)
-            if (count of out) < 80 then set end of out to line
+            set outLine to outLine & "|" & (item 1 of p) & "," & (item 2 of p) & "|" & (item 1 of sz) & "x" & (item 2 of sz)
+            if (count of out) < 80 then set end of out to outLine
           end if
         end try
       end repeat
@@ -89,12 +89,12 @@ on run argv
           if (r is "AXButton" or r is "AXStaticText" or r is "AXLink") and (n is needle or d is needle) then
             set p to position of e
             set sz to size of e
-            set line to (r & "|" & n & "|" & d & "|" & (item 1 of p) & "," & (item 2 of p) & "|" & (item 1 of sz) & "x" & (item 2 of sz))
+            set outLine to (r & "|" & n & "|" & d & "|" & (item 1 of p) & "," & (item 2 of p) & "|" & (item 1 of sz) & "x" & (item 2 of sz))
             try
               perform action "AXPress" of e
-              return "pressed|" & line
+              return "pressed|" & outLine
             on error errMsg
-              return "pressfail:" & errMsg & "|" & line
+              return "pressfail:" & errMsg & "|" & outLine
             end try
           end if
         end try
@@ -127,11 +127,11 @@ class Output: NSObject, SCStreamOutput {
       guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
       CVPixelBufferLockBaseAddress(pb, .readOnly)
       let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
-      let stride = CVPixelBufferGetBytesPerRow(pb)
+      let rowBytes = CVPixelBufferGetBytesPerRow(pb)
       if let base = CVPixelBufferGetBaseAddress(pb)?.assumingMemoryBound(to: UInt8.self) {
         var hash: UInt64 = 1469598103934665603
         for y in stride(from: 0, to: h, by: 8) {
-          let row = base + y * stride
+          let row = base + y * rowBytes
           for x in stride(from: 0, to: w * 4, by: 64) {
             hash ^= UInt64(row[x])
             hash &*= 1099511628211
