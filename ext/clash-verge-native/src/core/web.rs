@@ -27,6 +27,10 @@ pub async fn start() -> Result<(), String> {
     Err(NO_CORE.into())
 }
 
+pub async fn resume_tun() -> Result<(), String> {
+    Ok(())
+}
+
 pub async fn stop() -> Result<(), String> {
     Ok(())
 }

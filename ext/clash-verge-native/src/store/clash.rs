@@ -65,6 +65,7 @@ const PATCH_KEYS: &[&str] = &[
     "external-controller",
     "secret",
     "dns",
+    "tun",
 ];
 
 /// Keys mihomo applies when it binds or authenticates, not on `PUT /configs`.
@@ -116,6 +117,24 @@ impl IClashTemp {
         for (key, value) in patch {
             if key.as_str() == Some("dns") && matches!(value, Value::Null) {
                 self.0.remove(key);
+                continue;
+            }
+            if key.as_str() == Some("tun") {
+                let Value::Mapping(update) = value else {
+                    continue;
+                };
+                let entry = self
+                    .0
+                    .entry("tun".into())
+                    .or_insert_with(|| Value::Mapping(Mapping::new()));
+                if !matches!(entry, Value::Mapping(_)) {
+                    *entry = Value::Mapping(Mapping::new());
+                }
+                if let Value::Mapping(tun) = entry {
+                    for (key, value) in update {
+                        tun.insert(key.clone(), value.clone());
+                    }
+                }
                 continue;
             }
             let value = match (key.as_str(), value) {
@@ -341,10 +360,73 @@ impl IClashTemp {
                 Value::Mapping(dns) => Self::validate_dns(dns),
                 _ => Err("patchClashConfig: \"dns\" must be a mapping or null".into()),
             },
+            "tun" => match value {
+                Value::Mapping(tun) => Self::validate_tun(tun),
+                _ => Err("patchClashConfig: \"tun\" must be a mapping".into()),
+            },
             _ => Err(format!(
                 "patchClashConfig: \"{key}\" is not an editable Clash setting"
             )),
         }
+    }
+
+    fn validate_tun(tun: &Mapping) -> Result<(), String> {
+        let invalid = |key: &str, expected: &str| {
+            format!("patchClashConfig: \"tun.{key}\" must be {expected}")
+        };
+        for (key, value) in tun {
+            let key = key
+                .as_str()
+                .ok_or_else(|| "patchClashConfig: every tun key must be a string".to_owned())?;
+            match key {
+                "stack" => match value.as_str() {
+                    Some("system" | "gvisor" | "mixed") => {}
+                    _ => return Err(invalid(key, "system, gvisor or mixed")),
+                },
+                "device" => {
+                    let valid = value.as_str().is_some_and(|device| {
+                        !device.is_empty()
+                            && device.len() <= 15
+                            && !device.chars().any(|c| c.is_whitespace() || c.is_control())
+                    });
+                    if !valid {
+                        return Err(invalid(key, "a 1-15 character interface name"));
+                    }
+                }
+                "auto-route" | "auto-detect-interface" | "strict-route" => {
+                    if value.as_bool().is_none() {
+                        return Err(invalid(key, "true or false"));
+                    }
+                }
+                "dns-hijack" => {
+                    let valid = value.as_sequence().is_some_and(|items| {
+                        items.iter().all(|item| {
+                            item.as_str().is_some_and(|item| {
+                                !item.is_empty()
+                                    && item.chars().all(|c| !c.is_whitespace() && !c.is_control())
+                            })
+                        })
+                    });
+                    if !valid {
+                        return Err(invalid(key, "a list of non-empty strings"));
+                    }
+                }
+                "mtu" => {
+                    let valid = value
+                        .as_u64()
+                        .is_some_and(|mtu| (576..=65535).contains(&mtu));
+                    if !valid {
+                        return Err(invalid(key, "an integer from 576 to 65535"));
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "patchClashConfig: \"tun.{key}\" is not an editable TUN setting"
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn validate_dns(dns: &Mapping) -> Result<(), String> {
@@ -791,7 +873,10 @@ mod tests {
             (r#"{"mode": "script"}"#, "mode"),
             (r#"{"external-controller": "localhost"}"#, "host:port"),
             (r#"{"secret": 42}"#, "secret"),
-            (r#"{"log-level": "debug", "tun": {}}"#, "not an editable"),
+            (
+                r#"{"log-level": "debug", "tun": {"unknown": true}}"#,
+                "not an editable TUN setting",
+            ),
         ];
         for (json, expected) in invalid {
             let mut clash = before.clone();
@@ -915,6 +1000,54 @@ mod tests {
 
         clash.remove_tun();
         assert!(clash.0.get("tun").is_none());
+    }
+
+    #[test]
+    fn tun_advanced_patch_validates_bounds_and_merges_into_the_section() {
+        let paths = Paths::at("/tmp/app");
+        let mut clash = IClashTemp::template(&paths);
+        clash.ensure_tun_defaults();
+        let valid = IClashTemp::patch_from_json(
+            r#"{"tun":{"stack":"mixed","device":"utun9","auto-route":false,"auto-detect-interface":false,"dns-hijack":["any:53","8.8.8.8:53"],"strict-route":true,"mtu":1400}}"#,
+        )
+        .expect("valid JSON");
+        clash.patch_config(&valid).expect("valid advanced fields");
+        let tun = clash
+            .0
+            .get("tun")
+            .and_then(Value::as_mapping)
+            .expect("tun section");
+        assert_eq!(tun.get("enable"), Some(&Value::Bool(false)));
+        assert_eq!(tun.get("stack"), Some(&Value::from("mixed")));
+        assert_eq!(tun.get("device"), Some(&Value::from("utun9")));
+        assert_eq!(tun.get("auto-route"), Some(&Value::Bool(false)));
+        assert_eq!(tun.get("auto-detect-interface"), Some(&Value::Bool(false)));
+        assert_eq!(tun.get("strict-route"), Some(&Value::Bool(true)));
+        assert_eq!(tun.get("mtu"), Some(&Value::from(1400u64)));
+        assert_eq!(
+            tun.get("dns-hijack"),
+            Some(&Value::Sequence(vec!["any:53".into(), "8.8.8.8:53".into()]))
+        );
+
+        for bad in [
+            r#"{"tun":{"stack":"mips"}}"#,
+            r#"{"tun":{"device":""}}"#,
+            r#"{"tun":{"device":"too-long-device-name"}}"#,
+            r#"{"tun":{"device":"bad name"}}"#,
+            r#"{"tun":{"auto-route":"yes"}}"#,
+            r#"{"tun":{"auto-detect-interface":1}}"#,
+            r#"{"tun":{"strict-route":null}}"#,
+            r#"{"tun":{"dns-hijack":["any:53",""]}}"#,
+            r#"{"tun":{"dns-hijack":"any:53"}}"#,
+            r#"{"tun":{"mtu":575}}"#,
+            r#"{"tun":{"mtu":65536}}"#,
+            r#"{"tun":{"mtu":"1500"}}"#,
+            r#"{"tun":{"enable":true}}"#,
+        ] {
+            let patch = IClashTemp::patch_from_json(bad).expect("JSON");
+            assert!(clash.patch_config(&patch).is_err(), "{bad} must be refused");
+        }
+        assert_eq!(clash.0.get("tun").and_then(Value::as_mapping).unwrap().get("mtu"), Some(&Value::from(1400u64)));
     }
 
     #[test]

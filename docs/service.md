@@ -115,8 +115,15 @@ revision ≥ 5）；`/magic` 与 `/version` 要求 `X-IPC-Magic` 等于上游 `I
    启动时 `umask 077`；`stop` 先 SIGTERM 进程组、宽限 3s 后 SIGKILL 进程组，子进程确认退出后才释放守卫；
    服务启动失败（内核提前退出/未就绪）同样释放守卫且不留下 active owner。Sidecar 在服务运行时
    `reserve` 会失败，反之亦然。
-7. **第 1 批不做的恢复**（D5）：服务重启后丢弃 stale `active-owner.json`，不自动重启内核；
-   `/status` 的 desired-state 字段固定为无期望状态。TUN 高级字段暂不开放（D6）。
+7. **desired-state 恢复**（P8 补齐 D5）：服务启动时在监听 IPC 前由 `AppState::restore_desired_state()`
+   读取 `active-owner.json` 与每用户 `desired-state.json`，`core_should_be_running == true` 时校验
+   已批准内核摘要与 owner runtime config 路径后以 root 重启内核，并保留 active owner 的
+   generation/token 哈希（`/status` 返回 `desired_core_should_be_running`、`desired_generation`、
+   `desired_updated_at`、`desired_persistence_error` 与 `last_recovery_at`）；路径/内核校验失败会清掉
+   期望状态，内核启动失败保留期望状态与 active-owner 供下次重启重试但不阻塞 IPC；损坏的
+   desired-state 文件被隔离并按未运行处理。`/clash/stop` 会把 `core_should_be_running` 置 false，
+   `/clash/start` 与 `/clash/stage-runtime` 更新 TUN 开关与运行配置路径；详见 `docs/tun.md` §8.1。
+   TUN 高级字段已在 P8 开放（七个白名单键，见 `docs/tun.md` §8.2）。
 8. **安装提权**（D3）：应用侧 `installService()`/`uninstallService()` 先尝试 `pkexec`，
    pkexec 无法完成（不存在、无 polkit agent、对话框被取消、无 tty 时 EOF）时回退 `sudo -n`，
    失败时给出可在终端执行的 `sudo ...` 命令；UI 不收集密码。`install` 只接受 `--core <path> --sha256 <hex> [--gid <gid>]`，
@@ -242,8 +249,8 @@ ls -ld /etc/systemd/system/clash-verge-nsh-service.service /var/lib/clash-verge-
 ## 7. 限制与后续
 
 第 1 批（服务自身）的范围限制仍适用于服务协议本身：不提供 `/system-proxy`、`/writer`、
-`/clash/runtime-file`（返回 501）；不做 desired-state 恢复（D5），服务重启后需由应用重新
-`coreStartViaService()`。
+`/clash/runtime-file`（返回 501）。desired-state 恢复已在 P8 补齐（`docs/tun.md` §8.1），
+服务重启后自动恢复内核与 TUN，应用启动时还会通过 `resumeTunCore()` 兜底经服务启动内核。
 
 第 2+3 批已接入 TUN 配置事务、服务模式内核生命周期（启动/停止/热载/日志/状态）、设置页 TUN 开关
 与安装引导，见 `docs/tun.md`；服务模式热载通过 `/clash/stage-runtime` + `PUT /configs?force=true`

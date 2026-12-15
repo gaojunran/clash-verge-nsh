@@ -1,8 +1,9 @@
 # TUN 模式（P4 第 2+3 批）
 
-TUN 模式通过特权服务以 root 启动 mihomo，创建虚拟网卡并接管默认路由。本批完成配置事务、
-服务模式内核生命周期（启动/停止/热载/日志/状态）、设置页开关与真机验收；按 D5 不做
-desired-state 恢复，按 D6 不开放 TUN 高级字段，按 D7 在共享机上做短窗口真机测试。
+TUN 模式通过特权服务以 root 启动 mihomo，创建虚拟网卡并接管默认路由。P4 完成配置事务、
+服务模式内核生命周期（启动/停止/热载/日志/状态）、设置页开关与真机验收；P8 补齐
+D5 的 desired-state 恢复与 D6 的 TUN 高级字段（见 §8）。真机测试仍按 D7 在共享机上
+保持短窗口。
 
 ## 1. 配置事务 `enableTunMode(enable)`
 
@@ -33,7 +34,8 @@ desired-state 恢复，按 D6 不开放 TUN 高级字段，按 D7 在共享机�
 
 ## 2. 渲染层与默认 TUN 模板
 
-`IClashTemp::template` 与 `ensure_tun_defaults()` 使用上游同款默认值（D6 不暴露高级字段）：
+`IClashTemp::template` 与 `ensure_tun_defaults()` 使用上游同款默认模板（P8 起高级字段可在
+设置页对话框中编辑，未编辑时仍是该模板）：
 
 ```yaml
 tun:
@@ -80,7 +82,9 @@ GUI 的 TUN 字段不被 merge/script 覆盖，并在最终配置里补 `mtu: 15
   弹出 `tun-install-dialog` 对话框，提供「取消」与「安装服务」动作（复用第 1 批的
   `installService`）；安装完成后可直接再次切换开关。
 - 同一分组显示「内核运行方式」：Sidecar / 服务模式 / 未运行。
-- 服务状态行、安装/卸载按钮移到独立的「系统服务」分组，沿用原 testID。
+- 同一分组有「TUN 高级设置」行，按钮打开 `tun-advanced-dialog` 对话框（见 §8.2）。
+- 服务状态行、自动恢复行（desired-state 是否已启用）、安装/卸载按钮在独立的「系统服务」分组，
+  沿用原 testID，并新增 `setting-recovery`。
 - 内核首页卡（`CorePanel.tsx`）与设置页内核状态徽章在 `mode == service` 时显示「服务模式」，
   `sidecar` 显示「运行中」，未运行显示「未运行」。
 
@@ -95,17 +99,24 @@ Rust 单测（`ext/clash-verge-native`）：
 
 - `store::clash::tests::tun_defaults_are_added_on_enable_and_preserve_hand_edited_fields`
 - `store::apply::tests::enabling_tun_writes_the_template_and_renders_tun_and_fake_ip_dns`
+- `store::clash::tests::tun_advanced_patch_validates_bounds_and_merges_into_the_section`
+- `store::apply::tests::tun_advanced_patch_renders_into_tun_and_a_failed_render_rolls_back`
 - `store::apply::tests::disabling_tun_removes_the_section_and_renders_tun_disabled`
 - `store::apply::tests::a_failed_tun_switch_restores_files_and_layers_and_restores_the_core`
 - `store::apply::tests::a_render_failure_during_a_tun_switch_rolls_back_without_touching_the_core`
 - `store::apply::tests::a_non_tun_verge_patch_only_writes_verge_without_rendering`
 - `core::manager::tests::startup_decision_follows_the_service_table_and_reconciles_tun`
+- `core::manager::tests::startup_recovers_tun_only_when_the_core_is_down_and_the_service_is_installed`
+- `service::desired::tests::{tun_flag_is_read_from_the_rendered_config,persist_and_load_round_trip,corrupt_state_is_quarantined_and_loads_as_stopped}`
 
 TSX 测试（`app/pages.test.tsx`）：
 
 - 未安装服务时点 TUN 弹提示并可直接安装，安装后再次点击切换并调用 `patchVerge`
 - TUN 切换失败显示错误且开关保持关闭
 - 服务模式内核在首页卡与设置页显示「服务模式」
+- 启动时调用 `resumeTunCore` 请求服务恢复 TUN 内核
+- TUN 高级设置对话框加载/默认值、设备名/DNS 劫持/MTU 校验、保存只发送白名单 `tun` 键、失败时保留对话框并显示核心错误
+- 自动恢复行展示服务返回的 desired-state 状态
 
 真实内核的 ignored 测试 `service::native::tests::live_tests::live_tun_transaction_service_root_traffic_and_cleanup`
 由 `scripts/tun-e2e.sh` 驱动，覆盖：sidecar 启动 → 开 TUN（停 sidecar、服务以 root 启动）→
@@ -152,9 +163,71 @@ NSH_SUDO_PASSWORD=... scripts/tun-e2e.sh
 
 ## 7. 限制
 
-- D5：不做 desired-state 恢复；服务重启后需应用重新启动内核；
-- D6：不暴露 `stack`/`mtu` 等 TUN 高级字段，只用默认模板；
 - 共享 LAN 网段是 on-link 路由，经系统默认路由访问本机 LAN HTTP 服务不会进 TUN
   （mihomo auto-route 的 `suppress_prefixlength 0` 规则），因此真机用例用公网 HTTP 目标验证
   TUN 入站连接；
 - 卸载服务时若 TUN 仍为开启，下次启动会按上述 reconcile 分支关闭 TUN 并回落 sidecar。
+
+## 8. P8：desired-state 恢复与 TUN 高级字段
+
+### 8.1 desired-state 恢复
+
+按 `docs/p4-plan.md` §3.3 与上游 `desired-state.json` 语义裁剪到最小（`service/desired.rs`）：
+
+- 每个 owner 在 `/var/lib/clash-verge-nsh-service/users/<uid>/desired-state.json` 持久化 `DesiredState`：
+  `core_should_be_running`、`enable_tun_mode`、`core_path`（已批准内核）、`runtime_dir`、
+  `config_path`、`generation`、`updated_at`、`persistence_error`；文件由服务的私有 JSON 落盘
+  （root 目录 0700，原子替换）。损坏文件会被隔离为 `desired-state.json.corrupt-<时间>-<pid>` 并
+  按未运行处理，不阻塞服务启动。
+- 写入时机：`POST /clash/start` 成功启动内核后写入 `core_should_be_running: true`、当前 TUN
+  开关（解析渲染后配置的 `tun.enable`）、内核路径、runtime 目录与 config 路径；
+  `PUT /clash/stage-runtime` 成功后更新 `enable_tun_mode` 与 `config_path`（失败只记日志，不回滚
+  已暂存的配置）；`DELETE /clash/stop` 显式把 `core_should_be_running` 置 false；切换到新 owner
+  时清掉旧 owner 的期望状态。
+- 服务启动时在开始监听 IPC 前调用 `AppState::restore_desired_state()`：读取 `active-owner.json`（保留
+  generation 与 session token 哈希），查该 owner 的 desired state；`core_should_be_running == false`
+  直接清理 stale active owner；为 true 时校验 `core_path` 仍在已批准内核列表且摘要匹配、
+  `config_path` 确为该 owner 的 `<state>/users/<uid>/runtime/config.yaml` 且存在，然后调用
+  同一 `CoreManager::start` 以 root 拉起内核（因此 TUN 设备/路由/规则按同一份渲染配置恢复）。
+  active owner 的 generation/token 哈希不变，应用重启前缓存的日志/会话继续有效；
+  `last_recovery_at` 写入 `/status`。
+- 恢复失败分两类：路径/内核校验失败清掉 desired 状态并移除 stale active owner；内核启动失败保留
+  active-owner 与期望状态供下次服务重启重试，并记录 `last_core_exit_reason`，IPC 仍会启动。
+  systemd `Restart=always`（`RestartSec=5`）或应用重新连上服务时都会走这条路径。
+- 应用启动（`app/App.tsx`）调用新增的 `Native.resumeTunCore()`：`core::manager::resume_tun()`
+  只在 TUN 开启、当前已知 `notRunning` 且服务 `installed` 时经服务启动内核；若服务里已有恢复出的
+  core，则 `/clash/start` 会走正常会话交接。设置页 `setting-recovery` 行通过
+  `Native.serviceRecovery()` 展示 `/status` 的失败字段。
+- wasm32 替身：`core/web.rs::resume_tun()` 返回 `Ok(())`，`service/web.rs::service_recovery()`
+  返回 `available: false` 的空状态。
+
+### 8.2 TUN 高级字段
+
+- 设置页「网络」分组新增「TUN 高级设置」行与 `tun-advanced-dialog` 对话框（`app/src/components/TunAdvancedDialog.tsx`，
+  纯解析/校验/白名单 payload 在 `app/src/tunAdvanced.ts`）：
+  - 字段：`stack`（`system` / `gvisor` / `mixed`，默认 `system`）、`device`（默认 `Mihomo`，1–15 字符且无空白）、
+    `auto-route`（默认 true）、`auto-detect-interface`（默认 true）、`dns-hijack`（逗号分隔，默认 `any:53`，条目不能含空白）、
+    `strict-route`（默认 false）、`mtu`（默认 `1500`，576–65535 的整数）。
+  - 打开时读取 `Native.clashConfig()` 的 `tun` 段并回填（已有 `stack: mips` 或缺省时回落到 `system`）；
+    保存通过 `Native.patchClashConfig(JSON.stringify({ tun: { ... } }))`，只发上述七个白名单键；
+    校验失败在对话框内显示对应 i18n 错误且不发请求；保存失败保留对话框并显示错误，服务端回滚由现有
+    `apply::commit_clash` 管线负责。
+- Rust 侧 `IClashTemp::validate_tun` 对七个键逐项校验（同样拒绝 `stack: mips`、超长/含空白设备名、
+  非法布尔/字符串列表、非整数或越界 MTU、未知键与 `enable`）；`patch_config` 把 `tun` 子映射合并进现有
+  `tun` 段（保留 `enable` 与其它手工字段）。`CoreEffect` 归类为 Reload；渲染器
+  `clash-verge-config-render` 已把上述字段列入 TUN `GUI_KEYS`，由 `merge_default_config` 合并并被
+  `AuthoritativeFields` 保护后写入 `clash-verge.yaml` 的 `tun` 段，并保留 `ensure_tun_default_mtu`。
+- i18n 新键 `shell.settings.tunAdvanced.*` 与 `shell.settings.recovery.*` 已补齐 15 种语言。
+
+### 8.3 验收与证据
+
+- 单测：`cargo test`、`mise run check`、`mise run locales:check`、`nsh test` 全绿。
+- 真机脚本 `scripts/desired-state-e2e.sh`（`trap` 清理、短窗口 <60s）：安装唯一服务 → 启动 sidecar →
+  经应用事务开 TUN（root 服务内核 + TUN 设备/路由/规则）→ `systemctl restart clash-verge-nsh-service`
+  → 由 `desired-state.json` 自动恢复新的 root 内核 pid、TUN 设备与路由/规则仍在、`/status` 报
+  `desired_core_should_be_running=true` 与 `last_recovery_at` → 用重启前缓存的 session 经应用关闭 TUN
+  回到 sidecar → 设备/路由/规则恢复到测试前基线 → 卸载服务并确认无残留。
+- 证据目录 `.tmp/desired-state-e2e/evidence/` 包含 `systemd-after-restart.txt`、`ip-link-tun.txt`、
+  `ip-link-after-restart.txt`、`ip-route-*.txt`、`ip-rule-*.txt`、`summary.txt`。
+- 界面截图：`.tmp/shots/design/desired-state-light.png`、`desired-state-dark.png`、
+  `tun-advanced-light.png`、`tun-advanced-dark.png`（`scripts/screenshot.sh --click ...`）。

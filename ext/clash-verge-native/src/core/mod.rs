@@ -64,8 +64,12 @@ mod spawn;
 mod web;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use manager::{download, logs, path, reload, restart, start, status, stop, version};
+pub use manager::{
+    download, logs, path, reload, restart, resume_tun, start, status, stop, version,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use manager::{ipc_path, start_service_explicit, start_sidecar_explicit};
 #[cfg(target_arch = "wasm32")]
-pub use web::{download, logs, path, reload, restart, start, status, stop, version};
+pub use web::{
+    download, logs, path, reload, restart, resume_tun, start, status, stop, version,
+};
