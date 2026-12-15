@@ -1621,6 +1621,23 @@ shell.profiles.expires:
   tt: "Тәмамлана"
 
 # The proxies page toolbar and group header tools.
+shell.proxies.chain.clearFailed:
+  en: "Could not clear the chain configuration"
+  zh-CN: "清除链式配置失败"
+  zh-TW: "清除鏈式設定失敗"
+  ja: "チェーンの設定をクリアできませんでした"
+  ko: "체인 설정을 지우지 못했습니다"
+  ru: "Не удалось очистить конфигурацию цепи"
+  de: "Die Kettenkonfiguration konnte nicht geleert werden"
+  es: "No se pudo limpiar la configuración de la cadena"
+  pt: "Não foi possível limpar a configuração da cadeia"
+  vi: "Không thể xóa cấu hình chuỗi"
+  id: "Tidak dapat menghapus konfigurasi rantai"
+  tr: "Zincir yapılandırması temizlenemedi"
+  ar: "Could not clear the chain configuration"
+  fa: "Could not clear the chain configuration"
+  tt: "Could not clear the chain configuration"
+
 shell.proxies.search:
   en: "Search groups and nodes"
   zh-CN: "搜索代理组或节点"
