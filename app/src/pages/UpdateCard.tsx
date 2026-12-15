@@ -1,6 +1,7 @@
-// The update card at the top of the home page (P5): checks the configured
-// release manifest on mount, shows an available version with its release page
-// button, or the up-to-date/failure state, and can be dismissed.
+// The update card at the top of the home page (P5/P7): checks the signed
+// release manifest on mount, then downloads, verifies and installs the update
+// for this installation (directory, AppImage or deb) with progress, an
+// installing state and a restart prompt; failures keep the release page link.
 import { openUrl, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "nsh/i18n";
@@ -12,8 +13,16 @@ import { IconButton } from "../components/IconButton";
 
 type UpdateInfo = Awaited<ReturnType<typeof Native.checkUpdate>>;
 
+type Stage = "checking" | "ready" | "available" | "downloading" | "installing" | "installed" | "error";
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function UpdateButton(props: {
@@ -42,32 +51,94 @@ function UpdateButton(props: {
 }
 
 export function UpdateCard() {
-  const status = signal<"checking" | "ready" | "available" | "error">("checking");
+  const stage = signal<Stage>("checking");
   const info = signal<UpdateInfo>(null);
   const error = signal("");
   const dismissed = signal(false);
+  const received = signal(0);
+  const total = signal<number | null>(null);
+
+  const busy = () => stage() === "downloading" || stage() === "installing";
 
   const check = async () => {
-    status.set("checking");
+    stage.set("checking");
     error.set("");
+    received.set(0);
+    total.set(null);
     try {
       const found = await Native.checkUpdate();
       info.set(found);
-      if (found) status.set("available");
-      else status.set("ready");
+      if (found) stage.set("available");
+      else stage.set("ready");
     } catch (failure) {
       info.set(null);
-      status.set("error");
+      stage.set("error");
       error.set(errorMessage(failure));
     }
   };
   void check();
 
+  const percent = () => {
+    const all = total();
+    if (all === null || all <= 0) return null;
+    return Math.max(0, Math.min(100, Math.round((received() / all) * 100)));
+  };
+
+  const install = async () => {
+    const update = info();
+    if (!update || !update.downloadUrl || !update.sha256 || busy()) return;
+    stage.set("downloading");
+    error.set("");
+    received.set(0);
+    total.set(null);
+    try {
+      const downloaded = await Native.downloadUpdate(update.downloadUrl, update.sha256, (progress) => {
+        received.set(progress.received);
+        total.set(progress.total ?? null);
+      });
+      stage.set("installing");
+      await Native.installUpdate(downloaded.path);
+      stage.set("installed");
+    } catch (failure) {
+      stage.set("error");
+      error.set(errorMessage(failure));
+    }
+  };
+
+  const restart = async () => {
+    error.set("");
+    try {
+      await Native.restartUpdate();
+    } catch (failure) {
+      stage.set("error");
+      error.set(errorMessage(failure));
+    }
+  };
+
+  const openRelease = () => {
+    const url = info()?.url;
+    if (url) void openUrl(url);
+  };
+
   const statusText = () => {
-    if (status() === "checking") return t("shell.update.checking");
-    if (status() === "ready") return t("shell.update.upToDate");
-    if (status() === "error") return t("shell.update.failed");
+    if (stage() === "checking") return t("shell.update.checking");
+    if (stage() === "ready") return t("shell.update.upToDate");
+    if (stage() === "downloading") {
+      const value = percent();
+      const detail = value === null ? formatBytes(received()) : `${value}%`;
+      return `${t("shell.update.downloading")} · ${detail}`;
+    }
+    if (stage() === "installing") return t("shell.update.installing");
+    if (stage() === "installed") return `${t("shell.update.installed")} · v${info()?.latest ?? ""}`;
+    if (stage() === "error") {
+      return info() === null ? t("shell.update.failed") : t("shell.update.installFailed");
+    }
     return `${t("shell.update.available")} · v${info()?.latest ?? ""}`;
+  };
+
+  const barWidth = (): `${number}%` => {
+    if (stage() === "installing") return "100%";
+    return `${percent() ?? 0}%` as `${number}%`;
   };
 
   return (
@@ -98,22 +169,57 @@ export function UpdateCard() {
             <UpdateButton
               testID="update-check"
               label={t("shell.update.retry")}
-              disabled={status() === "checking"}
+              disabled={stage() === "checking" || busy()}
               onPress={() => void check()}
             />
-            <If when={status() === "available" && info() !== null}>
+            <If when={stage() === "available" && info() !== null}>
+              <If
+                when={info()?.canInstall === true}
+                else={
+                  <UpdateButton
+                    testID="update-release"
+                    label={t("shell.update.releasePage")}
+                    onPress={openRelease}
+                  />
+                }
+              >
+                <UpdateButton
+                  testID="update-install"
+                  label={t("shell.update.install")}
+                  primary
+                  disabled={busy()}
+                  onPress={() => void install()}
+                />
+              </If>
+            </If>
+            <If when={stage() === "error" && info() !== null}>
               <UpdateButton
-                testID="update-download"
-                label={t("shell.update.download")}
+                testID="update-release"
+                label={t("shell.update.releasePage")}
+                onPress={openRelease}
+              />
+            </If>
+            <If when={stage() === "installed"}>
+              <UpdateButton
+                testID="update-restart"
+                label={t("shell.update.restartNow")}
                 primary
-                onPress={() => {
-                  const url = info()?.url;
-                  if (url) void openUrl(url);
-                }}
+                onPress={() => void restart()}
               />
             </If>
           </View>
-          <If when={status() === "available" && info() !== null && (info()?.notes ?? "") !== ""}>
+          <If when={stage() === "downloading" || stage() === "installing"}>
+            <View testID="update-progress" class="w-full">
+              <View class="h-1.5 w-full overflow-hidden rounded-full bg-foreground/10">
+                <View
+                  testID="update-progress-bar"
+                  class="h-full rounded-full bg-primary"
+                  style={{ width: barWidth() }}
+                />
+              </View>
+            </View>
+          </If>
+          <If when={stage() === "available" && info() !== null && (info()?.notes ?? "") !== ""}>
             <Text
               testID="update-notes"
               class="text-xs text-muted-foreground"
@@ -122,8 +228,8 @@ export function UpdateCard() {
               {info()?.notes ?? ""}
             </Text>
           </If>
-          <If when={status() === "error"}>
-            <Text testID="update-error" class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
+          <If when={stage() === "error"}>
+            <Text testID="update-error" class="text-xs text-destructive" style={{ numberOfLines: 4 }}>
               {error()}
             </Text>
           </If>

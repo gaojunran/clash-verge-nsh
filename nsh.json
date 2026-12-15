@@ -19,7 +19,8 @@
   "application": { "quitMode": "explicit" },
   "update": {
     "manifest": "https://github.com/gaojunran/clash-verge-nsh/releases/latest/download/latest.json",
-    "releasePage": "https://github.com/gaojunran/clash-verge-nsh/releases/tag/v{version}"
+    "releasePage": "https://github.com/gaojunran/clash-verge-nsh/releases/tag/v{version}",
+    "publicKey": "FtWEIB1EbSWdgUjKOapji5qOUMeZpdhN1LHZiVHwdoo="
   },
   "dependencies": {
     "clash-verge-native": { "path": "ext/clash-verge-native" }

@@ -477,6 +477,91 @@ GitHub Release 必须上传：各平台更新归档（`Clash-Verge-<ver>-linux-x
 8. **GPL/体积**：内嵌 mihomo 使压缩包 +~22.7 MB，解包后数据目录 +60 MB；需附 GPL 文本/源码说明；
    不提交二进制，构建时下载/CI 缓存；`nsh run` 开发构建用 env 关闭内嵌避免拖慢编译/测试。
 
+### 3.6 一键更新的实现（P7，2026-12-15）
+
+按任务要求，P7 在自有更新链路上补齐「下载并安装」：
+
+- **公钥与验签**：`nsh.json` 的 `update.publicKey` 固定 Ed25519 公钥（当前值
+  `FtWEIB1EbSWdgUjKOapji5qOUMeZpdhN1LHZiVHwdoo=`）。`checkUpdate()` 同时拉取
+  `<manifest>.sig`，用 `nsh-updater-manifest\0` + 清单字节（与 `nsh update-manifest` 相同 framing）
+  调 ed25519-dalek `verify_strict`；签名缺失、内容被改或公钥不匹配都会在解析版本号之前拒绝。
+  `update.publicKey` 之外还可配置 `update.publicKeys`（base64 字符串数组）用于轮换过渡，验签依次尝试。
+- **密钥生成与保管**：
+  ```sh
+  nsh keygen .tmp/keys/update          # 生成 update.pub 与 update.secret（0600）
+  # 把 update.pub 内容写进 nsh.json 的 update.publicKey 并提交
+  # 把 update.secret 内容存进 CI secret 或密码管理器后删除本地临时文件
+  export NSH_UPDATE_SIGNING_KEY="$(cat .tmp/keys/update.secret)"
+  ```
+  私钥绝不入库；`scripts/update-manifest.mjs` **只从环境变量 `NSH_UPDATE_SIGNING_KEY` 读取**
+  base64 种子，并会核对派生公钥与 `nsh.json` 的 `update.publicKey` 一致。
+- **轮换流程**（单签名清单没有多签）：先在下一版 `nsh.json` 的 `update.publicKeys` 同时保留旧、新公钥
+  （清单仍用旧 key 签），发布并让用户升级到这个过渡版本；之后清单改用新 key 签名。仍只信任旧 key 的
+  老客户端收不到新签名清单，需要手动装一次过渡版本；过渡版本之后的客户端同时信任两把 key，完成轮换后可
+  在再下一版移除旧 key。
+- **清单格式**：仍兼容 `nsh update-manifest` 的 `platforms`，并为 AppImage/deb 增加签名保护的
+  `assets`（按 URL 后缀 `.tar.gz` / `.AppImage` / `.deb` 匹配，不依赖键名；键名只是可读约定）：
+  ```json
+  {
+    "id": "io.github.clash-verge-rev.clash-verge-nsh",
+    "version": "0.2.0",
+    "notes": "…",
+    "platforms": { "linux-x86_64": { "url": "…tar.gz", "sha256": "…", "size": 0 } },
+    "assets": {
+      "appimage": { "url": "…AppImage", "sha256": "…", "size": 0 },
+      "deb": { "url": "…deb", "sha256": "…", "size": 0 }
+    }
+  }
+  ```
+  生成并签名可用仓库脚本（不读任何私钥文件）：
+  ```sh
+  NSH_UPDATE_SIGNING_KEY="…" node scripts/update-manifest.mjs \
+    --version 0.2.0 --notes CHANGES.md \
+    --base-url https://github.com/gaojunran/clash-verge-nsh/releases/download/v0.2.0 \
+    --out dist dist/Clash-Verge-0.2.0-linux-x86_64.tar.gz \
+    dist/Clash-Verge-0.2.0-x86_64.AppImage dist/clash-verge_0.2.0_amd64.deb
+  ```
+  `checkUpdate()` 还会核对清单 `id` 与本应用一致、只接受 HTTPS（loopback HTTP 仅本机测试），
+  并按当前安装形态选择对应资产；清单缺少该形态资产时 `canInstall=false`，卡片回退到「前往发布页」。
+- **`downloadUpdate(url, sha256, onProgress?)`**：用 `webpki-roots` 静态根证书（不读系统 CA）流式下载到
+  `<temp>/clash-verge-nsh-update-<pid>-<seq>/`，按块回传 `{ received, total }` 给 TSX；结束校验 SHA-256，
+  失败（含网络中断、SHA 不符）删除临时文件并报错。成功返回 `{ path, sha256, size }`。
+- **`installUpdate(path)`** 按启动形态替换（不收集密码）：
+  - **tar.gz 目录安装**：在应用父目录解包到 staging，核对 `nsh/app.json` id 与可执行文件权限后，
+    `remember_program()` 记住原可执行路径，再两次 rename 原子换入（失败回滚），清理旧目录与 staging。
+  - **AppImage**：定位 `$APPIMAGE`；同目录创建临时文件并复制、`chmod 755`、`fsync`，再 `rename` 覆盖原
+    `.AppImage`。目录不可写时报含手动替换指引的错误（UI 仍显示「前往发布页」）。
+  - **deb**：先试 `pkexec dpkg -i <file>`，失败回退 `sudo -n dpkg -i <file>`（非交互，无终端提示）；
+    都失败时错误里带 `sudo dpkg -i <path>` 手动命令，UI 显示错误与「前往发布页」。
+- **重启**：`installUpdate` 成功后卡片进入「更新已安装，重启后生效」并显示「立即重启」按钮，调用
+  `Native.restartUpdate()`：目录/deb 走 NSH `desktop::restart()`；AppImage 因当前可执行文件在旧挂载里，
+  先起一个等待当前进程退出的 `/bin/sh` 执行被替换的 `$APPIMAGE`，再调 NSH `desktop::quit()`。
+- **UI 状态**：`app/src/pages/UpdateCard.tsx` 新增下载进度条、安装中状态、已安装重启提示、失败错误 +
+  「前往发布页」按钮，新增文案在 `locales/shell.yml` 的 `shell.update.*`（15 语言齐全，
+  旧的 `shell.update.download` 已由 `releasePage` 取代并删除）。
+
+**P7 验收记录（2026-12-15，worktree `p7-update`）**：
+
+- `mise run check` 通过（wasm32 同签名替身随 `nsh package --target web` 实际编译成功）；
+  `cargo test --manifest-path ext/clash-verge-native/Cargo.toml` 199 passed / 0 failed / 5 ignored；
+  `nsh test` 274 passed / 0 failed / 5 skipped（含 Rust 204 项与 TSX 75 项）。
+- 本地 HTTP 单测覆盖：签名通过且按安装形态选择资产、签名错/缺签名、SHA-256 不符、网络中断
+  （截断响应）、连接被拒、清单损坏、版本不升、tar.gz 假应用目录端到端替换、AppImage 原子替换及
+  只读目录手动提示、deb `pkexec`→`sudo -n` 回退与失败命令提示。端到端日志：
+  ```text
+  [e2e] manifest signature verified: v0.1.0 -> v0.2.0 (notes="New release", asset=http://127.0.0.1:38503/Clash-Verge-0.2.0-linux-x86_64.tar.gz)
+  [e2e] download verified: 278 bytes, sha256=87c9860cecea529a3e0867058d35ec26fe7870bc55edcb185bbf05a8ef71facd (1 progress events, last=Some((278, Some(278))))
+  [e2e] tar.gz replacement verified: /tmp/.tmpT6Jkhk/Clash Verge now runs "echo 0.2.0", new.txt=0.2.0, old.txt removed, staging leftovers=0
+  ```
+- 截图在 `.tmp/shots/p7/`（并复制到主 checkout 的 `.tmp/shots/p7/` 与 `.tmp/shots/design/p7/`）：
+  `update-progress-light.png`、`update-progress-dark.png`、`update-installed.png`，另附
+  `update-installing.png`。截图由真实 web 产物（`nsh package --target web`）渲染，测试夹具只在
+  `clash-verge-native` facade 边界替换 `checkUpdate/downloadUpdate/installUpdate/restartUpdate`
+  以驱动进度与完成状态；Rust 侧验签、下载与替换由上面的本地 HTTP 单测真实执行。
+- 本仓库 `nsh.json` 的 `update.publicKey` 对应的签名私钥未入库，保存在仓库外
+  `~/.config/clash-verge-nsh/update-signing.secret`（0600），发布时需移到 CI secret 并设置
+  `NSH_UPDATE_SIGNING_KEY`。
+
 ## 4. 人时与分批
 
 估算按“一人日 ≈ 6–8 小时”，仅含开发+本机验证，不含设计图标绘制、Apple/Windows 证书采购。

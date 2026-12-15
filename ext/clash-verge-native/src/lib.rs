@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 
 pub use core::{CoreStatus, LogEntry};
 pub use store::{AppInfo, WebdavFile};
-pub use update::UpdateInfo;
+pub use update::{DownloadProgress, DownloadedUpdate, InstallResult, UpdateInfo};
 
 // The web target builds the store's types but none of its I/O
 // (`docs/p2-runtime.md` §1.6), so most of what is below is unreachable there.
@@ -490,6 +490,28 @@ impl Native {
     /// cannot be fetched or parsed.
     pub async fn check_update() -> Result<Option<UpdateInfo>, String> {
         update::check().await
+    }
+
+    /// Downloads the signed manifest asset to the temporary directory, posting
+    /// progress to `onProgress`, and resolves once its SHA-256 matches.
+    pub async fn download_update(
+        url: String,
+        sha256: String,
+        #[args(progress)] on_progress: Option<Callback<DownloadProgress>>,
+    ) -> Result<DownloadedUpdate, String> {
+        update::download(&url, &sha256, on_progress).await
+    }
+
+    /// Replaces the installed app with the verified download (directory,
+    /// AppImage or deb) and resolves when it is ready for a restart.
+    pub async fn install_update(path: String) -> Result<InstallResult, String> {
+        update::install(&path).await
+    }
+
+    /// Restarts the app into the installed version (or quits after scheduling
+    /// the replaced AppImage to start).
+    pub fn restart_update() -> Result<(), String> {
+        update::restart()
     }
 }
 
