@@ -4,7 +4,7 @@ import { type JSX, Text, View } from "nsh";
 
 export function PageHeader(props: { title: string; children?: JSX.Element }) {
   return (
-    <View class="h-[58px] shrink-0 flex-row items-center justify-between border-b border-border px-5">
+    <View testID="page-header" class="h-[58px] shrink-0 flex-row items-center justify-between border-b border-border px-5">
       <Text class="text-xl font-bold text-foreground" style={{ numberOfLines: 1 }}>
         {props.title}
       </Text>

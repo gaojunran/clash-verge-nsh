@@ -12,6 +12,7 @@ import { Native } from "clash-verge-native";
 import { Empty } from "../components/Empty";
 import { ErrorState } from "../components/ErrorState";
 import { Loading } from "../components/Loading";
+import { PageContent } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
 import { TypeBadge } from "../components/TypeBadge";
 import { formatProviderTime, type RuleProviderSummary } from "../provider";
@@ -154,7 +155,7 @@ export function RulesPage() {
       : t("shell.rules.empty");
 
   return (
-    <View testID="rules-page" class="flex-1 bg-background">
+    <View testID="rules-page" class="flex-1 min-h-0">
       <PageHeader title={t("rules.page.title")}>
         <If when={providers().length > 0}>
           <Button
@@ -171,7 +172,7 @@ export function RulesPage() {
         </If>
       </PageHeader>
 
-      <View class="px-2.5 pb-2 pt-2.5">
+      <PageContent>
         <Input
           testID="rules-search"
           value={query()}
@@ -180,9 +181,8 @@ export function RulesPage() {
           autoCorrect={false}
           class="h-8 rounded-lg border border-foreground/23 bg-card px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary"
         />
-      </View>
 
-      <View class="flex-1 px-2.5 pb-2.5">
+      <View class="min-h-0 flex-1">
         <If
           when={loading()}
           else={
@@ -221,6 +221,7 @@ export function RulesPage() {
           </View>
         </If>
       </View>
+      </PageContent>
 
       <Dialog
         testID="rules-providers-dialog"

@@ -21,6 +21,7 @@ import { Empty } from "../components/Empty";
 import { ErrorState } from "../components/ErrorState";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
+import { PageContent } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
 import { ProviderButton } from "../components/ProviderDialog";
 import { TypeBadge } from "../components/TypeBadge";
@@ -1097,8 +1098,8 @@ export function ProxiesPage() {
   };
 
   return (
-    <View class="flex-1">
-      <PageHeader title={t("layout.components.navigation.tabs.proxies")}>
+    <View class="flex-1 min-h-0">
+      <PageHeader title={t(chainMode() ? "proxies.page.title.chainMode" : "proxies.page.title.default")}>
         <ProviderButton
           shown={providerShown()}
           unavailable={view()?.providerState === "unavailable"}
@@ -1177,8 +1178,9 @@ export function ProxiesPage() {
         </View>
       </Dialog>
 
+      <PageContent>
       <If when={failure() === "" && mode() !== "direct" && !chainMode()}>
-        <View class="flex-row flex-wrap items-center gap-2 px-2.5 pb-2 pt-2.5">
+        <View class="flex-row flex-wrap items-center gap-2">
           <Input
             testID="proxies-search"
             value={query()}
@@ -1203,23 +1205,21 @@ export function ProxiesPage() {
       </If>
 
       <If when={failure() !== ""}>
-        <View class="px-2.5 pt-2.5">
-          <ErrorState
-            title={t("proxies.page.empty.coreUnavailable.title")}
-            message={failure()}
-            onRetry={() => void load()}
-          />
-        </View>
+        <ErrorState
+          title={t("proxies.page.empty.coreUnavailable.title")}
+          message={failure()}
+          onRetry={() => void load()}
+        />
       </If>
 
       <If when={failure() === "" && mode() === "direct"}>
-        <View class="flex-1 justify-center px-2.5 py-2.5">
+        <View class="flex-1 justify-center">
           <Empty text={t("proxies.page.messages.directMode")} />
         </View>
       </If>
 
       <If when={failure() === "" && mode() !== "direct" && chainMode()}>
-        <View class="flex-1 flex-row gap-2.5 px-2.5 pb-2.5 pt-2.5">
+        <View class="min-h-0 flex-1 flex-row gap-3">
           <View class="min-w-0 flex-1 gap-2">
             <If when={mode() === "rule" && chainGroups().length > 0}>
               <View class="flex-row items-center justify-between gap-2 rounded-xl bg-card px-3 py-2">
@@ -1278,7 +1278,7 @@ export function ProxiesPage() {
       </If>
 
       <If when={failure() === "" && mode() !== "direct" && !chainMode()}>
-        <View class="flex-1 px-2.5 pb-2.5">
+        <View class="min-h-0 flex-1">
           <List
             each={listItems()}
             keyExtractor={(item) => item.key}
@@ -1319,6 +1319,7 @@ export function ProxiesPage() {
           </List>
         </View>
       </If>
+      </PageContent>
     </View>
   );
 }

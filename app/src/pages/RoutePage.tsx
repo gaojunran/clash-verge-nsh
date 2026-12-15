@@ -1,8 +1,10 @@
 // The page the sidebar selects: proxies, profiles, logs, rules, connections and
 // tests carry their own page header with their actions; home and settings open
-// their pages directly, settings inside this frame's header.
-import { Scroll, View } from "nsh";
+// their pages directly, settings inside this frame's header. The right-hand panel
+// owns the page background for every route so pages never paint their own.
+import { View } from "nsh";
 import { t } from "nsh/i18n";
+import { PageScroll } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
 import type { Route, RouteId } from "../routes";
 import { ConnectionsPage } from "./ConnectionsPage";
@@ -64,29 +66,27 @@ export function RoutePage(props: { route: () => Route; onNavigate: (id: RouteId)
     id() === "connections" ||
     id() === "unlock";
   return (
-    <If
-      when={id() === "proxies"}
-      else={
-        <If
-          when={ownHeader()}
-          else={
-            <View class="flex-1">
-              <PageHeader title={t(props.route().label)} />
-              <Scroll class="flex-1 bg-background">
-                <View class="gap-3 px-2.5 py-2.5">
-                  <If when={id() === "settings"}>
-                    <SettingsPage />
-                  </If>
-                </View>
-              </Scroll>
-            </View>
-          }
-        >
-          <OwnHeaderPage id={id} onNavigate={props.onNavigate} />
-        </If>
-      }
-    >
-      <ProxiesPage />
-    </If>
+    <View testID="page-panel" class="flex-1 min-h-0 bg-background">
+      <If
+        when={id() === "proxies"}
+        else={
+          <If
+            when={ownHeader()}
+            else={
+              <View class="flex-1 min-h-0">
+                <PageHeader title={t("settings.page.title")} />
+                <PageScroll>
+                  <SettingsPage />
+                </PageScroll>
+              </View>
+            }
+          >
+            <OwnHeaderPage id={id} onNavigate={props.onNavigate} />
+          </If>
+        }
+      >
+        <ProxiesPage />
+      </If>
+    </View>
   );
 }

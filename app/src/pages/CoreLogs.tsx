@@ -15,6 +15,7 @@ import { Chip, type ChipTone } from "../components/Chip";
 import { Empty } from "../components/Empty";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
+import { PageContent } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
 
 interface LogEntry {
@@ -170,7 +171,7 @@ export function CoreLogs() {
     KINDS.map((value) => ({ value, title: t(`shell.logs.kinds.${value}`) }));
 
   return (
-    <View testID="logs-page" class="flex-1 bg-background">
+    <View testID="logs-page" class="flex-1 min-h-0">
       <PageHeader title={t("logs.page.title")}>
         <IconButton
           testID="logs-pause"
@@ -193,7 +194,8 @@ export function CoreLogs() {
         />
       </PageHeader>
 
-      <View class="flex-row flex-wrap items-center gap-2 px-2.5 pb-2 pt-2.5">
+      <PageContent>
+      <View class="flex-row flex-wrap items-center gap-2">
         <FilterSelect
           testID="logs-level"
           label={t("shell.logs.filter.level")}
@@ -224,7 +226,7 @@ export function CoreLogs() {
         />
       </View>
 
-      <View class="flex-1 px-2.5 pb-2.5">
+      <View class="min-h-0 flex-1">
         <If
           when={visible().length > 0}
           else={
@@ -240,7 +242,7 @@ export function CoreLogs() {
             </View>
           }
         >
-          <View class="flex-1" selectable>
+          <View class="min-h-0 flex-1" selectable>
             <List
               each={visible()}
               keyExtractor={(entry, index) => `${index}:${keyOf(entry)}`}
@@ -264,6 +266,7 @@ export function CoreLogs() {
           </View>
         </If>
       </View>
+      </PageContent>
     </View>
   );
 }

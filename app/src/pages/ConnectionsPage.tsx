@@ -17,6 +17,7 @@ import { Chip } from "../components/Chip";
 import { Empty } from "../components/Empty";
 import { ErrorState } from "../components/ErrorState";
 import { IconButton } from "../components/IconButton";
+import { PageContent } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { byteRate, bytes } from "../proxy-view";
@@ -448,7 +449,7 @@ export function ConnectionsPage() {
   const detailRow = () => detail() ?? EMPTY_ROW;
 
   return (
-    <View testID="connections-page" class="flex-1 bg-background">
+    <View testID="connections-page" class="flex-1 min-h-0">
       <PageHeader title={t("connections.page.title")}>
         <IconButton
           testID="connections-columns"
@@ -472,7 +473,8 @@ export function ConnectionsPage() {
         />
       </PageHeader>
 
-      <View class="flex-row items-center gap-2 px-2.5 pb-2 pt-2.5">
+      <PageContent>
+      <View class="flex-row items-center gap-2">
         <Input
           testID="connections-search"
           value={query()}
@@ -486,7 +488,7 @@ export function ConnectionsPage() {
         </If>
       </View>
 
-      <View class="flex-1 px-2.5 pb-2.5">
+      <View class="min-h-0 flex-1">
         <If when={failure() !== ""}>
           <ErrorState
             title={t("shared.feedback.errors.operationFailed")}
@@ -514,7 +516,7 @@ export function ConnectionsPage() {
           </View>
         </If>
         <If when={failure() === "" && running() && visible().length > 0}>
-          <View class="flex-1">
+          <View class="min-h-0 flex-1">
             <View class="flex-row items-center gap-2 border-b border-border px-3 py-1.5">
               <Each of={visibleColumns()} key={(column) => column.key}>
                 {(column) => (
@@ -542,6 +544,7 @@ export function ConnectionsPage() {
           </View>
         </If>
       </View>
+      </PageContent>
 
       <Dialog
         testID="connections-columns-dialog"
