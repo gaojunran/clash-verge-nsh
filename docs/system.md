@@ -22,9 +22,10 @@ P3 在设置页「系统」卡里加入两个真实可用的 Switch（对应上�
 - **端口同步**：`Native.patchClashConfig` 改 `mixed-port` 且 `enable_system_proxy: true` 时，
   在配置保存、内核重启/热载成功后调用 `system::sync_system_proxy`，把系统代理改指新端口；
   开关关闭时不同步。
-- **范围限制**：不驱动 PAC（`proxy_auto_config`）、不启用 `GuardMonitor` 定时重写、不做
-  内核停止/退出时清理、不涉及 service/TUN 与 macOS/Windows 专用恢复逻辑；这些仍归 P4。
-  上游的 `enable_proxy_guard` / `proxy_auto_config` 字段保留在 `verge.yaml` 中但本增量不读取。
+- **范围限制**：不驱动 PAC（`proxy_auto_config`）、不做内核停止/退出时清理、不涉及
+  service/TUN 与 macOS/Windows 专用恢复逻辑；这些仍归 P4。代理守卫（`enable_proxy_guard` /
+  `proxy_guard_duration` 的定时重写）与静默启动已在设置页补齐批次实现，见
+  `docs/settings.md`。
 
 ## 开机自启（`ext/clash-verge-native/src/system/autostart.rs`）
 

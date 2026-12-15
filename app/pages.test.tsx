@@ -2017,3 +2017,227 @@ test("a failed tray action notifies and leaves the checked state unchanged", asy
   expect(model.state().systemProxy).toBe(false);
   expect(model.state().tunEnabled).toBe(false);
 });
+
+test("the silent start and proxy guard switches persist through patchVerge", async () => {
+  const patches: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({
+        start_page: "/",
+        enable_silent_start: false,
+        enable_proxy_guard: false,
+        proxy_guard_duration: 30,
+      }),
+      "Native.patchVerge": async (patch: string) => {
+        patches.push(patch);
+        return JSON.stringify({ ...JSON.parse(patch), start_page: "/" });
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:setting-silent-start");
+  await app.press("id:setting-silent-start");
+  await app.waitUntil(() => patches.includes('{"enable_silent_start":true}'));
+  expect(app.accessibility("id:setting-silent-start")?.checked).toBe("true");
+
+  await app.press("id:setting-proxy-guard");
+  await app.waitUntil(() => patches.includes('{"enable_proxy_guard":true}'));
+  expect(app.accessibility("id:setting-proxy-guard")?.checked).toBe("true");
+
+  await app.clear("id:setting-proxy-guard-duration");
+  await app.type("id:setting-proxy-guard-duration", "0");
+  await app.submit("id:setting-proxy-guard-duration");
+  await app.waitFor("id:setting-system-error");
+  expect(app.texts()).toContain("Guard duration must be a whole number of seconds from 1 to 86400");
+
+  await app.clear("id:setting-proxy-guard-duration");
+  await app.type("id:setting-proxy-guard-duration", "15");
+  await app.submit("id:setting-proxy-guard-duration");
+  await app.waitUntil(() => patches.includes('{"proxy_guard_duration":15}'));
+  expect(app.shows("id:setting-system-error")).toBe(false);
+});
+
+test("silent start launches without the main window and reopen shows it", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    platform: "linux",
+    modules: modules({
+      "Native.verge": JSON.stringify({ start_page: "/", enable_silent_start: true }),
+    }),
+  });
+
+  expect(app.window("main").state()).toBeNull();
+  await app.reopen();
+  await app.waitFor("id:route-settings");
+  expect(app.window("main").state()?.visible).toBe(true);
+});
+
+test("the DNS overwrite switch sends the default template and clears it when off", async () => {
+  const patches: string[] = [];
+  const template = JSON.stringify({
+    dns: {
+      enable: true,
+      "enhanced-mode": "fake-ip",
+      "fake-ip-range": "198.18.0.1/16",
+    },
+  });
+  let current = JSON.stringify({ "log-level": "info" });
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.clashConfig": current,
+      "Native.dnsTemplate": template,
+      "Native.patchClashConfig": async (patch: string) => {
+        patches.push(patch);
+        const parsed = JSON.parse(patch);
+        current =
+          parsed.dns === null
+            ? JSON.stringify({ "log-level": "info" })
+            : JSON.stringify({ "log-level": "info", dns: parsed.dns });
+        return current;
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:clash-dns-overwrite");
+  await app.press("id:clash-dns-overwrite");
+  await app.waitUntil(() => patches.length === 1);
+  expect(JSON.parse(patches[0])).toEqual(JSON.parse(template));
+  expect(app.accessibility("id:clash-dns-overwrite")?.checked).toBe("true");
+
+  await app.press("id:clash-dns-overwrite");
+  await app.waitUntil(() => patches.length === 2);
+  expect(patches[1]).toBe('{"dns":null}');
+  expect(app.accessibility("id:clash-dns-overwrite")?.checked).toBe("false");
+});
+
+test("a DNS overwrite failure is shown in the Clash card and leaves the switch unchanged", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.clashConfig": JSON.stringify({ "log-level": "info" }),
+      "Native.dnsTemplate": JSON.stringify({ dns: { enable: true } }),
+      "Native.patchClashConfig": async () => {
+        throw new Error("TUN mode requires fake-ip DNS: DNS overwrite cannot be disabled while TUN mode is enabled");
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:clash-dns-overwrite");
+  await app.press("id:clash-dns-overwrite");
+  await app.waitFor("id:clash-config-error");
+  expect(app.texts()).toContain(
+    "TUN mode requires fake-ip DNS: DNS overwrite cannot be disabled while TUN mode is enabled",
+  );
+  expect(app.accessibility("id:clash-dns-overwrite")?.checked).toBe("false");
+});
+
+test("the hotkey dialog edits the upstream function table and saves it in verge.yaml", async () => {
+  const patches: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({
+        start_page: "/",
+        enable_global_hotkey: true,
+        hotkeys: ["clash_mode_rule,Ctrl+Alt+R"],
+      }),
+      "Native.patchVerge": async (patch: string) => {
+        patches.push(patch);
+        return JSON.stringify({ ...JSON.parse(patch), start_page: "/" });
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:setting-hotkey-open");
+  await app.press("id:setting-hotkey-open");
+  await app.waitFor("id:hotkey-dialog");
+  await app.waitFor("text:Open/Close Dashboard");
+  expect(app.texts()).toContain("Entry Lightweight Mode");
+  expect(app.value("id:hotkey-clash_mode_rule")).toBe("Ctrl+Alt+R");
+
+  await app.clear("id:hotkey-open_or_close_dashboard");
+  await app.type("id:hotkey-open_or_close_dashboard", "CmdOrCtrl+Shift+K");
+  await app.press("id:hotkey-enable-global");
+  await app.press("id:hotkey-save");
+  await app.waitUntil(() => patches.length === 1);
+  expect(JSON.parse(patches[0])).toEqual({
+    hotkeys: [
+      "open_or_close_dashboard,CmdOrCtrl+Shift+K",
+      "clash_mode_rule,Ctrl+Alt+R",
+    ],
+    enable_global_hotkey: false,
+  });
+  expect(app.shows("id:hotkey-dialog")).toBe(false);
+});
+
+test("backup export and import use picked paths and confirm before restoring", async () => {
+  const calls: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.pickBackupSavePath": async () => {
+        calls.push("pick-save");
+        return "/tmp/backups/export.zip";
+      },
+      "Native.exportBackup": async (path: string) => {
+        calls.push(`export:${path}`);
+      },
+      "Native.pickBackupFile": async () => {
+        calls.push("pick-open");
+        return "/tmp/backups/import.zip";
+      },
+      "Native.importBackup": async (path: string) => {
+        calls.push(`import:${path}`);
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:backup-export");
+  await app.press("id:backup-export");
+  await app.waitFor("id:backup-message");
+  expect(app.texts()).toContain("Backup exported: /tmp/backups/export.zip");
+
+  await app.press("id:backup-import");
+  await app.waitFor("id:backup-restore-dialog");
+  expect(app.texts()).toContain("/tmp/backups/import.zip");
+  await app.press("id:backup-restore-cancel");
+  expect(app.shows("id:backup-restore-dialog")).toBe(false);
+  expect(calls).toEqual(["pick-save", "export:/tmp/backups/export.zip", "pick-open"]);
+
+  await app.press("id:backup-import");
+  await app.waitFor("id:backup-restore-dialog");
+  await app.press("id:backup-restore-confirm");
+  await app.waitFor("text:Local backup imported successfully");
+  expect(calls).toEqual([
+    "pick-save",
+    "export:/tmp/backups/export.zip",
+    "pick-open",
+    "pick-open",
+    "import:/tmp/backups/import.zip",
+  ]);
+});
+
+test("a failed backup export shows the error in the about card", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.pickBackupSavePath": async () => "/tmp/backups/export.zip",
+      "Native.exportBackup": async () => {
+        throw new Error("backup is missing config.yaml");
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:backup-export");
+  await app.press("id:backup-export");
+  await app.waitFor("id:backup-error");
+  expect(app.texts()).toContain("backup is missing config.yaml");
+});
