@@ -834,6 +834,90 @@ mod native {
             }
         }
 
+        // Exact output of `node scripts/update-manifest.mjs` signed with the
+        // test-only seed [7u8; 32]; `check_at` must accept its bytes and framing.
+        const SCRIPT_MANIFEST: &str = r#"{
+  "id": "io.github.clash-verge-rev.clash-verge-nsh",
+  "version": "0.2.0",
+  "notes": "Faster startup\n",
+  "platforms": {
+    "linux-x86_64": {
+      "url": "http://127.0.0.1:9/Clash-Verge-0.2.0-linux-x86_64.tar.gz",
+      "sha256": "9fe1f6c4339f7cbf166e9983983f7c2b5648aa0d5978eb0dab537578c5b15f30",
+      "size": 20
+    }
+  },
+  "assets": {
+    "appimage": {
+      "url": "http://127.0.0.1:9/Clash-Verge-0.2.0-x86_64.AppImage",
+      "sha256": "cb399094b57ce6d6768d9d9d2a1aee8acb2995b5d34800432653efac6c4f6f18",
+      "size": 22
+    },
+    "deb": {
+      "url": "http://127.0.0.1:9/clash-verge_0.2.0_amd64.deb",
+      "sha256": "68b1d4509d851a5af3c618684e2b0b56db5753ff360f9733381e755db6dd4822",
+      "size": 17
+    }
+  }
+}
+"#;
+        const SCRIPT_SIGNATURE: &str =
+            "9kGow3sDmPbewUmCX3gXUk+E2gasZrBK0EeUKKTq39ReeDjf0EqqJF4dL+pVb7dzqfSseo2m3xR9sIw31OJ2AA==";
+
+        #[tokio::test]
+        async fn the_manifest_generated_by_update_manifest_script_is_accepted() {
+            assert_eq!(
+                public_key(),
+                "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
+            );
+            let server = Server::start(vec![
+                (
+                    "/latest.json".into(),
+                    Route::Full(SCRIPT_MANIFEST.as_bytes().to_vec()),
+                ),
+                (
+                    "/latest.json.sig".into(),
+                    Route::Full(SCRIPT_SIGNATURE.as_bytes().to_vec()),
+                ),
+            ])
+            .await;
+            for (kind, suffix, sha) in [
+                (
+                    InstallKind::Directory,
+                    ".tar.gz",
+                    "9fe1f6c4339f7cbf166e9983983f7c2b5648aa0d5978eb0dab537578c5b15f30",
+                ),
+                (
+                    InstallKind::AppImage,
+                    ".AppImage",
+                    "cb399094b57ce6d6768d9d9d2a1aee8acb2995b5d34800432653efac6c4f6f18",
+                ),
+                (
+                    InstallKind::Deb,
+                    ".deb",
+                    "68b1d4509d851a5af3c618684e2b0b56db5753ff360f9733381e755db6dd4822",
+                ),
+            ] {
+                let found = check_at(
+                    "0.1.0",
+                    &server.url("/latest.json"),
+                    "https://example.com/releases/tag/v{version}",
+                    &[public_key()],
+                    "io.github.clash-verge-rev.clash-verge-nsh",
+                    Some(kind),
+                )
+                .await
+                .expect("the script manifest is accepted")
+                .expect("an update");
+                assert_eq!(found.latest, "0.2.0");
+                assert_eq!(found.notes, "Faster startup\n");
+                assert!(found.can_install);
+                assert_eq!(found.kind, kind.as_str());
+                assert_eq!(found.sha256, sha);
+                assert!(found.download_url.ends_with(suffix), "{}", found.download_url);
+            }
+        }
+
         #[tokio::test]
         async fn a_bad_signature_or_missing_signature_is_rejected() {
             let manifest = manifest_with_assets("http://127.0.0.1:9", "0.2.0");

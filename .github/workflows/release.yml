@@ -66,18 +66,15 @@ jobs:
           NSH_UPDATE_SIGNING_KEY: ${{ secrets.NSH_UPDATE_SIGNING_KEY }}
         run: |
           if [ -z "${NSH_UPDATE_SIGNING_KEY:-}" ]; then
-            echo "missing repository secret NSH_UPDATE_SIGNING_KEY (contents of ~/.config/clash-verge-nsh/update-signing.secret)" >&2
+            echo "missing repository secret NSH_UPDATE_SIGNING_KEY (contents of \`nsh keygen\`'s .secret)" >&2
             exit 1
           fi
-          version=$(node -p "require('./nsh.json').version")
           node scripts/update-manifest.mjs \
-            --version "$version" \
-            --notes CHANGES.md \
-            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" \
+            --dist dist \
             --out dist \
-            "dist/Clash-Verge-$version-linux-x86_64.tar.gz" \
-            "dist/Clash-Verge-$version-x86_64.AppImage" \
-            "dist/clash-verge_${version}_amd64.deb"
+            --notes CHANGES.md \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          node scripts/update-manifest.mjs --verify --out dist
 
       - name: Publish the GitHub Release
         env:

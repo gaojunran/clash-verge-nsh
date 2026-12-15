@@ -48,9 +48,9 @@
     但只替换临时解压目录而不是原 `.AppImage`，因此客户端必须识别安装形态，不能只看 `canInstall`）。
     内置 `promptForUpdate` 在 `canInstall=false` 时只会打开 `update.url`，而 `nsh update-manifest`
     写的 `update.url` 是 `.tar.gz` 归档，不是 AppImage/deb 或 Release 页面——这是必须补的体验缺口。
-  - **推荐**：`nsh.json` 配置 `updater.github` + `publicKey`，CI 用 `nsh update-manifest` 生成签名
-    manifest 与可选 delta；应用内用自定义更新 UI（调用 `checkForUpdate`/`downloadUpdate`/
-    `installAndRestart`/`installOnQuit`，15 语言 i18n）：
+  - **推荐（P7 已落地为自有链路）**：`nsh.json` 只配置 `update.publicKey`（唯一公钥位置），CI 用
+    `scripts/update-manifest.mjs` 生成签名 manifest（与 `nsh update-manifest` 同 framing，见 §3.6）；
+    应用内用自定义更新 UI（调用 `Native.checkUpdate`/`downloadUpdate`/`installUpdate`/`restartUpdate`，15 语言 i18n）：
     - 可自更新（`canInstall === true` **且**不是 AppImage/deb/rpm/Flatpak 等系统/只读形态；例如 `$APPIMAGE`
       未设置且可执行文件不在 `/usr/lib/` 等系统路径）：下载进度 → 安装并重启 / 退出时安装；
     - 否则（AppImage/deb 等）：只用 manifest 的**已验签 `version`/`notes`**，按钮
@@ -382,9 +382,14 @@ AppImage 需要 `appimagetool`：已下载到 `.tmp/p5-package/tools/appimagetoo
   大陆网络如 GitHub release 不稳定，需要选一个受信镜像域名走 `url`（TLS 需公共证书）或在应用内
   给手动“去发布页下载”兜底。
 
-### 3.3 推荐更新方案与发布流程
+### 3.3 更新方案选型与发布流程（历史方案，P7 落地见 §3.6）
 
-**P5 推荐配置**（不改 NSH）：
+> P7 实际落地采用应用自带 `checkUpdate()`/`update.publicKey` 的自有更新链路，没有启用 NSH 内置
+> updater 的 `nsh.json updater` 配置块；公钥只在 `nsh.json update.publicKey` 一处（§3.6），清单由
+> 唯一脚本 `scripts/update-manifest.mjs` 生成并签名（与 `nsh update-manifest` 同 framing）。下面
+> §3.3 的 `nsh update-manifest`/`updater.publicKey` 为选型阶段对 NSH 原生能力的记录，不用于本仓库发布。
+
+**原 P5 推荐配置（对 NSH 内置 updater 的研究记录）**：
 
 ```json
 {
@@ -477,30 +482,38 @@ GitHub Release 必须上传：各平台更新归档（`Clash-Verge-<ver>-linux-x
 8. **GPL/体积**：内嵌 mihomo 使压缩包 +~22.7 MB，解包后数据目录 +60 MB；需附 GPL 文本/源码说明；
    不提交二进制，构建时下载/CI 缓存；`nsh run` 开发构建用 env 关闭内嵌避免拖慢编译/测试。
 
-### 3.6 一键更新的实现（P7，2026-12-15）
+### 3.6 一键更新与签名发布流水线（P7，2026-12-15）
 
-按任务要求，P7 在自有更新链路上补齐「下载并安装」：
+按任务要求，P7 在自有更新链路上补齐「下载并安装」，并把发布、清单生成与签名统一为一套：
 
-- **公钥与验签**：`nsh.json` 的 `update.publicKey` 固定 Ed25519 公钥（当前值
-  `FtWEIB1EbSWdgUjKOapji5qOUMeZpdhN1LHZiVHwdoo=`）。`checkUpdate()` 同时拉取
-  `<manifest>.sig`，用 `nsh-updater-manifest\0` + 清单字节（与 `nsh update-manifest` 相同 framing）
-  调 ed25519-dalek `verify_strict`；签名缺失、内容被改或公钥不匹配都会在解析版本号之前拒绝。
-  `update.publicKey` 之外还可配置 `update.publicKeys`（base64 字符串数组）用于轮换过渡，验签依次尝试。
-- **密钥生成与保管**：
+- **公钥与验签（唯一公钥位置）**：`nsh.json` 的 `update.publicKey` 是唯一公钥配置（当前值
+  `FtWEIB1EbSWdgUjKOapji5qOUMeZpdhN1LHZiVHwdoo=`）；应用 `checkUpdate()` 读它，
+  `scripts/update-manifest.mjs` 也只读它，不配置 NSH 内置 updater 的 `nsh.json updater` 块。
+  `checkUpdate()` 同时拉取 `<manifest>.sig`，用 `nsh-updater-manifest\0` + 清单字节（与
+  `nsh update-manifest` 相同 framing）调 ed25519-dalek `verify_strict`；签名缺失、内容被改或
+  公钥不匹配都会在解析版本号之前拒绝。`update.publicKey` 之外还可配置 `update.publicKeys`
+  （base64 字符串数组）用于轮换过渡，验签依次尝试。
+- **密钥生成与保管（绝不提交私钥）**：
   ```sh
   nsh keygen .tmp/keys/update          # 生成 update.pub 与 update.secret（0600）
-  # 把 update.pub 内容写进 nsh.json 的 update.publicKey 并提交
-  # 把 update.secret 内容存进 CI secret 或密码管理器后删除本地临时文件
+  # 把 update.pub 整段 base64 写进 nsh.json 的 update.publicKey 并提交
+  # 把 update.secret 内容整段存为 GitHub Actions Secret NSH_UPDATE_SIGNING_KEY
+  # 并另存离线/密码管理器备份，然后删除本地临时密钥文件
   export NSH_UPDATE_SIGNING_KEY="$(cat .tmp/keys/update.secret)"
   ```
-  私钥绝不入库；`scripts/update-manifest.mjs` **只从环境变量 `NSH_UPDATE_SIGNING_KEY` 读取**
-  base64 种子，并会核对派生公钥与 `nsh.json` 的 `update.publicKey` 一致。
+  私钥绝不入库（`/keys/` 与 `*.secret` 已在 `.gitignore`）；`scripts/update-manifest.mjs`
+  **只从环境变量 `NSH_UPDATE_SIGNING_KEY` 读取** base64 32 字节种子，不读任何私钥文件，并核对
+  派生公钥与 `nsh.json` 的 `update.publicKey` 一致；workflow 只通过同名 secret 传值。本仓库当前
+  私钥未入库，保存在仓库外 `~/.config/clash-verge-nsh/update-signing.secret`（0600）。
 - **轮换流程**（单签名清单没有多签）：先在下一版 `nsh.json` 的 `update.publicKeys` 同时保留旧、新公钥
   （清单仍用旧 key 签），发布并让用户升级到这个过渡版本；之后清单改用新 key 签名。仍只信任旧 key 的
   老客户端收不到新签名清单，需要手动装一次过渡版本；过渡版本之后的客户端同时信任两把 key，完成轮换后可
-  在再下一版移除旧 key。
-- **清单格式**：仍兼容 `nsh update-manifest` 的 `platforms`，并为 AppImage/deb 增加签名保护的
-  `assets`（按 URL 后缀 `.tar.gz` / `.AppImage` / `.deb` 匹配，不依赖键名；键名只是可读约定）：
+  在再下一版移除旧 key。`nsh.json` 中仍然只保留一个 `update.publicKey` 作为当前主公钥，不新增第二处配置。
+- **清单格式**：同时满足应用 `checkUpdate()` 解析与 `nsh update-manifest` 兼容（`update.rs` 的
+  `Manifest` 单测以脚本生成的 `latest.json` 字节和签名作为夹具）。顶层含
+  `id`/`version`/`notes`/`platforms["linux-x86_64"]`（`url`/`sha256`/`size` 指向 tar.gz 更新归档），
+  另加签名保护的 `assets` 列出 AppImage/deb（按 URL 后缀 `.tar.gz` / `.AppImage` / `.deb` 匹配，
+  不依赖键名；键名只是可读约定）：
   ```json
   {
     "id": "io.github.clash-verge-rev.clash-verge-nsh",
@@ -513,16 +526,44 @@ GitHub Release 必须上传：各平台更新归档（`Clash-Verge-<ver>-linux-x
     }
   }
   ```
-  生成并签名可用仓库脚本（不读任何私钥文件）：
+  签名为 Ed25519（与 `nsh keygen` 同一密钥格式），载荷是 `nsh-updater-manifest\0` + `latest.json`
+  精确字节，`latest.json.sig` 是 base64 签名。唯一生成/验签脚本为 `scripts/update-manifest.mjs`
+  （不读任何私钥文件）：
   ```sh
+  # 从 --dist 按版本自动发现三格式产物（tar.gz/AppImage/deb）并写 --out
+  NSH_UPDATE_SIGNING_KEY="…" node scripts/update-manifest.mjs \
+    --dist dist --out dist --notes CHANGES.md \
+    --base-url https://github.com/gaojunran/clash-verge-nsh/releases/download/v0.2.0
+  # 也可显式传入产物路径
   NSH_UPDATE_SIGNING_KEY="…" node scripts/update-manifest.mjs \
     --version 0.2.0 --notes CHANGES.md \
     --base-url https://github.com/gaojunran/clash-verge-nsh/releases/download/v0.2.0 \
     --out dist dist/Clash-Verge-0.2.0-linux-x86_64.tar.gz \
     dist/Clash-Verge-0.2.0-x86_64.AppImage dist/clash-verge_0.2.0_amd64.deb
+  # 验签：不传公钥时使用 nsh.json update.publicKey，也可显式传公钥
+  node scripts/update-manifest.mjs --verify --out dist
+  node scripts/update-manifest.mjs --verify <base64 public key> --out dist
   ```
-  `checkUpdate()` 还会核对清单 `id` 与本应用一致、只接受 HTTPS（loopback HTTP 仅本机测试），
-  并按当前安装形态选择对应资产；清单缺少该形态资产时 `canInstall=false`，卡片回退到「前往发布页」。
+  脚本会自检生成签名，并核对签名私钥派生公钥与 `nsh.json update.publicKey` 一致。`checkUpdate()`
+  还会核对清单 `id` 与本应用一致、只接受 HTTPS（loopback HTTP 仅本机测试），并按当前安装形态选择
+  对应资产；清单缺少该形态资产时 `canInstall=false`，卡片回退到「前往发布页」。
+- **发布流水线**：版本号唯一来源是 `nsh.json` 的 `version`；`scripts/package.sh`、
+  `scripts/release-notes.sh`、`scripts/update-manifest.mjs` 和 `.github/workflows/release.yml`
+  都从这里读，workflow 校验 tag `v*` 必须等于 `v<version>`。workflow 由 push tag `v*` 触发，
+  `ubuntu-24.04` runner：
+  1. checkout（`fetch-depth: 0`，changelog 和上一篇 tag 需要完整历史）；
+  2. `jdx/mise-action` 安装 `mise.toml` 里的 rust/node/nsh；
+  3. `apt-get` 安装 GTK4/WebKitGTK 6.0 开发包、gcc、gzip、tar、file；
+  4. `scripts/release-notes.sh --out CHANGES.md` 从上一个 `v*` tag 到当前 tag 的非 merge 提交生成
+     `CHANGES.md`；
+  5. `NSH_PACKAGE_NATIVE=1 mise run package`：在 runner 自身上直接构建（runner 就是 noble，不需要
+     本机 jammy 的 chroot 前缀），产物仍是 `dist/` 下带版本号的 `tar.gz`、`AppImage`、`deb`；
+  6. 在 `NSH_UPDATE_SIGNING_KEY: ${{ secrets.NSH_UPDATE_SIGNING_KEY }}` 下运行
+     `node scripts/update-manifest.mjs --dist dist --out dist --notes CHANGES.md --base-url
+     https://github.com/<repo>/releases/download/<tag>` 生成并自检 `latest.json` +
+     `latest.json.sig`，再用 `node scripts/update-manifest.mjs --verify --out dist` 复核；
+  7. `gh release create`（tag 已有 release 时改为 `gh release upload --clobber`）创建正式
+     Release（非 draft/prerelease），上传三格式产物、`latest.json`、`latest.json.sig`、`CHANGES.md`。
 - **`downloadUpdate(url, sha256, onProgress?)`**：用 `webpki-roots` 静态根证书（不读系统 CA）流式下载到
   `<temp>/clash-verge-nsh-update-<pid>-<seq>/`，按块回传 `{ received, total }` 给 TSX；结束校验 SHA-256，
   失败（含网络中断、SHA 不符）删除临时文件并报错。成功返回 `{ path, sha256, size }`。
@@ -561,6 +602,21 @@ GitHub Release 必须上传：各平台更新归档（`Clash-Verge-<ver>-linux-x
 - 本仓库 `nsh.json` 的 `update.publicKey` 对应的签名私钥未入库，保存在仓库外
   `~/.config/clash-verge-nsh/update-signing.secret`（0600），发布时需移到 CI secret 并设置
   `NSH_UPDATE_SIGNING_KEY`。
+- 合并 `p7-release` 与 `p7-update` 并统一后：`scripts/make-latest-json.sh` 已删除，唯一清单脚本
+  `scripts/update-manifest.mjs` 支持 `--dist` 自动发现或显式产物参数、自检、`--verify`（默认读
+  `nsh.json update.publicKey` 或显式公钥）；临时 Ed25519 测试 key 生成清单并 `--verify` 通过，
+  篡改清单/错公钥/错签名 key/缺 `NSH_UPDATE_SIGNING_KEY` 均被拒绝。`update.rs` 新增
+  `the_manifest_generated_by_update_manifest_script_is_accepted`，以脚本产出的 730 B 清单字节与
+  `.sig` 为夹具验证 `checkUpdate()` 验签、id/版本/notes 解析及三种安装形态资产选择。
+- 统一后验证：`mise run check` 通过；`cargo test --manifest-path ext/clash-verge-native/Cargo.toml`
+  201 passed / 0 failed / 5 ignored；`nsh test` 282 tests：277 passed / 0 failed / 5 skipped；
+  `.github/workflows/release.yml` 通过 `actionlint 1.7.12 -shellcheck=` 与 YAML 解析。
+- 发布流水线实测（p7-release，产物在 `.tmp/p7-fixture/` 不进仓库）：真实 `mise run package` 约
+  11 分 29 秒，产出 `Clash-Verge-0.1.0-linux-x86_64.tar.gz`（42,542,772 B）、
+  `Clash-Verge-0.1.0-x86_64.AppImage`（41,765,368 B）、`clash-verge_0.1.0_amd64.deb`
+  （42,375,210 B），release runner 二进制内可检出内嵌 NOTICE；临时 key 下脚本生成 `latest.json` +
+  `.sig` 并验签通过（三个格式 `sha256`/`size` 与 `dist/` 一致），篡改/错 key 失败，与
+  `nsh update-manifest` 的清单/签名双向一致。
 
 ## 4. 人时与分批
 
@@ -666,45 +722,13 @@ AppImage 是 static-pie ELF；deb `Installed-Size: 66211`、`Depends: libgtk-4-1
 
 ## 5.2 P7 发布流水线和第三方许可（2026-12-15）
 
-### 发布流水线
-
-- 版本号唯一来源：`nsh.json` 的 `version`。`scripts/package.sh`、`scripts/release-notes.sh`、
-  `scripts/update-manifest.mjs` 和 `.github/workflows/release.yml` 都从这里读；workflow 会校验
-  推送的 tag `v*` 必须等于 `v<nsh.json version>`，不一致直接失败。
-- `.github/workflows/release.yml`：push tag `v*` 触发，`ubuntu-24.04` runner：
-  1. checkout（`fetch-depth: 0`，changelog 和上一篇 tag 需要完整历史）；
-  2. `jdx/mise-action` 安装 `mise.toml` 里的 rust/node/nsh；
-  3. `apt-get` 安装 GTK4/WebKitGTK 6.0 开发包、gcc、gzip、tar、file；
-  4. `scripts/release-notes.sh --out CHANGES.md` 从上一个 `v*` tag 到当前 tag 的非 merge 提交生成
-     `CHANGES.md`；
-  5. `NSH_PACKAGE_NATIVE=1 mise run package`：在 runner 自身上直接构建（runner 就是 noble，不需要
-     本机 jammy 的 chroot 前缀），产物仍是 `dist/` 下带版本号的 `tar.gz`、`AppImage`、`deb`；
-  6. `NSH_UPDATE_SIGNING_KEY` 环境下运行 `node scripts/update-manifest.mjs --version "$version"
-     --notes CHANGES.md --base-url https://github.com/<repo>/releases/download/<tag> --out dist
-     dist/Clash-Verge-<ver>-linux-x86_64.tar.gz dist/Clash-Verge-<ver>-x86_64.AppImage
-     dist/clash-verge_<ver>_amd64.deb`，与 p7-update 的 `scripts/update-manifest.mjs` 共用同一份
-     清单/签名实现（Ed25519、`nsh-updater-manifest\0` + 清单字节 framing），并核对派生公钥等于
-     `nsh.json` 的 `update.publicKey`；
-  7. `gh release create`（tag 已存在 release 时改为 `gh release upload --clobber`）创建正式
-     Release（非 draft/prerelease），上传三格式产物、`latest.json`、`latest.json.sig`、`CHANGES.md`。
-- `latest.json` 格式见 §3.6（由 `scripts/update-manifest.mjs` 生成，p7-update 定义）：顶层
-  `id`/`version`/`notes`/`platforms.linux-x86_64`（tar.gz 更新归档），`assets.appimage` 与
-  `assets.deb` 各含 `url`/`sha256`/`size`；签名载荷是 `nsh-updater-manifest\0` + `latest.json` 精确字节，
-  `latest.json.sig` 是 base64 Ed25519 签名，应用侧 `checkUpdate()` 用 `update.publicKey` 验签。
-- 签名密钥保管与轮换（**绝不提交私钥**）：应用内置公钥为 `nsh.json` 的
-  `update.publicKey`（当前 `FtWEIB1EbSWdgUjKOapji5qOUMeZpdhN1LHZiVHwdoo=`）；签名私钥种子只通过
-  CI secret `NSH_UPDATE_SIGNING_KEY` 传入 `scripts/update-manifest.mjs`（本机保存在仓库外
-  `~/.config/clash-verge-nsh/update-signing.secret`，0600；另存密码管理器/离线备份，不写进仓库、
-  文档或日志）。生成方法、`update.publicKeys` 双公钥过渡和轮换步骤见 §3.6。
-- 本机验证：用本机签名私钥（经环境变量传入，不落仓库）对真实 `mise run package` 产物运行
-  `node scripts/update-manifest.mjs` 生成 `latest.json` + `latest.json.sig`；用 `nsh.json` 的
-  `update.publicKey` 独立验签通过，三个格式的 `sha256`/`size` 与 `dist/` 文件一致，篡改清单后
-  验签失败，缺少 `NSH_UPDATE_SIGNING_KEY` 时报错拒绝。`mise run package` 实测约 11 分 29 秒，产出
-  `Clash-Verge-0.1.0-linux-x86_64.tar.gz`（42,542,772 B）、`Clash-Verge-0.1.0-x86_64.AppImage`
-  （41,765,368 B）、`clash-verge_0.1.0_amd64.deb`（42,375,210 B），release runner 二进制内可检出
-  内嵌的 NOTICE 文本；`mise run check` 通过，`cargo test` 183 passed / 0 failed / 5 ignored，
-  `nsh test` 257 passed / 0 failed / 5 skipped。workflow 通过 `actionlint 1.7.12 -shellcheck=`
-  （本机 shellcheck shim 无版本，跳过 shellcheck 集成）和 PyYAML 解析检查。
+发布流水线、清单格式、唯一公钥位置（`nsh.json update.publicKey`）、签名 secret
+（`NSH_UPDATE_SIGNING_KEY`）与轮换流程统一记录在 §3.6；唯一清单脚本为
+`scripts/update-manifest.mjs`。本机发布实测（临时 key 下脚本生成、`--verify` 通过、篡改/错 key
+拒绝、与 `nsh update-manifest` 清单/签名双向一致；`mise run package` 实测约 11 分 29 秒，产出
+`Clash-Verge-0.1.0-linux-x86_64.tar.gz`（42,542,772 B）、`Clash-Verge-0.1.0-x86_64.AppImage`
+（41,765,368 B）、`clash-verge_0.1.0_amd64.deb`（42,375,210 B），release runner 二进制内可检出
+内嵌 NOTICE；workflow 通过 `actionlint 1.7.12 -shellcheck=` 和 YAML 解析检查）记录在 §3.6。
 
 ### 许可与声明
 
