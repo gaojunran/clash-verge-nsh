@@ -41,10 +41,13 @@ shell 注册表：
 - `app/src/components/ImportDialog.tsx`：从 `ProfilesPage` 抽出的订阅导入对话框，订阅页和深链共用；
   深链使用 `idPrefix="deep-link-import"`。
 - `app/src/components/DeepLinkImportDialog.tsx`（挂在 `Shell` 中）：链接到达时打开对话框并预填
-  URL；用户点「导入」才调用 `Native.importProfile(url)`；取消/关闭不发起任何导入；失败把错误显示在
-  对话框里并保持打开；成功后关闭并递增 `profileSummaryVersion`，让已挂载的订阅页立即刷新列表。
-- `name` 参数按上游规则解析并保留在 `SubscriptionLink` 里，但 `importProfile(url)` 目前没有
-  name 覆盖参数，新订阅名仍由响应头/URL 推导——这是与上游 `fetch_profile_item(url, name)` 的差异。
+  URL；用户点「导入」才调用 `Native.importProfile(url, name ?? undefined)`；取消/关闭不发起任何导入；
+  失败把错误显示在对话框里并保持打开；成功后关闭并递增 `profileSummaryVersion`，让已挂载的订阅页
+  立即刷新列表。
+- `name` 参数按上游规则解析并随链接传入 `Native.importProfile(url, name?)`（Rust 侧
+  `import_url_with_name`）：非空 `name` 作为新订阅的 `profiles.yaml` 显示名，优先于响应头/URL 推导；
+  名称为 `None` 或纯空白时回退到 `subscription::Downloaded::name()`（Content-Disposition 或 URL 路径
+  推导，仍为空则 `Remote File`），与上游 `build_remote_profile(url, name, …)` 的优先级一致。
 
 ## 验证
 
@@ -73,5 +76,6 @@ shell 注册表：
     `nsh run` 传入宿主的那组参数启动第二个宿主），且 chroot 没有 `xdg-mime`，日志出现
     `cannot make the app open x-scheme-handler/clash` 警告（scheme 的桌面条目仍已写入
     `<XDG_DATA_HOME>/applications/<id>.desktop`，其中 `MimeType` 含两个 scheme）。
-- `cargo test --manifest-path ext/clash-verge-native/Cargo.toml`：171 passed，0 failed，5 ignored
-  （ignored 需真内核/在线环境）。
+- `cargo test --manifest-path ext/clash-verge-native/Cargo.toml`：其中
+  `a_deep_link_name_wins_over_the_response_and_empty_names_fall_back` 用本地 HTTP 订阅服务器验证：
+  深链带来的 `Work VPN` 覆盖响应头的 `Demo Subscription.yaml`，纯空白名称回退到响应头推导名。

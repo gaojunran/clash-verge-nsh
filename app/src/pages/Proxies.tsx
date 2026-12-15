@@ -5,7 +5,7 @@
 // members and reveals hidden groups; GLOBAL is flat in global mode and follows
 // the same search and sort. Hidden groups and nodes stay out of the list unless
 // asked for; group icons follow upstream's `enable_group_icon` rules.
-import { cleanup, effect, Image, List, signal, Storage, Text, View } from "nsh";
+import { cleanup, computed, effect, Image, List, signal, Storage, Text, View } from "nsh";
 import { Button, Dialog, Input, Select, Switch, type SelectItem } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
@@ -637,6 +637,8 @@ function ChainPanel(props: {
 }
 
 export function ProxiesPage() {
+  const openedAt = performance.now();
+  let firstFrameLogged = false;
   const view = signal<ProxyView | null>(null);
   const mode = signal("");
   const failure = signal("");
@@ -662,10 +664,19 @@ export function ProxiesPage() {
           Storage.getItem(CHAIN_ITEMS_KEY),
           Storage.getItem(CHAIN_GROUP_KEY),
         ]);
+        const savedChain = Native.proxyChain();
         if (enabled === "true") chainMode.set(true);
         const items = parseChainItems(savedItems);
         if (items.length > 0) chainItems.set(items);
         if (savedGroup) chainGroup.set(savedGroup);
+        const savedNames = items.map((item) => item.name);
+        if (
+          savedChain.length > 1 &&
+          savedChain.length === savedNames.length &&
+          savedChain.every((name, index) => name === savedNames[index])
+        ) {
+          chainActive.set(true);
+        }
       } catch {
         // Storage is a convenience: a failure just starts with no saved chain.
       }
@@ -675,16 +686,31 @@ export function ProxiesPage() {
   let last = "";
   const load = async () => {
     try {
+      const started = performance.now();
       const [raw, settings] = await Promise.all([
         Native.proxyView(),
         Native.mihomoConfigs(),
       ]);
+      const fetched = performance.now();
       mode.set(settings.mode);
       // A poll that found the same list changes nothing: rewriting it would rebuild
       // every row and lose what a press had scrolled to.
       if (raw !== last) {
         last = raw;
-        view.set(JSON.parse(raw) as ProxyView);
+        const parsed = JSON.parse(raw) as ProxyView;
+        const parseEnd = performance.now();
+        view.set(parsed);
+        if (!firstFrameLogged) {
+          firstFrameLogged = true;
+          const records = Object.keys(parsed.records).length;
+          requestAnimationFrame((frameTime) =>
+            console.info(
+              `[perf] proxies first frame: ${records} records, ${raw.length} bytes, ` +
+                `fetch ${(fetched - started).toFixed(1)} ms, parse ${(parseEnd - fetched).toFixed(1)} ms, ` +
+                `${(frameTime - openedAt).toFixed(1)} ms after mount`,
+            ),
+          );
+        }
       }
       failure.set("");
     } catch (error) {
@@ -789,7 +815,7 @@ export function ProxiesPage() {
     return groups.find((group) => group.name === chosen)?.name ?? groups[0]?.name ?? "";
   };
 
-  const resolvedChain = () => rebindChain(view(), chainItems());
+  const resolvedChain = computed(() => rebindChain(view(), chainItems()));
 
   const chainRows = (): MemberRow[] => {
     const drawn = view();
@@ -993,7 +1019,7 @@ export function ProxiesPage() {
     }
   };
 
-  const listItems = (): ListItem[] => {
+  const listItems = computed<ListItem[]>(() => {
     const drawn = view();
     if (!drawn || mode() === "direct") return [];
     const needle = query().trim().toLowerCase();
@@ -1045,10 +1071,11 @@ export function ProxiesPage() {
       if (!group.hidden || showHidden()) appendGroup(group);
     }
     return items;
-  };
+  });
 
-  const headerIndices = () =>
-    listItems().flatMap((item, index) => (item.kind === "header" ? [index] : []));
+  const headerIndices = computed(() =>
+    listItems().flatMap((item, index) => (item.kind === "header" ? [index] : [])),
+  );
 
   const providerShown = () => {
     const drawn = view();

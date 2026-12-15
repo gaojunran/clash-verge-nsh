@@ -5,11 +5,11 @@
 //! The numbers that change on their own are not here but in `streams`: a page
 //! that asked for them would show what the request found, not what is happening.
 
-use super::{ApiConfigs, ApiVersion, ProxyProviderInfo};
+use super::{ApiConfigs, ApiVersion, ProxyProviderInfo, RuleProviderInfo};
 use crate::{
     mihomo::{
         self,
-        models::{ProxyDelay, ProxyProviders, VehicleType},
+        models::{ProxyDelay, ProxyProviders, RuleProviders, VehicleType},
     },
     store,
 };
@@ -70,8 +70,8 @@ pub(super) async fn load_view() -> Result<clash_verge_proxy_view::ProxyViewV1, S
     let rendered = runtime.latest_arc();
     super::view::load(
         rendered.config.as_ref(),
-        client.get_proxies(),
-        client.get_proxy_providers(),
+        client.get_json::<super::view::ViewProxies>("/proxies"),
+        client.get_json::<super::view::ViewProviders>("/providers/proxies"),
     )
     .await
     .map_err(|error| error.to_string())
@@ -89,6 +89,13 @@ pub async fn proxy_providers() -> Result<Vec<ProxyProviderInfo>, String> {
     Ok(provider_infos(providers))
 }
 
+/// The core's provider timestamp as the shell receives it: the RFC 3339 text
+/// it sent, or an empty string when it had none. Shared by proxy and rule
+/// providers so both dialogs format the same value the same way.
+fn provider_updated_at(updated_at: Option<String>) -> String {
+    updated_at.unwrap_or_default()
+}
+
 fn provider_infos(providers: ProxyProviders) -> Vec<ProxyProviderInfo> {
     let mut infos: Vec<ProxyProviderInfo> = providers
         .providers
@@ -98,7 +105,7 @@ fn provider_infos(providers: ProxyProviders) -> Vec<ProxyProviderInfo> {
             name: provider.name,
             provider_type: provider.provider_type.as_str().to_owned(),
             vehicle_type: provider.vehicle_type.as_str().to_owned(),
-            updated_at: provider.updated_at.unwrap_or_default(),
+            updated_at: provider_updated_at(provider.updated_at),
             proxy_count: provider.proxies.len() as u32,
         })
         .collect();
@@ -127,15 +134,33 @@ pub async fn rules() -> Result<String, String> {
         .map_err(|error| format!("the rule list does not serialize: {error}"))
 }
 
-/// `GET /providers/rules`: the rule providers the core holds, as mihomo's own
-/// JSON (`models::RuleProviders`), for the rules page's provider dialog.
-pub async fn rule_providers() -> Result<String, String> {
+/// `GET /providers/rules`: the rule provider list for the rules page's dialog,
+/// sorted by name, with the same fields and timestamp handling as
+/// [`proxy_providers`].
+pub async fn rule_providers() -> Result<Vec<RuleProviderInfo>, String> {
     let providers = core()?
         .get_rule_providers()
         .await
         .map_err(|error| error.to_string())?;
-    serde_json::to_string(&providers)
-        .map_err(|error| format!("the rule providers do not serialize: {error}"))
+    Ok(rule_provider_infos(providers))
+}
+
+fn rule_provider_infos(providers: RuleProviders) -> Vec<RuleProviderInfo> {
+    let mut infos: Vec<RuleProviderInfo> = providers
+        .providers
+        .into_values()
+        .map(|provider| RuleProviderInfo {
+            name: provider.name,
+            provider_type: provider.provider_type.as_str().to_owned(),
+            vehicle_type: provider.vehicle_type.as_str().to_owned(),
+            updated_at: provider_updated_at(Some(provider.updated_at)),
+            rule_count: provider.rule_count,
+            behavior: provider.behavior.as_str().to_owned(),
+            format: provider.format.as_str().to_owned(),
+        })
+        .collect();
+    infos.sort_by(|left, right| left.name.cmp(&right.name));
+    infos
 }
 
 /// `PUT /providers/rules/{name}`: re-fetches one rule provider; the next
@@ -243,8 +268,8 @@ pub async fn close_all_connections() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{patch_config, provider_infos};
-    use crate::mihomo::models::ProxyProviders;
+    use super::{patch_config, provider_infos, rule_provider_infos};
+    use crate::mihomo::models::{ProxyProviders, RuleProviders};
 
     /// The providers the dialog lists come from a real core's `/providers/proxies`
     /// snapshot: the File provider keeps its name, type, vehicle, timestamp and
@@ -262,6 +287,30 @@ mod tests {
         assert_eq!(file.vehicle_type, "File");
         assert_eq!(file.proxy_count, 1);
         assert_eq!(file.updated_at, "2026-12-14T17:56:23.406688635+08:00");
+    }
+
+    /// Rule providers come back in the same struct shape as proxy providers and
+    /// share the timestamp field: names, kind, vehicle, count, behavior, format
+    /// and timestamp all survive, sorted by name.
+    #[test]
+    fn rule_providers_parse_from_the_core_snapshot_sorted_by_name() {
+        let providers: RuleProviders =
+            serde_json::from_str(include_str!("../../tests/fixtures/rule-providers.json"))
+                .expect("a real core's rule provider list");
+        let infos = rule_provider_infos(providers);
+        let names: Vec<&str> = infos.iter().map(|provider| provider.name.as_str()).collect();
+        assert_eq!(names, ["fixture-domain", "fixture-http"], "{infos:?}");
+        let domain = &infos[0];
+        assert_eq!(domain.provider_type, "Rule");
+        assert_eq!(domain.vehicle_type, "File");
+        assert_eq!(domain.rule_count, 2);
+        assert_eq!(domain.behavior, "Domain");
+        assert_eq!(domain.format, "YamlRule");
+        assert!(domain.updated_at.contains('T'), "{}", domain.updated_at);
+        let http = &infos[1];
+        assert_eq!(http.vehicle_type, "HTTP");
+        assert_eq!(http.behavior, "Classical");
+        assert_eq!(http.format, "TextRule");
     }
 
     /// A patch that is not JSON never reaches the core: the page's own mistake is

@@ -8,7 +8,7 @@ import type { OpenOptions } from "nsh/test";
 import type { MenuItem } from "nsh/desktop";
 import { decodeSubscriptionLink } from "./src/deep-link";
 import { buildTrayMenu, createTrayModel, type TrayEnvironment } from "./src/tray";
-import { formatProviderTime } from "./src/proxy-chain";
+import { formatProviderTime } from "./src/provider";
 
 /** One group with two nodes, the shape `ProxyViewV1` serializes to. */
 const VIEW = {
@@ -107,6 +107,8 @@ function modules(overrides: Record<string, unknown>): OpenOptions["modules"] {
         lastFetchTs: 1797240000000,
       }),
       "Native.checkUpdate": async () => null,
+      "Native.proxyChain": [],
+      "Native.replayProxyChain": async () => {},
       ...overrides,
     },
   };
@@ -1741,29 +1743,26 @@ test("the rules page opens rule providers and updates one", async () => {
   let updatedAt = "2026-12-15T04:00:00Z";
   let ruleCount = 2;
   const updated: string[] = [];
-  const providerPayload = () =>
-    JSON.stringify({
-      providers: {
-        "fixture-http": {
-          behavior: "Classical",
-          format: "TextRule",
-          name: "fixture-http",
-          ruleCount: 2,
-          type: "Rule",
-          vehicleType: "HTTP",
-          updatedAt,
-        },
-        "fixture-domain": {
-          behavior: "Domain",
-          format: "YamlRule",
-          name: "fixture-domain",
-          ruleCount,
-          type: "Rule",
-          vehicleType: "File",
-          updatedAt,
-        },
-      },
-    });
+  const providerPayload = () => [
+    {
+      name: "fixture-domain",
+      type: "Rule",
+      vehicleType: "File",
+      updatedAt,
+      ruleCount,
+      behavior: "Domain",
+      format: "YamlRule",
+    },
+    {
+      name: "fixture-http",
+      type: "Rule",
+      vehicleType: "HTTP",
+      updatedAt,
+      ruleCount: 2,
+      behavior: "Classical",
+      format: "TextRule",
+    },
+  ];
   const app = await open("./App.tsx", {
     ...DESKTOP,
     modules: modules({
@@ -2880,13 +2879,13 @@ test("deep link parsing matches upstream subscription link decoding", () => {
 });
 
 test("a deep link prefills the import dialog and imports after confirmation", async () => {
-  const imported: string[] = [];
+  const imported: [string, string | undefined][] = [];
   const app = await open("./App.tsx", {
     ...DESKTOP,
     urlScheme: "clash://install-config?url=http%3A%2F%2F127.0.0.1%3A9000%2Fsub.yaml&name=Work%20VPN",
     modules: modules({
-      "Native.importProfile": async (url: string) => {
-        imported.push(url);
+      "Native.importProfile": async (url: string, name?: string) => {
+        imported.push([url, name]);
         return {
           current: "Rimported",
           items: [],
@@ -2900,7 +2899,7 @@ test("a deep link prefills the import dialog and imports after confirmation", as
   expect(app.value("id:deep-link-import-url")).toBe("http://127.0.0.1:9000/sub.yaml");
   await app.press("id:deep-link-import-submit");
   await app.waitUntil(() => imported.length === 1);
-  expect(imported).toEqual(["http://127.0.0.1:9000/sub.yaml"]);
+  expect(imported).toEqual([["http://127.0.0.1:9000/sub.yaml", "Work VPN"]]);
   expect(app.shows("id:deep-link-import-dialog")).toBe(false);
 });
 
@@ -3140,4 +3139,31 @@ test("chain mode adds nodes in order, connects them through dialer-proxy, and cl
   await app.press("id:proxies-chain-clear");
   await app.waitUntil(() => !app.shows("id:chain-item-node-a"));
   expect(applied[2]).toEqual([]);
+});
+
+test("a persisted proxy chain reopens connected after a restart", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    storage: {
+      "proxy-chain-mode-enabled": "true",
+      "proxy-chain-items": JSON.stringify([
+        { name: "node-a", recordId: "r-a", type: "Http", delay: 42, provider: "", proxyName: "node-a" },
+        { name: "node-b", recordId: "r-b", type: "Socks5", delay: -1, provider: "", proxyName: "node-b" },
+      ]),
+      "proxy-chain-group": "Select",
+    },
+    modules: modules({
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () => JSON.stringify(VIEW),
+      "Native.proxyChain": ["node-a", "node-b"],
+      "Native.updateProxyChain": async () => {},
+    }),
+  });
+
+  await app.press("id:route-proxies");
+  await app.waitFor("id:proxies-chain-panel");
+  await app.waitFor("id:chain-item-node-a");
+  await app.waitFor("id:chain-item-node-b");
+  await app.waitFor("text:Disconnect");
 });

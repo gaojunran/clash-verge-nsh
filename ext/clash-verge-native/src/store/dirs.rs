@@ -62,6 +62,12 @@ impl Paths {
         self.home.join("profiles.yaml")
     }
 
+    /// `<home>/runtime.yaml`: state the runtime layer keeps across restarts,
+    /// such as the active proxy chain.
+    pub fn runtime_state(&self) -> PathBuf {
+        self.home.join("runtime.yaml")
+    }
+
     /// `<home>/verge-mihomo.sock`: where the core serves its API
     /// (`external-controller-unix`), and what the client connects to in P2-D.
     pub fn core_ipc(&self) -> PathBuf {

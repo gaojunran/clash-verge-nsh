@@ -36,7 +36,7 @@ export function DeepLinkImportDialog() {
     busy.set(true);
     error.set(null);
     try {
-      await Native.importProfile(target);
+      await Native.importProfile(target, deepLinkImport()?.name ?? undefined);
       deepLinkImport.set(null);
       url.set("");
       bumpProfileSummary();

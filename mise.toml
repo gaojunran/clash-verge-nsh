@@ -36,6 +36,10 @@ scripts/screenshot.sh --no-build --out .tmp/shots/settings.png --click '@9'
 scripts/screenshot.sh --no-build --out .tmp/shots/profiles.png --click '@4'
 """
 
+[tasks."big-profile"]
+description = "Generate a 3000-node profile under .tmp/ for performance checks"
+run = "node scripts/big-profile.mjs"
+
 [tasks."screenshot:native"]
 description = "Render the app in nsh's GTK host and save .tmp/shots/clash-verge-native.png (docs/linux-screenshots.md)"
 run = "scripts/native-shot.sh"
@@ -55,6 +59,10 @@ run = "scripts/package.sh"
 [tasks.locales]
 description = "Regenerate locales/ from the upstream Tauri app's src/locales JSON"
 run = "node scripts/locales.mjs"
+
+[tasks."locales:check"]
+description = "Check locales/: 15 languages per key, no bare keys, matching placeholders, every used key defined"
+run = "node scripts/check-locales.mjs"
 
 [tasks."upstream:bump"]
 description = "Move the upstream crate rev to upstream/dev's HEAD and re-resolve"

@@ -8,15 +8,6 @@ export const CHAIN_ITEMS_KEY = "proxy-chain-items";
 export const CHAIN_GROUP_KEY = "proxy-chain-group";
 export const CHAIN_EXIT_KEY = "proxy-chain-exit-node";
 
-/** One provider as the dialog lists it (`Native.proxyProviders()`). */
-export interface ProxyProviderSummary {
-  name: string;
-  type: string;
-  vehicleType: string;
-  updatedAt?: string | null;
-  proxyCount: number;
-}
-
 /** One node in the chain: entry first, exit last. */
 export interface ProxyChainItem {
   name: string;
@@ -88,15 +79,4 @@ export function rebindChain(view: ProxyView | null, items: ProxyChainItem[]): Re
       resolved: true,
     };
   });
-}
-
-/** Upstream's `dayjs(updatedAt)` shown as local `YYYY-MM-DD HH:mm:ss`. */
-export function formatProviderTime(value: string | null | undefined): string {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime()) || date.getUTCFullYear() <= 1) return "-";
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }

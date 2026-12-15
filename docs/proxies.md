@@ -26,6 +26,19 @@
   作为图片地址，为原始 `<svg` 文本时转成 `data:image/svg+xml;charset=utf-8,<encodeURIComponent>`
   图片，渲染为 32×32、右距 12、圆角 6。没有图标或值为其他字符串时不渲染。
 
+## 链式代理与 provider 对话框
+
+- 页头「链式代理」进入链式模式（`Native.proxyChain()` 恢复已连接状态；Storage 保存 `proxy-chain-*`
+  的节点/组选择）。点「连接」调 `Native.updateProxyChain(names)`：Rust 把 `dialer-proxy` 链写进
+  `clash-verge.yaml`，同一次事务把链写入 `<home>/runtime.yaml` 的 `proxy_chain`，并热加载运行中的内核；
+  「断开」/清空/关闭链式模式调 `updateProxyChain([])` 同时清掉两边。
+- 重启后 `App.tsx` 根部 effect 调 `Native.replayProxyChain()`：读 `runtime.yaml`，即使
+  `clash-verge.yaml` 里链丢失也重新写入 `dialer-proxy`；没有链时是空操作。代理页打开时用
+  `Native.proxyChain()` 与 Storage 中链项比对，恢复「已连接（断开按钮）」状态。
+- 代理 provider 对话框和规则 provider 对话框共用 `app/src/provider.ts` 的 `formatProviderTime()`；
+  `Native.proxyProviders()` 与 `Native.ruleProviders()` 都返回排序后的结构体数组
+  （`ProxyProviderInfo` / `RuleProviderInfo`），不再让 TSX 解析 `models::RuleProviders` 的原始 JSON。
+
 ## i18n
 
 新增文案在 `locales/shell.yml` 的 `shell.proxies.{search,sort,showHidden,testAll,noMatch}`

@@ -12,7 +12,7 @@ import retry from "../../assets/icons/ui/retry.svg";
 import { Chip } from "./Chip";
 import { Icon } from "./Icon";
 import { TypeBadge } from "./TypeBadge";
-import { formatProviderTime, type ProxyProviderSummary } from "../proxy-chain";
+import { formatProviderTime, type ProxyProviderSummary } from "../provider";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

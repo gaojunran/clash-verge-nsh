@@ -908,6 +908,25 @@ impl Mihomo {
     }
 
     /// 获取所有代理信息
+    /// Fetches a plain JSON GET response into `T`. The view API uses it to read
+    /// only the fields its pages draw instead of the full plugin models.
+    pub(crate) async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T> {
+        let response = self
+            .load_ctx()
+            .build_request(Method::GET, path)?
+            .send()
+            .await?;
+        let status = response.status();
+        if !status.is_success() {
+            let err_msg = response.json::<ErrorResponse>().await.map_or_else(
+                |error| format!("GET {path} failed with {status}: {error}"),
+                |err_res| err_res.message,
+            );
+            ret_failed_resp!("{}", err_msg);
+        }
+        Ok(response.json::<T>().await?)
+    }
+
     pub async fn get_proxies(&self) -> Result<Proxies> {
         let response = self
             .load_ctx()

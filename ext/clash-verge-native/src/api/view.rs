@@ -14,27 +14,137 @@
 //! `use` scopes come from. It is empty until the app renders a profile, and the
 //! view then falls back to the core's own order (`order_source: "fallback"`).
 
-use std::{collections::BTreeMap, future::Future};
+use std::{
+    collections::{BTreeMap, HashMap},
+    future::Future,
+};
 
 use clash_verge_proxy_view::{
     DelayHistory, GroupScope, ProviderSnapshot, ProxyCapabilities, ProxyProviderVehicleType,
     ProxySnapshot, ProxySubscriptionInfo, ProxyViewInput, ProxyViewV1,
 };
+use serde::Deserialize;
 use serde_yaml_ng::Mapping;
 use tristr::alias::String as ViewString;
 
 use crate::mihomo::{
     Result,
-    models::{Proxies, Proxy, ProxyProvider, ProxyProviders, ProxyType, VehicleType},
+    models::{DelayHistory as ModelDelayHistory, ProxyType, VehicleType},
 };
+
+/// The `/proxies` response, parsed with only the fields the view reads: the
+/// plugin's full `Proxy` carries a flattened `HashMap<String, Value>` that makes
+/// serde buffer every proxy's whole object, which dominates a multi-thousand-node
+/// profile's load time. Unknown fields are ignored directly by serde here.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct ViewProxies {
+    proxies: HashMap<String, ViewProxy>,
+}
+
+/// The `/providers/proxies` response with the same lean proxy shape.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct ViewProviders {
+    providers: HashMap<String, ViewProvider>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct ViewProxy {
+    name: String,
+    #[serde(rename = "type")]
+    proxy_type: ProxyType,
+    all: Option<Vec<String>>,
+    fixed: Option<String>,
+    hidden: Option<bool>,
+    icon: Option<String>,
+    now: Option<String>,
+    test_url: Option<String>,
+    id: Option<String>,
+    history: Vec<ModelDelayHistory>,
+    udp: bool,
+    xudp: bool,
+    tfo: bool,
+    mptcp: bool,
+    smux: bool,
+}
+
+/// A provider is parsed by hand so a `Compatible` pseudo-provider's proxy list
+/// (mihomo repeats every group's nodes there) is skipped with `IgnoredAny`
+/// instead of building thousands of proxy structs the view then discards.
+#[derive(Debug, Default)]
+struct ViewProvider {
+    vehicle_type: VehicleType,
+    proxies: Vec<ViewProxy>,
+    updated_at: Option<String>,
+    subscription_info: Option<ViewSubscriptionInfo>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+struct ViewSubscriptionInfo {
+    upload: i64,
+    download: i64,
+    total: i64,
+    expire: i64,
+}
+
+impl<'de> Deserialize<'de> for ViewProvider {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct ProviderVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for ProviderVisitor {
+            type Value = ViewProvider;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a proxy provider object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                let mut provider = ViewProvider::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "vehicleType" => {
+                            provider.vehicle_type = map.next_value()?;
+                        }
+                        "proxies" => {
+                            if matches!(provider.vehicle_type, VehicleType::Compatible) {
+                                let _: serde::de::IgnoredAny = map.next_value()?;
+                            } else {
+                                provider.proxies = map.next_value()?;
+                            }
+                        }
+                        "updatedAt" => provider.updated_at = map.next_value()?,
+                        "subscriptionInfo" => {
+                            provider.subscription_info = map.next_value()?;
+                        }
+                        _ => {
+                            let _: serde::de::IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+                Ok(provider)
+            }
+        }
+
+        deserializer.deserialize_map(ProviderVisitor)
+    }
+}
 
 /// [`load_proxy_view`] of upstream: both requests run together, and a
 /// `providers` failure still yields a view (the page then says the list is
 /// incomplete instead of showing nothing).
 pub async fn load(
     rendered: Option<&Mapping>,
-    proxies: impl Future<Output = Result<Proxies>>,
-    providers: impl Future<Output = Result<ProxyProviders>>,
+    proxies: impl Future<Output = Result<ViewProxies>>,
+    providers: impl Future<Output = Result<ViewProviders>>,
 ) -> Result<ProxyViewV1> {
     let (runtime_group_order, group_scopes) = runtime_groups(rendered);
     let (proxies, providers) = tokio::join!(proxies, providers);
@@ -61,7 +171,7 @@ pub async fn load(
     .into_view())
 }
 
-fn proxy_snapshot(proxy: Proxy) -> ProxySnapshot {
+fn proxy_snapshot(proxy: ViewProxy) -> ProxySnapshot {
     ProxySnapshot {
         name: proxy.name.into(),
         proxy_type: match proxy.proxy_type {
@@ -97,7 +207,7 @@ fn proxy_snapshot(proxy: Proxy) -> ProxySnapshot {
 
 /// A provider the view has no kind for drops out rather than lying: mihomo
 /// gained `Compatible` after the view last listed kinds.
-fn provider_snapshot(provider: ProxyProvider) -> Option<ProviderSnapshot> {
+fn provider_snapshot(provider: ViewProvider) -> Option<ProviderSnapshot> {
     let vehicle_type = match provider.vehicle_type {
         VehicleType::HTTP => ProxyProviderVehicleType::Http,
         VehicleType::File => ProxyProviderVehicleType::File,
@@ -188,11 +298,11 @@ fn runtime_groups(config: Option<&Mapping>) -> (Vec<ViewString>, BTreeMap<ViewSt
 
 #[cfg(test)]
 mod tests {
-    use super::load;
-    use crate::mihomo::{Error, models::Proxies};
+    use super::{ViewProxies, ViewProviders, load};
+    use crate::mihomo::Error;
     use std::future::ready;
 
-    fn proxies() -> Proxies {
+    fn proxies() -> ViewProxies {
         serde_json::from_str(
             r#"{"proxies":{
                 "GLOBAL":{"type":"Selector","all":["Select"]},
@@ -204,7 +314,7 @@ mod tests {
         .expect("the core's own shape")
     }
 
-    fn providers() -> crate::mihomo::models::ProxyProviders {
+    fn providers() -> ViewProviders {
         serde_json::from_str(
             r#"{"providers":{"a":{"vehicleType":"HTTP","proxies":[{"name":"shared","type":"Direct"}]}}}"#,
         )
@@ -252,6 +362,25 @@ mod tests {
             clash_verge_proxy_view::ProxyViewOrderSource::Fallback
         );
         assert_eq!(fallback.groups.len(), 2, "a group is never dropped");
+    }
+
+    /// The provider parser skips a `Compatible` pseudo-provider's proxy list
+    /// (mihomo repeats every group's nodes there) but keeps a real provider's.
+    #[test]
+    fn compatible_provider_proxies_are_skipped_and_real_providers_are_kept() {
+        let providers: ViewProviders = serde_json::from_str(
+            r#"{"providers":{
+                "Select":{"name":"Select","type":"Proxy","vehicleType":"Compatible","proxies":[{"name":"a","type":"Direct"}]},
+                "real":{"name":"real","type":"Proxy","vehicleType":"File","proxies":[{"name":"shared","type":"Direct"}],"updatedAt":"2026-12-15T00:00:00Z"}
+            }}"#,
+        )
+        .expect("a providers response");
+        assert_eq!(providers.providers["Select"].proxies.len(), 0);
+        assert_eq!(providers.providers["real"].proxies.len(), 1);
+        assert_eq!(
+            providers.providers["real"].updated_at.as_deref(),
+            Some("2026-12-15T00:00:00Z")
+        );
     }
 
     /// A providers request that failed is a view that says so, not an error:

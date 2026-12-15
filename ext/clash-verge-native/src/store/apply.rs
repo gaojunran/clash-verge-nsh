@@ -255,18 +255,64 @@ where
     if store.runtime_snapshot().config.is_none() {
         crate::render::render_current(store).await?;
     }
+    let mut snapshots = Vec::new();
+    capture(&mut snapshots, store.paths().runtime_state())?;
+    capture(&mut snapshots, &store.paths().runtime_config)?;
+
     let mut runtime = store.runtime_snapshot();
     let config = runtime
         .config
         .as_mut()
         .ok_or_else(|| "the profile has not been rendered yet".to_owned())?;
     super::chain::apply(config, &chain, true)?;
-    crate::render::write::write(store.paths(), config)?;
+    let saved = crate::render::write::write(store.paths(), config).and_then(|_| {
+        super::save_runtime_state(
+            store.paths(),
+            &super::RuntimeState {
+                proxy_chain: chain.clone(),
+            },
+        )
+    });
+    if let Err(error) = saved {
+        restore_all(&snapshots);
+        return Err(error);
+    }
     runtime.proxy_chain = chain;
     store.replace_runtime(runtime);
     apply().await.map_err(|error| {
         format!("the configuration was saved, but the core did not apply it: {error}")
     })
+}
+
+/// Replays the persisted proxy chain into `clash-verge.yaml` at startup, so the
+/// `dialer-proxy` links survive an app restart even if the rendered config was
+/// replaced in between. With no chain this is a no-op.
+pub async fn replay_proxy_chain(store: &Config) -> Result<(), String> {
+    let _write = super::lock_write().await;
+    let chain = super::read_runtime_state(store.paths()).proxy_chain;
+    let mut runtime = store.runtime_snapshot();
+    runtime.proxy_chain = chain.clone();
+    if chain.is_empty() {
+        store.replace_runtime(runtime);
+        return Ok(());
+    }
+
+    let mut config = match runtime.config.clone() {
+        Some(config) => config,
+        None => match io::read_mapping(&store.paths().runtime_config) {
+            Ok(config) => config,
+            Err(_) => {
+                store.replace_runtime(runtime);
+                crate::render::render_current(store).await?;
+                return Ok(());
+            }
+        },
+    };
+    super::chain::apply(&mut config, &chain, false)?;
+    crate::render::write::write(store.paths(), &mut config)?;
+    runtime.config = Some(config);
+    store.replace_runtime(runtime);
+    Ok(())
 }
 
 /// The production entry point: a patch saved by the settings page is rendered
@@ -465,7 +511,9 @@ mod tests {
 
     use serde_yaml_ng::{Mapping, Value};
 
-    use super::{CoreEffect, commit_clash, commit_verge_tun, update_proxy_chain_with};
+    use super::{
+        CoreEffect, commit_clash, commit_verge_tun, replay_proxy_chain, update_proxy_chain_with,
+    };
     use crate::store::{Config, Paths, clash::IClashTemp, ensure_defaults, verge::IVerge};
 
     const SUBSCRIPTION: &str = r#"
@@ -1241,5 +1289,70 @@ rules:
         assert_eq!(dialer(&config, "two"), None);
         assert_eq!(dialer(&config, "three"), None);
         assert!(store.runtime_snapshot().proxy_chain.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_proxy_chain_survives_a_restart_and_replays_into_the_runtime_config() {
+        let (_tmp, paths) = home();
+        std::fs::write(
+            paths.profiles.join("sub.yaml"),
+            "proxies:\n  - {name: one, type: http, server: 127.0.0.1, port: 18080}\n  \
+             - {name: two, type: http, server: 127.0.0.1, port: 18080}\n  \
+             - {name: three, type: http, server: 127.0.0.1, port: 18080}\nrules:\n  - MATCH,DIRECT\n",
+        )
+        .expect("a subscription with three nodes");
+        let store = Config::at(paths.clone());
+        update_proxy_chain_with(
+            &store,
+            vec!["one".into(), "two".into(), "three".into()],
+            || async { Ok(()) },
+        )
+        .await
+        .expect("the chain is applied");
+
+        let state = std::fs::read_to_string(paths.runtime_state()).expect("runtime.yaml");
+        assert!(state.contains("one"), "the chain is on disk: {state}");
+        assert!(state.contains("three"), "the chain is on disk: {state}");
+
+        let dialer = |config: &Mapping, name: &str| {
+            config
+                .get("proxies")
+                .and_then(Value::as_sequence)
+                .and_then(|proxies| {
+                    proxies.iter().find_map(|proxy| {
+                        let map = proxy.as_mapping()?;
+                        (map.get("name").and_then(Value::as_str) == Some(name))
+                            .then(|| {
+                                map.get("dialer-proxy")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                            })
+                            .flatten()
+                    })
+                })
+        };
+
+        // A new store (the next app launch) loads the chain from runtime.yaml.
+        let restarted = Config::at(paths.clone());
+        assert_eq!(
+            restarted.runtime_snapshot().proxy_chain,
+            vec!["one".to_owned(), "two".to_owned(), "three".to_owned()]
+        );
+        // Even when the rendered config lost its links, startup replay puts them back.
+        std::fs::remove_file(&paths.runtime_config).expect("the rendered config is gone");
+        replay_proxy_chain(&restarted)
+            .await
+            .expect("the chain replays");
+        let config = rendered(&paths);
+        assert_eq!(dialer(&config, "two").as_deref(), Some("one"));
+        assert_eq!(dialer(&config, "three").as_deref(), Some("two"));
+
+        // Clearing the chain clears runtime.yaml too, so the next launch stays clear.
+        update_proxy_chain_with(&restarted, vec![], || async { Ok(()) })
+            .await
+            .expect("clearing the chain");
+        let cleared = Config::at(paths.clone());
+        assert!(cleared.runtime_snapshot().proxy_chain.is_empty());
+        assert_eq!(dialer(&rendered(&paths), "two"), None);
     }
 }

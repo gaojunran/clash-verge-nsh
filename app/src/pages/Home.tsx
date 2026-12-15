@@ -50,6 +50,7 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
   const cardsBusy = signal(false);
   const cardsError = signal("");
 
+  let lastRaw = "";
   const load = async () => {
     // profiles.yaml can change on the profiles page while this page is mounted.
     profiles.set(Native.profileSummary());
@@ -61,7 +62,10 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
       ]);
       version.set(reported);
       configs.set(settings);
-      view.set(JSON.parse(raw) as ProxyView);
+      if (raw !== lastRaw) {
+        lastRaw = raw;
+        view.set(JSON.parse(raw) as ProxyView);
+      }
       status.set(Native.coreStatus());
       failure.set("");
     } catch (error) {

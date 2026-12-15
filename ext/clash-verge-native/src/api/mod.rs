@@ -171,6 +171,29 @@ pub struct ProxyProviderInfo {
     pub proxy_count: u32,
 }
 
+/// One entry of the rules page's provider dialog: what `/providers/rules`
+/// answers about a rule provider, without its rule list. Mirrors
+/// [`ProxyProviderInfo`] with the rule provider's own count and kind.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, JsObject)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleProviderInfo {
+    pub name: String,
+    /// `"Rule"`.
+    #[serde(rename = "type")]
+    #[prop(rename = "type")]
+    pub provider_type: String,
+    /// `"HTTP"`, `"File"` or `"Inline"`.
+    pub vehicle_type: String,
+    /// The core's RFC 3339 timestamp, empty when it has none.
+    pub updated_at: String,
+    /// How many rules the provider holds.
+    pub rule_count: u32,
+    /// `Domain`, `IPCIDR` or `Classical`.
+    pub behavior: String,
+    /// `YamlRule`, `TextRule` or `MrsRule`.
+    pub format: String,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod endpoints;
 #[cfg(not(target_arch = "wasm32"))]

@@ -31,7 +31,7 @@
 | `clash_config` | `IClashTemp`（`Mapping` 包装） | `<home>/config.yaml` |
 | `verge_config` | `IVerge` | `<home>/verge.yaml` |
 | `profiles_config` | `IProfiles`（上游 crate） | `<home>/profiles.yaml` |
-| `runtime_config` | `IRuntime` | 不落盘（内存） |
+| `runtime_config` | `IRuntime` | 渲染结果在内存；跨重启的 `proxy_chain` 写入 `<home>/runtime.yaml` |
 
 `CONFIG_WRITE_LOCK`（`tokio::sync::Mutex<()>`）串行化跨层事务。`patch_verge()` 的流程照上游
 `feat/executor.rs`：拿写锁 → `DraftTransaction::begin(vec![&verge, &runtime])` → 在 draft 上
@@ -66,7 +66,11 @@ P6 已补齐此前省略的 3 个字段 `webdav_url` / `webdav_username` / `webd
 `tray_icon`、`enable_tray_speed`）：一份别的平台写下的 `verge.yaml` 也能读全。一次保存仍会丢掉这份
 类型里没有的未知字段。
 
-`store/mod.rs` 的 `IRuntime` 少了上游的 `dns_override` 字段（P2-B 传 `None`）。
+`store/mod.rs` 的 `IRuntime` 少了上游的 `dns_override` 字段（P2-B 传 `None`）。P7 起 `IRuntime`
+的 `proxy_chain` 持久化到 `<home>/runtime.yaml`（`# Runtime Config for Clash Verge` 首行 + `proxy_chain:`
+列表）：`Config::at` / `reload` 读回它，`updateProxyChain` 保存它，启动时 `replayProxyChain()`
+把 `dialer-proxy` 链重新写进 `clash-verge.yaml`。上游不在 `profiles.yaml`/`verge.yaml` 保存链，
+因此这层是本项目自己的运行时状态文件，不改变任何上游格式文件。
 
 ## 首次启动
 
