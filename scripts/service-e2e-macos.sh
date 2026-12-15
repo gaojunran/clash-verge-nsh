@@ -109,10 +109,10 @@ section "install LaunchDaemon"
 sudo "$SERVICE_BIN" install --core "$CORE_SOURCE" --sha256 "$CORE_SHA" --gid "$(id -g)"
 [[ -f $PLIST ]] || fail "plist missing at $PLIST"
 sudo test -x "$STATE/bin/clash-verge-nsh-service" || fail "service binary missing in $STATE"
-[[ -f "$STATE/cores/verge-mihomo" ]] || fail "approved core missing in $STATE"
-[[ -f "$STATE/install.json" ]] || fail "install manifest missing"
-[[ -S $SOCKET ]] || fail "service socket missing at $SOCKET"
-launchctl print "system/$LABEL" > "$WORK/launchctl-print.txt"
+sudo test -f "$STATE/cores/verge-mihomo" || fail "approved core missing in $STATE"
+sudo test -f "$STATE/install.json" || fail "install manifest missing"
+sudo test -S "$SOCKET" || fail "service socket missing at $SOCKET"
+sudo launchctl print "system/$LABEL" > "$WORK/launchctl-print.txt"
 grep -q "state = running" "$WORK/launchctl-print.txt" || {
   cat "$WORK/launchctl-print.txt"
   fail "launchd job is not running"
@@ -151,12 +151,12 @@ section "uninstall LaunchDaemon"
 sudo "$SERVICE_BIN" uninstall
 
 section "verify no residue"
-if launchctl print "system/$LABEL" >/dev/null 2>&1; then
+if sudo launchctl print "system/$LABEL" >/dev/null 2>&1; then
   fail "launchd job $LABEL is still loaded"
 fi
 [[ ! -e $PLIST ]] || fail "plist still exists"
-[[ ! -e $STATE ]] || fail "state directory still exists"
-[[ ! -e $RUNTIME ]] || fail "runtime directory still exists"
+sudo test ! -e "$STATE" || fail "state directory still exists"
+sudo test ! -e "$RUNTIME" || fail "runtime directory still exists"
 if pgrep -f "$STATE/bin/clash-verge-nsh-service" >/dev/null 2>&1; then
   fail "service process is still running"
 fi

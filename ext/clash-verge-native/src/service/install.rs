@@ -534,7 +534,8 @@ fn wait_for_service_ready(paths: &ServicePaths) -> Result<(), String> {
             &paths.socket_path,
             ClientConfig {
                 default_timeout: Duration::from_millis(500),
-                max_retries: 0,
+                // kode-bridge loops `0..max_retries`; 0 would never connect.
+                max_retries: 1,
                 enable_pooling: false,
                 ..Default::default()
             },
