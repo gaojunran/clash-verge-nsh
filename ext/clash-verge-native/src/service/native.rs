@@ -668,6 +668,9 @@ fn elevation_failure(
 
 /// Reads the install view for the settings page and the `serviceStatus()` call.
 pub async fn service_status_at(paths: ServicePaths) -> ServiceStatus {
+    #[cfg(windows)]
+    let unit_installed = super::windows::is_service_registered();
+    #[cfg(not(windows))]
     let unit_installed = paths.unit_path.exists();
     let socket_exists = if cfg!(windows) {
         true

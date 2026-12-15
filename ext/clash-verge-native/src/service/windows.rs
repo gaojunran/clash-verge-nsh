@@ -44,7 +44,13 @@ use windows_sys::Win32::{
         FILE_SHARE_WRITE, FILE_TYPE_DISK, GetFileInformationByHandle, GetFileType, OPEN_EXISTING,
         READ_CONTROL, WRITE_DAC, WRITE_OWNER,
     },
-    System::Threading::{GetCurrentProcess, OpenProcessToken},
+    System::{
+        Services::{
+            CloseServiceHandle, OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT,
+            SERVICE_QUERY_STATUS,
+        },
+        Threading::{GetCurrentProcess, OpenProcessToken},
+    },
 };
 
 use clash_verge_service_ipc::OWNER_TOKEN_FILE_NAME;
@@ -158,6 +164,26 @@ fn local_wide_to_string(value: *const u16) -> String {
         .take_while(|index| unsafe { *value.add(*index) } != 0)
         .count();
     String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(value, length) })
+}
+
+/// Whether the SCM has our service registered (readable by a normal user, unlike
+/// the private ProgramData state directory).
+pub fn is_service_registered() -> bool {
+    let manager = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
+    if manager.is_null() {
+        return false;
+    }
+    let name: Vec<u16> = super::paths::WINDOWS_SERVICE_NAME
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let service = unsafe { OpenServiceW(manager, name.as_ptr(), SERVICE_QUERY_STATUS) };
+    let exists = !service.is_null();
+    if exists {
+        unsafe { CloseServiceHandle(service) };
+    }
+    unsafe { CloseServiceHandle(manager) };
+    exists
 }
 
 /// Appends a line to the service log under ProgramData (the Windows SCM has no
