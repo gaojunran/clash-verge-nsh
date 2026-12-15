@@ -579,6 +579,68 @@ AppImage 是 static-pie ELF；deb `Installed-Size: 66211`、`Depends: libgtk-4-1
 未做/留待第二批：不实现下载并自替换的自动安装（`Download` 打开 Release 页）；真实 GitHub Release
 `latest.json`、签名和 CI 发布矩阵、macOS/Windows 包未验证。
 
+## 5.2 P7 发布流水线和第三方许可（2026-12-15）
+
+### 发布流水线
+
+- 版本号唯一来源：`nsh.json` 的 `version`。`scripts/package.sh`、`scripts/release-notes.sh`、
+  `scripts/make-latest-json.sh` 和 `.github/workflows/release.yml` 都从这里读；workflow 会校验
+  推送的 tag `v*` 必须等于 `v<nsh.json version>`，不一致直接失败。
+- `.github/workflows/release.yml`：push tag `v*` 触发，`ubuntu-24.04` runner：
+  1. checkout（`fetch-depth: 0`，changelog 和上一篇 tag 需要完整历史）；
+  2. `jdx/mise-action` 安装 `mise.toml` 里的 rust/node/nsh；
+  3. `apt-get` 安装 GTK4/WebKitGTK 6.0 开发包、gcc、gzip、tar、file；
+  4. `scripts/release-notes.sh --out CHANGES.md` 从上一个 `v*` tag 到当前 tag 的非 merge 提交生成
+     `CHANGES.md`；
+  5. `NSH_PACKAGE_NATIVE=1 mise run package`：在 runner 自身上直接构建（runner 就是 noble，不需要
+     本机 jammy 的 chroot 前缀），产物仍是 `dist/` 下带版本号的 `tar.gz`、`AppImage`、`deb`；
+  6. `scripts/make-latest-json.sh --dist dist --notes CHANGES.md --base-url
+     https://github.com/<repo>/releases/download/<tag>` 生成并自检 `latest.json` +
+     `latest.json.sig`（签名私钥只来自 `secrets.UPDATE_SIGNING_KEY`）；
+  7. `gh release create`（tag 已存在 release 时改为 `gh release upload --clobber`）创建正式
+     Release（非 draft/prerelease），上传三格式产物、`latest.json`、`latest.json.sig`、`CHANGES.md`。
+- `latest.json` 与 `nsh/updater` 兼容：顶层 `id`/`version`/`notes`/`platforms.linux-x86_64`
+  （`url`/`sha256`/`size` 指向 tar.gz 更新归档），另加 `assets` 列出 `tar.gz`、`AppImage`、`deb`
+  三个格式的 `name`/`url`/`sha256`/`size`。签名为 Ed25519（与 `nsh keygen` 同一密钥格式），
+  签名载荷是 `nsh-updater-manifest\0` + `latest.json` 的精确字节，`latest.json.sig` 是 base64 签名
+  （已用真实 `nsh update-manifest` 产物交叉验证：本脚本验签通过 NSH 清单，且同密钥同字节签名完全一致）。
+- 签名密钥生成和保管（**绝不提交私钥**）：
+  1. 生成：`nsh keygen keys/update` 得到 `keys/update.secret`（600 权限）和 `keys/update.pub`
+     （`keys/` 和 `*.secret` 已加入 `.gitignore`；本机 nsh 若受 glibc 限制可在 noble 前缀里执行）。
+  2. 公钥：把 `keys/update.pub` 整段 base64 填进 `nsh.json` 的
+     `updater: { "github": "gaojunran/clash-verge-nsh", "publicKey": "…" }`（同时可保留当前
+     应用自带的 `update.manifest`/`update.releasePage`）；配置 `updater.publicKey` 后
+     `scripts/make-latest-json.sh` 会强校验本次签名私钥对应的公钥是否一致，`nsh package` 也会把
+     updater 配置打包并额外产出 NSH 更新归档。
+  3. GitHub Secret：把 `keys/update.secret` 文件内容整段存为仓库 Actions Secret
+     `UPDATE_SIGNING_KEY`（workflow 只通过环境变量传给 `scripts/make-latest-json.sh`，脚本不接收
+     私钥文件路径）。私钥另存离线/密码管理器备份，不写进仓库、文档、issue 或日志。
+  4. 轮换：NSH 0.9.0 包内只有一个 `publicKey`；泄露/丢失时生成新 key、更新 `nsh.json` 并发新版，
+     旧版用户需要手动安装一次新 key 的包。
+- 本机验证（临时密钥，产物在 `.tmp/p7-fixture/` 不进仓库）：用 `nsh keygen` 生成临时 key，对
+  fixture 和真实 `mise run package` 产物跑 `scripts/make-latest-json.sh` 生成 `latest.json`/`.sig`
+  并 `--verify` 通过（清单 sha256 与 `sha256sum dist/*` 一致）；篡改 `latest.json` 或换错公钥验签
+  失败；与 `nsh update-manifest` 的清单/签名双向一致。`mise run package` 实测约 11 分 29 秒，产出
+  `Clash-Verge-0.1.0-linux-x86_64.tar.gz`（42,542,772 B）、`Clash-Verge-0.1.0-x86_64.AppImage`
+  （41,765,368 B）、`clash-verge_0.1.0_amd64.deb`（42,375,210 B），release runner 二进制内可检出
+  内嵌的 NOTICE 文本；`mise run check` 通过，`cargo test` 183 passed / 0 failed / 5 ignored，
+  `nsh test` 257 passed / 0 failed / 5 skipped。workflow 通过 `actionlint 1.7.12 -shellcheck=`
+  （本机 shellcheck shim 无版本，跳过 shellcheck 集成）和 PyYAML 解析检查。
+
+### 许可与声明
+
+- 仓库根 `NOTICE` 列出：内嵌 mihomo v1.19.35（MetaCubeX，GPL-3.0，源码 tag 与获取地址）、
+  上游 clash-verge-rev 的图标/logo/主题/由上游生成的 locales 及复用的 `clash-verge-*` crates
+  （GPL-3.0，固定 rev `56cae8e9`）、从 `tauri-plugin-mihomo` 0.7.1 分叉的四个文件
+  （GPL-3.0）、`app/assets/icons/ui/*.svg` 的 MUI 图标路径（MIT，附 MIT 文本）、以及主要 Rust
+  依赖和 SPDX 许可（nsh-core/nsh-base Apache-2.0，其余见 NOTICE）。
+- `Native.thirdPartyNotices()` 用 `include_str!("../../../NOTICE")` 打包 NOTICE 原文（native 和
+  wasm32 同签名），设置页 Verge 高级「关于」卡片新增「第三方许可」按钮，点击打开对话框滚动展示
+  NOTICE 内容（15 语言文案在 `locales/shell.yml` 的 `shell.settings.thirdPartyLicenses`）。
+- deb 的 `copyright` 文件：核对 NSH 0.9.0 `crates/nsh-cli/src/linux_pkg.rs`，`deb_bytes` 只写
+  `DEBIAN/{control,md5sums}`，没有 copyright 字段/钩子，`nsh.json` 也没有对应配置项，因此当前
+  `nsh package` 不支持填入；NOTICE 仍随二进制内嵌并可在应用内查看。
+
 ## 6. 待确认决策（给主会话）
 
 1. 是否同意第一批就内嵌稳定版 mihomo（+~22.7 MB 压缩体积、+60 MB 用户数据目录解压文件），还是先只

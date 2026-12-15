@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build Linux artifacts and publish release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out the tagged commit and full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Cache Cargo and package downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            ext/clash-verge-native/target
+            ~/.cache/clash-verge-nsh/mihomo
+          key: ${{ runner.os }}-release-${{ hashFiles('ext/clash-verge-native/Cargo.lock', 'scripts/package.sh') }}
+
+      - name: Set up the project toolchain with mise
+        uses: jdx/mise-action@v2
+        with:
+          install: true
+          cache: true
+
+      - name: Install Linux GTK/WebKitGTK build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-1 libwebkitgtk-6.0-4 libsoup-3.0-0 libjavascriptcoregtk-6.0-1 \
+            libglib2.0-dev libgtk-4-dev libwebkitgtk-6.0-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-6.0-dev pkg-config gcc libc6-dev binutils \
+            gzip tar file
+
+      - name: Check the tag matches nsh.json's version
+        run: |
+          version=$(node -p "require('./nsh.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match nsh.json version $version" >&2
+            exit 1
+          fi
+
+      - name: Generate release notes from commits
+        run: scripts/release-notes.sh --out CHANGES.md
+
+      - name: Package Linux tar.gz, AppImage and deb
+        env:
+          NSH_PACKAGE_NATIVE: "1"
+        run: mise run package
+
+      - name: Generate and sign latest.json
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -z "${UPDATE_SIGNING_KEY:-}" ]; then
+            echo "missing repository secret UPDATE_SIGNING_KEY (contents of \`nsh keygen\`'s .secret)" >&2
+            exit 1
+          fi
+          scripts/make-latest-json.sh \
+            --dist dist \
+            --notes CHANGES.md \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./nsh.json').version")
+          artifacts=(
+            "dist/Clash-Verge-$version-linux-x86_64.tar.gz"
+            "dist/Clash-Verge-$version-x86_64.AppImage"
+            "dist/clash-verge_${version}_amd64.deb"
+            dist/latest.json
+            dist/latest.json.sig
+            CHANGES.md
+          )
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${artifacts[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" "${artifacts[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Clash Verge v$version" \
+              --notes-file CHANGES.md \
+              --latest
+          fi

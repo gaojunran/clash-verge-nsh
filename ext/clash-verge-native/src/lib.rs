@@ -39,6 +39,9 @@ mod mihomo;
 /// second copy of the rev.
 const MANIFEST: &str = include_str!("../Cargo.toml");
 
+/// Third-party notices shown by the about card and shipped with the app.
+const THIRD_PARTY_NOTICES: &str = include_str!("../../../NOTICE");
+
 /// What the shell asks the native side.
 #[module]
 pub struct Native;
@@ -54,6 +57,11 @@ impl Native {
     /// (`clash-verge-i18n`), whose tags the shell maps to BCP 47.
     pub fn system_language() -> String {
         clash_verge_i18n::system_language().into_owned()
+    }
+
+    /// The third-party notices from the repository's `NOTICE` file.
+    pub fn third_party_notices() -> String {
+        THIRD_PARTY_NOTICES.to_owned()
     }
 
     /// The commit the upstream crates are taken from, and how many there are.
@@ -490,6 +498,18 @@ impl Native {
     /// cannot be fetched or parsed.
     pub async fn check_update() -> Result<Option<UpdateInfo>, String> {
         update::check().await
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::THIRD_PARTY_NOTICES;
+
+    #[test]
+    fn the_notice_lists_the_bundled_third_parties() {
+        for component in ["mihomo", "clash-verge-rev", "tauri-plugin-mihomo", "MUI", "MIT"] {
+            assert!(THIRD_PARTY_NOTICES.contains(component), "missing {component}");
+        }
     }
 }
 

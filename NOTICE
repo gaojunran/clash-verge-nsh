@@ -1,0 +1,99 @@
+Clash Verge NSH - Third-Party Notices
+=====================================
+
+Clash Verge NSH (io.github.clash-verge-rev.clash-verge-nsh) is licensed under
+the GNU General Public License v3.0 only. The full license text is in LICENSE
+at the repository root.
+
+Bundled mihomo kernel
+---------------------
+mihomo v1.19.35 is embedded in the application as a gzip-compressed binary
+(ext/clash-verge-native/build.rs) and extracted to the app data directory on
+first use.
+License: GNU GPL v3.0 only
+Copyright: MetaCubeX/mihomo contributors
+Source: https://github.com/MetaCubeX/mihomo/tree/v1.19.35
+License text: see LICENSE (GPL-3.0).
+
+Upstream clash-verge-rev
+------------------------
+Icons, logo, wordmark, theme tokens and generated locales are derived from
+clash-verge-rev, commit 56cae8e98621e87ea6c37953521162d9b1414790:
+- app/assets/logo/{icon.png,icon-light.svg,icon-dark.svg,wordmark.svg}
+  (upstream src-tauri/icons/icon.png and src/assets/image/*)
+- app/assets/icons/nav/*.svg (upstream src/assets/image/itemicon/* glyphs)
+- theme.json and UI colors/layouts calibrated from the upstream MUI theme
+- locales/*.yml generated from upstream src/locales/* (scripts/locales.mjs)
+The application also depends on the upstream Rust crates clash-verge-* and
+clash_verge_service_ipc from the same project.
+License: GNU GPL v3.0 only
+Copyright: clash-verge-rev contributors
+Source: https://github.com/clash-verge-rev/clash-verge-rev/tree/56cae8e98621e87ea6c37953521162d9b1414790
+License text: see LICENSE (GPL-3.0).
+
+Forked tauri-plugin-mihomo files
+--------------------------------
+The following files were forked from tauri-plugin-mihomo 0.7.1, commit
+7e4fa8642cf6c394ed88b5a969420d8eab60087f, and retain their GPL-3.0 headers:
+- ext/clash-verge-native/src/mihomo/mod.rs (src/mihomo.rs)
+- ext/clash-verge-native/src/mihomo/models.rs (src/models.rs)
+- ext/clash-verge-native/src/mihomo/stream.rs (src/stream.rs)
+- ext/clash-verge-native/src/mihomo/error.rs (src/error.rs)
+License: GNU GPL v3.0 only
+Copyright: tauri-plugin-mihomo contributors
+Source: https://github.com/clash-verge-rev/tauri-plugin-mihomo/tree/7e4fa8642cf6c394ed88b5a969420d8eab60087f
+
+MUI icons
+---------
+The monochrome SVG icons under app/assets/icons/ui/ are derived from
+@mui/icons-material icon paths (see each file's header for the icon name).
+License: MIT
+Copyright (c) 2014-present Material-UI (MUI) contributors
+Source: https://github.com/mui/material-ui/tree/master/packages/mui-icons-material
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Rust crates and runtime
+-----------------------
+The native extension and packaged runtime include these major dependencies
+(SPDX license identifiers from their crate manifests):
+- nsh-core, nsh-base (NSH runtime): Apache-2.0
+  Copyright 2026 Longbridge <https://longbridge.com>
+- clash-verge-backup-archive, clash-verge-config-render, clash-verge-draft,
+  clash-verge-i18n, clash-verge-limiter, clash-verge-logging,
+  clash-verge-media-unlock, clash-verge-profile, clash-verge-profile-script,
+  clash-verge-proxy-view, clash-verge-runtime-bundle, clash-verge-signal,
+  clash-verge-subscription, clash-verge-task: GPL-3.0-only
+- clash_verge_service_ipc: GPL-3.0
+- sysproxy: MIT
+- serde, serde_json, semver, base64, chrono, getrandom, roxmltree, url,
+  reqwest, tokio-rustls, flate2, libc, sha2, futures-util, http,
+  percent-encoding, arc-swap, uuid, pin-project, thiserror, log,
+  tempfile: MIT OR Apache-2.0 (or Apache-2.0 OR MIT)
+- serde_yaml_ng, tokio-tungstenite, tokio, zip, clashmap, ts-rs: MIT
+- aes-gcm: Apache-2.0 OR MIT
+- rustls: Apache-2.0 OR ISC OR MIT
+- webpki-roots: CDLA-Permissive-2.0
+- kode-bridge: Apache-2.0
+- tristr: Apache-2.0
+
+The full license texts of these dependencies are shipped in their crates and
+are available from crates.io; GPL-3.0 text is in LICENSE.

@@ -125,7 +125,9 @@ require_command() {
   }
 }
 
-for tool in node curl tar gzip unshare cargo; do require_command "$tool"; done
+NATIVE=${NSH_PACKAGE_NATIVE:-0}
+for tool in node curl tar gzip cargo; do require_command "$tool"; done
+if [ "$NATIVE" != 1 ]; then require_command unshare; fi
 
 VERSION=$(node -p "require('./nsh.json').version")
 NAME=$(node -p "require('./nsh.json').name")
@@ -171,7 +173,11 @@ if [ ! -x "$APPIMAGETOOL" ]; then
   mv "$APPIMAGETOOL.$$.tmp" "$APPIMAGETOOL"
 fi
 
-prepare_prefix
+if [ "$NATIVE" = 1 ]; then
+  echo "package: building natively on the host (NSH_PACKAGE_NATIVE=1)"
+else
+  prepare_prefix
+fi
 
 nsh_dir=$(mise where github:longbridge/nsh 2>/dev/null || true)
 [ -x "${nsh_dir:-/nonexistent}/bin/nsh" ] ||
@@ -196,12 +202,20 @@ OUT=$ROOT/.tmp/package-out
 rm -rf "$OUT"/appimage "$OUT"/deb
 mkdir -p "$OUT/appimage" "$OUT/deb"
 
-echo "package: building AppImage + tar.gz inside $SUITE"
-setsid unshare -r --mount --fork "$0" --enter-prefix /bin/sh -c \
-  "cd '$ROOT' && nsh package --target linux --format appimage --out '$OUT/appimage' --icon '$ROOT/$ICON'"
-echo "package: building deb inside $SUITE (re-links the release runner once)"
-setsid unshare -r --mount --fork "$0" --enter-prefix /bin/sh -c \
-  "cd '$ROOT' && nsh package --target linux --format deb --out '$OUT/deb' --icon '$ROOT/$ICON'"
+run_package() {
+  local format=$1 out=$2
+  if [ "$NATIVE" = 1 ]; then
+    (cd "$ROOT" && nsh package --target linux --format "$format" --out "$out" --icon "$ROOT/$ICON")
+  else
+    setsid unshare -r --mount --fork "$0" --enter-prefix /bin/sh -c \
+      "cd '$ROOT' && nsh package --target linux --format '$format' --out '$out' --icon '$ROOT/$ICON'"
+  fi
+}
+
+echo "package: building AppImage + tar.gz"
+run_package appimage "$OUT/appimage"
+echo "package: building deb (re-links the release runner once)"
+run_package deb "$OUT/deb"
 
 mkdir -p "$ROOT/dist"
 rm -f "$ROOT/dist"/*
