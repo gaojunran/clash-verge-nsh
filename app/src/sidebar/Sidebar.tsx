@@ -63,7 +63,7 @@ function Logo(props: { collapsed: boolean; onToggle: () => void }) {
 }
 
 export function Sidebar(props: {
-  current: () => RouteId;
+  current: () => RouteId | null;
   onSelect: (id: RouteId) => void;
   collapsed: () => boolean;
   onToggleCollapsed: () => void;

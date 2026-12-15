@@ -2,11 +2,11 @@
 // `test_list` (or upstream's four defaults) as pressable tiles; a press runs
 // `testDelay` through the core's mixed port and the header action tests them all.
 import { signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import delayTest from "../../assets/icons/ui/delay-test.svg";
 import globe from "../../assets/icons/ui/globe.svg";
+import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { Empty } from "../components/Empty";
 import { Icon } from "../components/Icon";
@@ -104,10 +104,11 @@ export function TestCard() {
             {(item) => (
               <Button
                 testID={`home-test-${item().uid}`}
+                variant="secondary"
                 accessibilityLabel={`${t("tests.components.item.actions.test")} ${item().name}`}
                 disabled={runningAll() || testing().includes(item().uid)}
                 onPress={() => void testSite(item())}
-                class="min-w-[88px] flex-1 items-center gap-1 rounded-xl border border-foreground/10 bg-muted px-2 py-2 hover:bg-foreground/6 active:bg-foreground/8 disabled:opacity-60"
+                class="min-w-[88px] flex-1 flex-col h-auto items-center gap-1 px-2 py-2"
               >
                 <Icon src={globe} size={22} class="tint-foreground/70" />
                 <Text

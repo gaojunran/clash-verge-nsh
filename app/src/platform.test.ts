@@ -1,5 +1,5 @@
 import { expect, test } from "nsh/test";
-import { platform, platformTokens, shellChrome, themeForPlatform } from "./platform";
+import { controlChrome, platform, platformTokens, shellChrome, themeForPlatform } from "./platform";
 
 test("platform maps the NSH OS names to the four design platforms", () => {
   expect(platform("macos")).toBe("macos");
@@ -35,6 +35,31 @@ test("the merged theme overrides numeric and font tokens while keeping the color
   expect(mac.cssVars.theme?.["font-sans"]).toBe("system-ui, sans-serif");
   expect(mac.cssVars.dark?.background).toBe("#111214");
   expect(themeForPlatform("other").cssVars.theme?.["titlebar-height"]).toBe("46px");
+});
+
+test("control chrome carries platform heights, shadows and every control state", () => {
+  const mac = controlChrome("macos");
+  const win = controlChrome("windows");
+  const linux = controlChrome("linux");
+  expect(mac.toggleTrackClass).toContain("h-(--control-height)");
+  expect(mac.toggleTrackClass).toContain("w-[46px]");
+  expect(win.toggleTrackClass).toContain("w-[53px]");
+  expect(linux.toggleTrackClass).toContain("w-[56px]");
+  expect(linux.toggleTrackClass).toContain("checked:bg-primary");
+  expect(linux.toggleTrackClass).toContain("hover:bg-foreground/30");
+  expect(linux.toggleTrackClass).toContain("active:bg-foreground/35");
+  expect(linux.toggleTrackClass).toContain("focus-visible:ring-2");
+  expect(linux.toggleTrackClass).toContain("disabled:opacity-45");
+  expect(linux.toggleTrackClass).toContain("motion-reduce:transition-none");
+  expect(mac.toggleThumbClass).toContain("checked:translate-x-[18px]");
+  expect(win.toggleThumbClass).toContain("checked:translate-x-[21px]");
+  expect(linux.toggleThumbClass).toContain("checked:translate-x-[22px]");
+  expect(mac.popoverShadow).not.toBe(win.popoverShadow);
+  expect(win.popoverShadow).not.toBe(linux.popoverShadow);
+  expect(linux.popoverShadowClass).toContain("shadow-[");
+  expect(mac.badgeRadius).toBe(4);
+  expect(win.badgeRadius).toBe(2);
+  expect(linux.badgeRadius).toBe(4);
 });
 
 test("shell chrome uses a material only on macOS and Windows", () => {

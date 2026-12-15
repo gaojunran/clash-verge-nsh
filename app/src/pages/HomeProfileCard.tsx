@@ -2,11 +2,11 @@
 // the current profile's name, its type and its last update, plus the button to the
 // profiles page. Usage, expiry and the progress bar have no real data yet.
 import { Text, View } from "nsh";
-import { Button } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { Native } from "clash-verge-native";
 import cloudUpload from "../../assets/icons/ui/cloud-upload-outline.svg";
 import profilesIcon from "../../assets/icons/nav/profiles.svg";
+import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { CardRow } from "../components/CardRow";
 import { Empty } from "../components/Empty";
@@ -39,11 +39,12 @@ export function HomeProfileCard(props: { summary: () => Summary; onOpenProfiles:
       action={
         <Button
           testID="home-profile-open"
+          variant="secondary"
           accessibilityLabel={t("shell.homeProfile.open")}
           onPress={props.onOpenProfiles}
-          class="h-8 flex-row items-center gap-1.5 rounded-xl border border-foreground/23 px-2.5 hover:bg-foreground/4 active:bg-foreground/8"
+          class="gap-1.5 px-2.5"
         >
-          <Text class="text-sm font-medium text-card-foreground">
+          <Text class="text-sm font-medium text-foreground">
             {t("shell.homeProfile.open")}
           </Text>
           <Icon src={profilesIcon} size={18} class="tint-foreground/70" />

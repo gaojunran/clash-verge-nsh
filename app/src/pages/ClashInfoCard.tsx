@@ -3,7 +3,6 @@
 // log level, controller and path, the start/stop/restart icon buttons in the
 // header, and a download entry in the body.
 import { cleanup, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import { afterFirstFrame } from "../first-frame";
@@ -12,6 +11,7 @@ import developerBoard from "../../assets/icons/ui/developer-board.svg";
 import pause from "../../assets/icons/ui/pause.svg";
 import play from "../../assets/icons/ui/play.svg";
 import restart from "../../assets/icons/ui/restart.svg";
+import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { CardRow } from "../components/CardRow";
 import { Chip } from "../components/Chip";
@@ -157,6 +157,7 @@ export function ClashInfoCard(props: {
       <View class="mt-3 flex-row items-center gap-2 border-t border-border pt-3">
         <Button
           testID="core-download"
+          variant="secondary"
           accessibilityLabel={t("shell.core.download")}
           disabled={busy()}
           onPress={() =>
@@ -164,10 +165,10 @@ export function ClashInfoCard(props: {
               installed.set(await Native.coreDownload());
             })
           }
-          class="h-8 flex-row items-center gap-1.5 rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8 disabled:opacity-50"
+          class="gap-1.5"
         >
           <Icon src={cloudDownload} size={18} class="tint-foreground" />
-          <Text class="text-sm font-medium text-card-foreground">
+          <Text class="text-sm font-medium text-foreground">
             {t("shell.core.download")}
           </Text>
         </Button>

@@ -120,6 +120,46 @@ export function themeForPlatform(name: PlatformName = platformName): Theme {
   };
 }
 
+export interface ControlChrome {
+  /** Popover/dropdown/dialog box shadow, as an inline style value. */
+  popoverShadow: string;
+  /** The same shadow as a Tailwind utility class. */
+  popoverShadowClass: string;
+  /** Switch track and thumb parts: platform height, travel and five states. */
+  toggleTrackClass: string;
+  toggleThumbClass: string;
+  /** Small inner radius for chips/badges inside a radius-control surface. */
+  badgeRadius: number;
+}
+
+/** Platform control dimensions and state classes shared by the control components. */
+export function controlChrome(name: PlatformName = platformName): ControlChrome {
+  const tokens = platformTokens[name];
+  const shadow =
+    name === "macos"
+      ? { css: "0 8px 24px rgba(0,0,0,0.18)", cls: "shadow-[0_8px_24px_#0000002e]" }
+      : name === "windows"
+        ? { css: "0 4px 8px rgba(0,0,0,0.14)", cls: "shadow-[0_4px_8px_#00000024]" }
+        : { css: "0 2px 6px rgba(0,0,0,0.12)", cls: "shadow-[0_2px_6px_#0000001f]" };
+  const width = Math.round(tokens.controlHeight * 1.65);
+  const thumb = tokens.controlHeight - 8;
+  const pad = 4;
+  const travel = width - thumb - pad * 2;
+  return {
+    popoverShadow: shadow.css,
+    popoverShadowClass: shadow.cls,
+    toggleTrackClass:
+      `h-(--control-height) w-[${width}px] shrink-0 rounded-full bg-foreground/22 p-[${pad}px] ` +
+      "transition-colors duration-[120ms] active:duration-[80ms] motion-reduce:transition-none " +
+      "hover:bg-foreground/30 active:bg-foreground/35 checked:bg-primary checked:hover:bg-primary/90 " +
+      "checked:active:bg-primary/80 disabled:opacity-45 focus-visible:ring-2 focus-visible:ring-primary",
+    toggleThumbClass:
+      `size-[${thumb}px] rounded-full bg-white shadow-sm transition-transform duration-150 ease-out ` +
+      `motion-reduce:transition-none checked:translate-x-[${travel}px]`,
+    badgeRadius: Math.max(2, tokens.radiusControl - 2),
+  };
+}
+
 export interface ShellChrome {
   titleBar: TitleBarOptions;
   backdrop?: Backdrop;

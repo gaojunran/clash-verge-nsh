@@ -3,7 +3,7 @@
 // remote subscription, selecting a profile and deleting one. The selected card
 // keeps the primary bar and the runtime-config actions and their result.
 import { cleanup, effect, signal, Text, View } from "nsh";
-import { AlertDialog, Button, Dialog, Input } from "nsh/base";
+import { AlertDialog } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import checkCircle from "../../assets/icons/ui/check-circle.svg";
@@ -17,12 +17,15 @@ import generateIcon from "../../assets/icons/ui/generate.svg";
 import restartIcon from "../../assets/icons/ui/restart.svg";
 import retry from "../../assets/icons/ui/retry.svg";
 import upIcon from "../../assets/icons/ui/up.svg";
+import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { Dialog } from "../components/Dialog";
 import { Empty } from "../components/Empty";
 import { ErrorState } from "../components/ErrorState";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { ImportDialog } from "../components/ImportDialog";
+import { Input } from "../components/Input";
 import { Loading } from "../components/Loading";
 import { PageScroll } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
@@ -358,17 +361,30 @@ function LocalImportDialog(props: {
     <Dialog
       testID="profile-local-dialog"
       open={props.open()}
-      animation="fade"
-      accessibilityLabel={t("shell.profiles.importLocal")}
+      title={t("shell.profiles.importLocal")}
+      widthClass="w-[460px]"
       onOpenChange={(event) => {
         if (!event.open) props.onOpenChange(false);
       }}
-      backdropClass="bg-black/40"
-      class="m-auto w-[460px] gap-3 rounded-2xl bg-card p-5"
+      footer={
+        <View class="flex-row items-center gap-2">
+          <Button
+            testID="profile-local-cancel"
+            variant="secondary"
+            label={t("shared.actions.cancel")}
+            disabled={props.busy()}
+            onPress={() => props.onOpenChange(false)}
+          />
+          <Button
+            testID="profile-local-submit"
+            variant="primary"
+            label={props.busy() ? t("shell.profiles.importing") : t("profiles.page.actions.import")}
+            disabled={props.busy() || props.path().trim() === ""}
+            onPress={props.onSubmit}
+          />
+        </View>
+      }
     >
-      <Text class="text-lg font-medium text-card-foreground">
-        {t("shell.profiles.importLocal")}
-      </Text>
       <View class="flex-row items-center gap-2">
         <Input
           testID="profile-local-path"
@@ -378,18 +394,15 @@ function LocalImportDialog(props: {
           autoCorrect={false}
           autoCapitalize="none"
           onSubmit={() => props.onSubmit()}
-          class="h-9 flex-1 rounded-lg border border-foreground/23 bg-background px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary"
+          class="flex-1"
         />
         <Button
           testID="profile-local-browse"
+          variant="secondary"
+          label={t("profiles.components.fileInput.chooseFile")}
           disabled={props.busy()}
           onPress={props.onBrowse}
-          class="h-9 shrink-0 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8 disabled:opacity-50"
-        >
-          <Text class="text-sm text-card-foreground">
-            {t("profiles.components.fileInput.chooseFile")}
-          </Text>
-        </Button>
+        />
       </View>
       <Text class="text-xs text-muted-foreground">{t("shell.profiles.dropHint")}</Text>
       <If when={props.error() !== null}>
@@ -397,26 +410,6 @@ function LocalImportDialog(props: {
           {`${t("profiles.page.feedback.errors.importFailed")}: ${props.error() ?? ""}`}
         </Text>
       </If>
-      <View class="flex-row justify-end gap-2">
-        <Button
-          testID="profile-local-cancel"
-          disabled={props.busy()}
-          onPress={() => props.onOpenChange(false)}
-          class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8 disabled:opacity-50"
-        >
-          <Text class="text-sm text-card-foreground">{t("shared.actions.cancel")}</Text>
-        </Button>
-        <Button
-          testID="profile-local-submit"
-          disabled={props.busy() || props.path().trim() === ""}
-          onPress={props.onSubmit}
-          class="h-8 flex-row items-center rounded-lg border border-primary bg-primary px-3 hover:bg-primary/90 active:bg-primary/80 disabled:opacity-50"
-        >
-          <Text class="text-sm font-medium text-primary-foreground">
-            {props.busy() ? t("shell.profiles.importing") : t("profiles.page.actions.import")}
-          </Text>
-        </Button>
-      </View>
     </Dialog>
   );
 }
@@ -442,19 +435,33 @@ function EditorDialog(props: {
     <Dialog
       testID="chain-editor-dialog"
       open={props.open()}
-      animation="fade"
+      title={title()}
+      subtitle={props.uid()}
       accessibilityLabel={title()}
+      widthClass="w-[640px]"
       onOpenChange={(event) => {
         if (!event.open && !props.saving()) props.onClose();
       }}
-      backdropClass="bg-black/40"
-      class="m-auto w-[640px] max-w-[92%] gap-3 rounded-2xl bg-card p-5"
+      footer={
+        <View class="flex-row items-center gap-2">
+          <Button
+            testID="chain-editor-cancel"
+            variant="secondary"
+            label={t("shared.actions.cancel")}
+            disabled={props.saving()}
+            onPress={props.onClose}
+          />
+          <Button
+            testID="chain-editor-save"
+            variant="primary"
+            label={props.saving() ? t("shared.statuses.saving") : t("shared.actions.save")}
+            disabled={props.loading() || props.saving() || !props.dirty()}
+            onPress={props.onSave}
+          />
+        </View>
+      }
     >
-      <View class="gap-0.5">
-        <Text class="text-lg font-medium text-card-foreground">{title()}</Text>
-        <Text class="text-xs text-muted-foreground">{props.uid()}</Text>
-      </View>
-      <View class="h-[340px] rounded-lg border border-foreground/23 bg-background">
+      <View class="h-[340px] rounded-(--radius-control) border border-input bg-surface">
         <If when={props.loading()} else={
           <Input
             testID="chain-editor-content"
@@ -463,7 +470,7 @@ function EditorDialog(props: {
             onChange={({ value }) => props.onChange(value)}
             autoCorrect={false}
             autoCapitalize="none"
-            class="h-full w-full rounded-lg px-3 py-2 font-mono text-xs text-card-foreground focus:border-primary"
+            class="h-full w-full border-0 px-3 py-2 font-mono text-xs focus:ring-0"
           />
         }>
           <Loading label={t("shared.statuses.loading")} />
@@ -474,26 +481,6 @@ function EditorDialog(props: {
           {props.error() ?? ""}
         </Text>
       </If>
-      <View class="flex-row justify-end gap-2">
-        <Button
-          testID="chain-editor-cancel"
-          disabled={props.saving()}
-          onPress={props.onClose}
-          class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8 disabled:opacity-50"
-        >
-          <Text class="text-sm text-card-foreground">{t("shared.actions.cancel")}</Text>
-        </Button>
-        <Button
-          testID="chain-editor-save"
-          disabled={props.loading() || props.saving() || !props.dirty()}
-          onPress={props.onSave}
-          class="h-8 flex-row items-center rounded-lg border border-primary bg-primary px-3 hover:bg-primary/90 active:bg-primary/80 disabled:opacity-50"
-        >
-          <Text class="text-sm font-medium text-primary-foreground">
-            {props.saving() ? t("shared.statuses.saving") : t("shared.actions.save")}
-          </Text>
-        </Button>
-      </View>
     </Dialog>
   );
 }

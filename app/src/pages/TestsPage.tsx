@@ -4,11 +4,11 @@
 // page draws the results, lets a row re-test on its own, and the header button
 // runs every node and every site together.
 import { cleanup, computed, List, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import delayTest from "../../assets/icons/ui/delay-test.svg";
 import globe from "../../assets/icons/ui/globe.svg";
+import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { Chip } from "../components/Chip";
 import { Empty } from "../components/Empty";
@@ -129,12 +129,12 @@ function NodeRowItem(props: {
       <Button
         testID={`tests-node-delay-${row().recordId}`}
         accessibilityLabel={`${t("shell.tests.testNode")} ${row().name}`}
+        variant="secondary"
+        label={t("shell.tests.testNode")}
         disabled={props.busy() || row().testing}
         onPress={() => props.onTest(row())}
-        class="h-7 items-center rounded-lg border border-foreground/23 px-2 hover:bg-foreground/6 disabled:opacity-50"
-      >
-        <Text class="text-xs text-foreground">{t("shell.tests.testNode")}</Text>
-      </Button>
+        class="px-2"
+      />
     </View>
   );
 }
@@ -202,12 +202,12 @@ function SiteRowItem(props: {
       <Button
         testID={`tests-site-test-${item().uid}`}
         accessibilityLabel={`${t("tests.components.item.actions.test")} ${item().name}`}
+        variant="secondary"
+        label={t("tests.components.item.actions.test")}
         disabled={props.busy() || props.testing()}
         onPress={() => props.onTest(item())}
-        class="h-7 items-center rounded-lg border border-foreground/23 px-2 hover:bg-foreground/6 disabled:opacity-50"
-      >
-        <Text class="text-xs text-foreground">{t("tests.components.item.actions.test")}</Text>
-      </Button>
+        class="px-2"
+      />
     </View>
   );
 }
@@ -343,10 +343,11 @@ export function TestsPage() {
   const headerButton = () => (
     <Button
       testID="tests-all"
+      variant="primary"
       accessibilityLabel={t("tests.page.actions.testAll")}
       disabled={runningAll()}
       onPress={() => void testAll()}
-      class="h-8 flex-row items-center gap-1.5 rounded-lg border border-primary bg-primary px-3 hover:bg-primary/90 disabled:opacity-50"
+      class="gap-1.5"
     >
       <Icon src={delayTest} size={18} class="tint-primary-foreground" />
       <Text class="text-sm font-medium text-primary-foreground">
@@ -386,7 +387,7 @@ export function TestsPage() {
                 icon={delayTest}
                 tone="primary"
                 action={
-                  <View style={{ width: 156 }}>
+                  <View style={{ width: 230 }}>
                     <FieldSelect
                       testID="tests-group"
                       label={t("shell.tests.group")}

@@ -5,7 +5,6 @@
 // page draws the snapshot, filters it, sorts it, hides columns, freezes the view
 // on pause and sends the two DELETE calls. Row clicks open a detail dialog.
 import { cleanup, List, signal, Storage, Text, View } from "nsh";
-import { Button, Dialog, Input } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import clearIcon from "../../assets/icons/ui/clear.svg";
@@ -13,10 +12,13 @@ import closeIcon from "../../assets/icons/ui/close.svg";
 import eyeIcon from "../../assets/icons/ui/eye.svg";
 import pauseIcon from "../../assets/icons/ui/pause.svg";
 import playIcon from "../../assets/icons/ui/play.svg";
+import { Button } from "../components/Button";
 import { Chip } from "../components/Chip";
+import { Dialog } from "../components/Dialog";
 import { Empty } from "../components/Empty";
 import { ErrorState } from "../components/ErrorState";
 import { IconButton } from "../components/IconButton";
+import { Input } from "../components/Input";
 import { PageContent } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
 import { ToggleSwitch } from "../components/ToggleSwitch";
@@ -226,9 +228,10 @@ function ColumnHeaderCell(props: {
   return (
     <Button
       testID={`connections-header-${column().key}`}
+      variant="ghost"
       accessibilityLabel={t(column().label)}
       onPress={() => props.onSort(column().key)}
-      class={`${COLUMN_WIDTHS[column().key]} flex-row items-center gap-1 rounded px-1 py-0.5 hover:bg-foreground/4`}
+      class={`${COLUMN_WIDTHS[column().key]} h-auto justify-start items-center gap-1 px-1 py-0.5`}
     >
       <View class="min-w-0 flex-row items-center gap-1">
         <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
@@ -481,7 +484,7 @@ export function ConnectionsPage() {
           onChange={({ value }) => query.set(value)}
           placeholder={t("shell.connections.search")}
           autoCorrect={false}
-          class="h-8 flex-1 rounded-lg border border-foreground/23 bg-card px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary"
+          class="flex-1"
         />
         <If when={paused()}>
           <Chip label={t("shell.connections.paused")} tone="warning" soft />
@@ -549,17 +552,28 @@ export function ConnectionsPage() {
       <Dialog
         testID="connections-columns-dialog"
         open={columnsOpen()}
-        animation="fade"
-        accessibilityLabel={t("connections.components.columnManager.title")}
+        title={t("connections.components.columnManager.title")}
+        widthClass="w-[380px]"
         onOpenChange={(event) => {
           if (!event.open) columnsOpen.set(false);
         }}
-        backdropClass="bg-black/40"
-        class="m-auto w-[380px] gap-3 rounded-2xl bg-card p-5"
+        footer={
+          <View class="flex-row items-center gap-2">
+            <Button
+              testID="connections-columns-reset"
+              variant="secondary"
+              label={t("shared.actions.resetToDefault")}
+              onPress={resetColumns}
+            />
+            <Button
+              testID="connections-columns-close"
+              variant="primary"
+              label={t("shared.actions.close")}
+              onPress={() => columnsOpen.set(false)}
+            />
+          </View>
+        }
       >
-        <Text class="text-lg font-medium text-card-foreground">
-          {t("connections.components.columnManager.title")}
-        </Text>
         <View class="gap-2">
           <Each of={COLUMNS} key={(column) => column.key}>
             {(column) => (
@@ -579,40 +593,34 @@ export function ConnectionsPage() {
             )}
           </Each>
         </View>
-        <View class="flex-row justify-end gap-2">
-          <Button
-            testID="connections-columns-reset"
-            onPress={resetColumns}
-            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8"
-          >
-            <Text class="text-sm text-card-foreground">{t("shared.actions.resetToDefault")}</Text>
-          </Button>
-          <Button
-            testID="connections-columns-close"
-            onPress={() => columnsOpen.set(false)}
-            class="h-8 flex-row items-center rounded-lg border border-primary bg-primary px-3 hover:bg-primary/90 active:bg-primary/80"
-          >
-            <Text class="text-sm font-medium text-primary-foreground">
-              {t("shared.actions.close")}
-            </Text>
-          </Button>
-        </View>
       </Dialog>
 
       <Dialog
         testID="connection-detail-dialog"
         open={detail() !== null}
-        animation="fade"
-        accessibilityLabel={t("shell.connections.detailTitle")}
+        title={t("shell.connections.detailTitle")}
+        widthClass="w-[460px]"
         onOpenChange={(event) => {
           if (!event.open) detail.set(null);
         }}
-        backdropClass="bg-black/40"
-        class="m-auto w-[460px] gap-3 rounded-2xl bg-card p-5"
+        footer={
+          <View class="flex-row items-center gap-2">
+            <Button
+              testID="connection-detail-cancel"
+              variant="secondary"
+              label={t("shared.actions.close")}
+              onPress={() => detail.set(null)}
+            />
+            <Button
+              testID="connection-detail-close-connection"
+              variant="danger"
+              label={t("connections.components.actions.closeConnection")}
+              disabled={busy() !== ""}
+              onPress={() => void closeFromDetail()}
+            />
+          </View>
+        }
       >
-        <Text class="text-lg font-medium text-card-foreground">
-          {t("shell.connections.detailTitle")}
-        </Text>
         <DetailRow label={t("connections.components.fields.host")} value={detailRow().host} />
         <DetailRow
           label={t("connections.components.fields.type")}
@@ -635,25 +643,6 @@ export function ConnectionsPage() {
           value={`${bytes(detailRow().download)} · ${byteRate(detailRow().downloadSpeed)}`}
         />
         <DetailRow label={t("connections.components.fields.time")} value={formatTime(detailRow().start)} />
-        <View class="flex-row justify-end gap-2">
-          <Button
-            testID="connection-detail-cancel"
-            onPress={() => detail.set(null)}
-            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8"
-          >
-            <Text class="text-sm text-card-foreground">{t("shared.actions.close")}</Text>
-          </Button>
-          <Button
-            testID="connection-detail-close-connection"
-            disabled={busy() !== ""}
-            onPress={() => void closeFromDetail()}
-            class="h-8 flex-row items-center rounded-lg border border-destructive bg-destructive px-3 hover:bg-destructive/90 active:bg-destructive/80 disabled:opacity-50"
-          >
-            <Text class="text-sm font-medium text-destructive-foreground">
-              {t("connections.components.actions.closeConnection")}
-            </Text>
-          </Button>
-        </View>
       </Dialog>
     </View>
   );

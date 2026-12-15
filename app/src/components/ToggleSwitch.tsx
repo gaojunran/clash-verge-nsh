@@ -1,6 +1,7 @@
-// MUI's small `Switch` as the settings and home cards draw it: a checked-track
-// tinted with the primary color and a travelling thumb.
+// The one toggle switch used across settings and pages: platform control-height
+// track, primary checked color and hover/pressed/focus-visible/disabled states.
 import { Switch } from "nsh/base";
+import { controlChrome } from "../platform";
 
 export function ToggleSwitch(props: {
   testID: string;
@@ -9,6 +10,7 @@ export function ToggleSwitch(props: {
   disabled?: boolean;
   onChange: (checked: boolean) => void;
 }) {
+  const chrome = controlChrome();
   return (
     <Switch
       testID={props.testID}
@@ -16,8 +18,8 @@ export function ToggleSwitch(props: {
       checked={props.checked}
       disabled={props.disabled}
       onChange={(event) => props.onChange(event.checked)}
-      trackClass="w-9 rounded-full bg-foreground/20 p-0.5 transition-colors checked:bg-primary"
-      thumbClass="size-4 rounded-full bg-white transition-transform checked:translate-x-4"
+      trackClass={chrome.toggleTrackClass}
+      thumbClass={chrome.toggleThumbClass}
     />
   );
 }

@@ -6,11 +6,13 @@
 // /providers/rules`), where each row can re-fetch its provider (`PUT
 // /providers/rules/{name}`).
 import { effect, List, Scroll, signal, Text, View } from "nsh";
-import { Button, Dialog, Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import { Button } from "../components/Button";
+import { Dialog } from "../components/Dialog";
 import { Empty } from "../components/Empty";
 import { ErrorState } from "../components/ErrorState";
+import { Input } from "../components/Input";
 import { Loading } from "../components/Loading";
 import { PageContent } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
@@ -160,15 +162,14 @@ export function RulesPage() {
         <If when={providers().length > 0}>
           <Button
             testID="rules-providers-open"
+            variant="secondary"
             accessibilityLabel={t("rules.page.provider.trigger")}
+            label={t("rules.page.provider.trigger")}
             onPress={() => {
               providerError.set("");
               providersOpen.set(true);
             }}
-            class="h-8 flex-row items-center rounded-lg border border-primary/50 px-3 hover:bg-primary/10 active:bg-primary/20"
-          >
-            <Text class="text-sm text-primary">{t("rules.page.provider.trigger")}</Text>
-          </Button>
+          />
         </If>
       </PageHeader>
 
@@ -179,7 +180,7 @@ export function RulesPage() {
           onChange={({ value }) => query.set(value)}
           placeholder={t("shell.rules.search")}
           autoCorrect={false}
-          class="h-8 rounded-lg border border-foreground/23 bg-card px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary"
+          class="w-full"
         />
 
       <View class="min-h-0 flex-1">
@@ -226,17 +227,22 @@ export function RulesPage() {
       <Dialog
         testID="rules-providers-dialog"
         open={providersOpen()}
-        animation="fade"
-        accessibilityLabel={t("rules.page.provider.dialogTitle")}
+        title={t("rules.page.provider.dialogTitle")}
+        widthClass="w-[520px]"
         onOpenChange={(event) => {
           if (!event.open) providersOpen.set(false);
         }}
-        backdropClass="bg-black/40"
-        class="m-auto w-[520px] gap-3 rounded-2xl bg-card p-5"
+        footer={
+          <View class="flex-row items-center gap-2">
+            <Button
+              testID="rules-providers-close"
+              variant="secondary"
+              label={t("shared.actions.close")}
+              onPress={() => providersOpen.set(false)}
+            />
+          </View>
+        }
       >
-        <Text class="text-lg font-medium text-card-foreground">
-          {t("rules.page.provider.dialogTitle")}
-        </Text>
         <If when={providerError() !== ""}>
           <Text testID="rules-provider-error" class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
             {providerError()}
@@ -285,32 +291,23 @@ export function RulesPage() {
                     </View>
                     <Button
                       testID={`rule-provider-update-${provider().name}`}
+                      variant="secondary"
                       accessibilityLabel={t("rules.page.provider.actions.update")}
+                      label={
+                        updating() === provider().name
+                          ? t("shell.rules.provider.updating")
+                          : t("rules.page.provider.actions.update")
+                      }
                       disabled={updating() !== ""}
                       onPress={() => void updateProvider(provider().name)}
-                      class="h-7 shrink-0 flex-row items-center rounded-lg border border-primary/50 px-2 hover:bg-primary/10 active:bg-primary/20 disabled:opacity-50"
-                    >
-                      <Text class="text-xs text-primary">
-                        {updating() === provider().name
-                          ? t("shell.rules.provider.updating")
-                          : t("rules.page.provider.actions.update")}
-                      </Text>
-                    </Button>
+                      class="shrink-0 px-2"
+                    />
                   </View>
                 )}
               </Each>
             </If>
           </View>
         </Scroll>
-        <View class="flex-row justify-end">
-          <Button
-            testID="rules-providers-close"
-            onPress={() => providersOpen.set(false)}
-            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8"
-          >
-            <Text class="text-sm text-card-foreground">{t("shared.actions.close")}</Text>
-          </Button>
-        </View>
       </Dialog>
     </View>
   );

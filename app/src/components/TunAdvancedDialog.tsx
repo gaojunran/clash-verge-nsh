@@ -1,19 +1,21 @@
 // The TUN advanced settings dialog (`docs/tun.md`): stack, device, routing and
 // MTU fields saved through the existing `patchClashConfig` pipeline.
 import { type JSX, Text, View } from "nsh";
-import { Button, Dialog, Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import type { TunAdvancedValues, TunStack } from "../tunAdvanced";
+import { Button } from "./Button";
+import { Dialog } from "./Dialog";
+import { Input } from "./Input";
+import { SegmentedControl } from "./SegmentedControl";
 import { ToggleSwitch } from "./ToggleSwitch";
-
-const INPUT_CLASS =
-  "h-8 w-[190px] rounded-lg border border-foreground/23 bg-background px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary disabled:opacity-50";
 
 const STACKS: TunStack[] = ["system", "gvisor", "mixed"];
 
+const INPUT_CLASS = "w-[190px]";
+
 function Row(props: { label: string; children: JSX.Element }) {
   return (
-    <View class="flex-row items-center justify-between gap-3 border-t border-border py-2 first:border-t-0">
+    <View class="flex-row items-center justify-between gap-3 border-t border-separator py-2 first:border-t-0">
       <Text class="min-w-0 flex-1 text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
         {props.label}
       </Text>
@@ -36,45 +38,43 @@ export function TunAdvancedDialog(props: {
     <Dialog
       testID="tun-advanced-dialog"
       open={props.open()}
-      animation="fade"
-      accessibilityLabel={t("shell.settings.tunAdvanced.title")}
+      title={t("shell.settings.tunAdvanced.title")}
+      widthClass="w-[440px]"
       onOpenChange={(event) => {
         if (!event.open) props.onClose();
       }}
-      backdropClass="bg-black/40"
-      class="m-auto w-[440px] gap-3 rounded-2xl bg-card p-5"
+      footer={
+        <View class="flex-row items-center gap-2">
+          <Button
+            testID="tun-advanced-cancel"
+            variant="secondary"
+            label={t("shared.actions.cancel")}
+            disabled={props.busy()}
+            onPress={props.onClose}
+          />
+          <Button
+            testID="tun-advanced-save"
+            variant="primary"
+            label={t("shared.actions.save")}
+            disabled={props.busy()}
+            onPress={props.onSave}
+          />
+        </View>
+      }
     >
-      <Text class="text-lg font-medium text-card-foreground">
-        {t("shell.settings.tunAdvanced.title")}
-      </Text>
       <View>
         <Row label={t("shell.settings.tunAdvanced.stack")}>
-          <View class="flex-row items-center gap-1">
-            <Each of={STACKS}>
-              {(stack) => (
-                <Button
-                  testID={`tun-advanced-stack-${stack()}`}
-                  accessibilityLabel={stack()}
-                  disabled={props.busy()}
-                  onPress={() => props.update({ stack: stack() })}
-                  class={`h-7 flex-row items-center rounded-lg border px-2.5 ${
-                    values().stack === stack()
-                      ? "border-primary bg-primary"
-                      : "border-border hover:bg-foreground/4"
-                  }`}
-                >
-                  <Text
-                    class={`text-xs font-medium ${
-                      values().stack === stack()
-                        ? "text-primary-foreground"
-                        : "text-card-foreground"
-                    }`}
-                  >
-                    {stack()}
-                  </Text>
-                </Button>
-              )}
-            </Each>
+          <View class="w-[210px]">
+            <SegmentedControl
+              items={STACKS.map((stack) => ({
+                value: stack,
+                label: stack,
+                testID: `tun-advanced-stack-${stack}`,
+              }))}
+              value={values().stack}
+              disabled={props.busy()}
+              onChange={(stack) => props.update({ stack: stack as TunStack })}
+            />
           </View>
         </Row>
         <Row label={t("shell.settings.tunAdvanced.device")}>
@@ -148,26 +148,6 @@ export function TunAdvancedDialog(props: {
           {props.error()}
         </Text>
       </If>
-      <View class="flex-row justify-end gap-2">
-        <Button
-          testID="tun-advanced-cancel"
-          disabled={props.busy()}
-          onPress={props.onClose}
-          class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8 disabled:opacity-50"
-        >
-          <Text class="text-sm text-card-foreground">{t("shared.actions.cancel")}</Text>
-        </Button>
-        <Button
-          testID="tun-advanced-save"
-          disabled={props.busy()}
-          onPress={props.onSave}
-          class="h-8 flex-row items-center rounded-lg border border-primary bg-primary px-3 hover:bg-primary/90 active:bg-primary/80 disabled:opacity-50"
-        >
-          <Text class="text-sm font-medium text-primary-foreground">
-            {t("shared.actions.save")}
-          </Text>
-        </Button>
-      </View>
     </Dialog>
   );
 }

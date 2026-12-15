@@ -1,6 +1,6 @@
-# 原生感重设计：B0 + B1 实施记录
+# 原生感重设计：B0 + B1 + B2 实施记录
 
-对应方案见 `docs/native-design-plan.md`（方案 A，用户 2026-12-15 确认）。本文记录 B0 基线、B1 平台 token 与外壳的实现、验证证据和未完成项；B2/B3 尚未开始，页面内部卡片与控件保持不变。
+对应方案见 `docs/native-design-plan.md`（方案 A，用户 2026-12-15 确认）。本文记录 B0 基线、B1 平台 token 与外壳、B2 控件层的实现、验证证据和未完成项；B3/B4 页面迁移尚未开始。
 
 ## 1. 范围与文件
 
@@ -144,3 +144,12 @@ applyTheme(); // setTheme(themeForPlatform()) then setColorScheme(themeMode())
 - Windows（`windows-latest` runner）：窗口按钮在右侧正确位置、不与页面操作图标重叠；`system-ui` 落到 Segoe UI；亮/暗配色、侧栏宽度 212/圆角 4 与内容 90% 叠加正确（截图按客户区裁剪，无桌面边缘）。
 - Windows 材质验收限制：`windows-latest` 是 Windows Server runner，不含 Windows 11 22H2 的 Mica（`DWMWA_SYSTEMBACKDROP_TYPE` 被系统忽略）；CI 截图证明的是无 Mica 时的 70%/90% 实色分层降级，标题栏/按钮/字体/亮暗配色已验收；**Windows 11 Mica 本体尚未在 Win11 真机上验收**（代码已按 NSH `backdrop: "window"` 接入），列为唯一未验收项。
 - macOS 冷启动实色→材质闪烁未录屏验证（CI 只截了稳定帧）；按 §3 的 NSH 首帧 op 顺序与 Linux 冷启动连拍推断窗口在首次显示前已应用 `backdrop`，但 mac 真机冷启动录屏留待后续真机校准。
+
+## 9. B2 控件层实施记录
+
+- 平台控件参数集中在 `platform.ts` 的 `controlChrome()`：平台弹层阴影、开关轨道/滑块尺寸与五态 class、类型章内圆角；`control-height`/`radius-control`/`radius-surface` 继续由 `platformTokens` 注入。
+- 新增基础组件：`Button`（primary/secondary/ghost/danger，统一高度与 hovers/pressed/focus-visible/disabled）、`Input`、`Dialog`（统一标题/内容/操作区）、`SegmentedControl`（滑动指示条）。改造：`ToggleSwitch`（平台高度、primary 轨道、五态）、`IconButton`（平台尺寸）、`FieldSelect`（左侧静态标签 + 平台高度下拉，去掉浮动标签）、`Chip`/`TypeBadge`（中性底 + 文字/小圆点）。删除 `ModeButton`；代理页头部模式切换与首页模式卡共用 `SegmentedControl`；`Proxies.tsx` 重复开关改用 `ToggleSwitch`；`SettingsPage.tsx` 与各页按钮/输入/弹窗改用统一组件。
+- 开发用控件展台：`app/src/pages/ControlsPage.tsx`，由 `start_page: /__controls` 打开，不进侧栏；展示全部控件与亮/暗状态。
+- 截图（Linux 原生 GTK，1100×720）：`.tmp/shots/b2/{light,dark}-controls.png`、`light-dialog.png`、`light/dark-controls-{hover,pressed,focus}.png`、`light/dark-{settings,proxies}.png`；暗色均来自应用内侧栏主题按钮切换；代理页截图由真实本地内核返回 Select 组。
+- 验证：`mise run check`、`nsh test`（337：332 passed / 5 skipped）、`cargo test`（236：231 passed / 5 ignored）、`mise run locales:check`、web target 构建均通过；控件五态、平台高度与 `motion-reduce` 有 class 断言和无头交互测试（`app/pages.test.tsx`、`app/src/platform.test.ts`）。
+- 未做/限制：页面级布局与卡片风格仍留给 B3/B4；仅 Linux 原生截图已验收，macOS/Windows 待真机截图；设置页控件行间距/信息层级按 B3 迁移。

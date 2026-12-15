@@ -7,6 +7,9 @@ scrot. Plan lines (blank lines and # comments ignored):
 
     click X Y
     move X Y
+    down
+    up
+    key KEYSYM
     resize W H
     sleep SECONDS
     shot PATH
@@ -33,6 +36,11 @@ libX11.XMoveWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ct
 libX11.XUnmapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
 libXtst.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
 libXtst.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+libXtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+libX11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+libX11.XStringToKeysym.restype = ctypes.c_ulong
+libX11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+libX11.XKeysymToKeycode.restype = ctypes.c_uint
 
 display = libX11.XOpenDisplay(None)
 if not display:
@@ -102,6 +110,22 @@ for raw in open(sys.argv[1], encoding="utf-8"):
     elif command == "move":
         libXtst.XTestFakeMotionEvent(display, -1, int(args[0]), int(args[1]), 0)
         libX11.XFlush(display)
+        time.sleep(0.1)
+    elif command == "down":
+        libXtst.XTestFakeButtonEvent(display, 1, 1, 0)
+        libX11.XFlush(display)
+        time.sleep(0.1)
+    elif command == "up":
+        libXtst.XTestFakeButtonEvent(display, 1, 0, 0)
+        libX11.XFlush(display)
+        time.sleep(0.1)
+    elif command == "key":
+        keysym = libX11.XStringToKeysym(args[0].encode())
+        keycode = libX11.XKeysymToKeycode(display, keysym)
+        libXtst.XTestFakeKeyEvent(display, keycode, 1, 0)
+        libXtst.XTestFakeKeyEvent(display, keycode, 0, 0)
+        libX11.XFlush(display)
+        time.sleep(0.1)
     elif command == "resize":
         libX11.XResizeWindow(display, wid, int(args[0]), int(args[1]))
         libX11.XFlush(display)

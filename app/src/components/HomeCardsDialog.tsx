@@ -2,9 +2,11 @@
 // home card. Unlike upstream's Save button this app applies each switch at once
 // and writes `home_cards` back to `verge.yaml`, rolling it back if the write fails.
 import { Text, View } from "nsh";
-import { Button, Checkbox, Dialog } from "nsh/base";
+import { Checkbox } from "nsh/base";
 import { t } from "nsh/i18n";
 import { HOME_CARD_ORDER, type HomeCardKey } from "../home-cards";
+import { Button } from "./Button";
+import { Dialog } from "./Dialog";
 
 export function HomeCardsDialog(props: {
   open: () => boolean;
@@ -18,17 +20,22 @@ export function HomeCardsDialog(props: {
     <Dialog
       testID="home-cards-dialog"
       open={props.open()}
-      animation="fade"
-      accessibilityLabel={t("home.page.settings.title")}
+      title={t("home.page.settings.title")}
+      widthClass="w-[420px]"
       onOpenChange={(event) => {
         if (!event.open) props.onClose();
       }}
-      backdropClass="bg-black/40"
-      class="m-auto w-[420px] gap-3 rounded-2xl bg-card p-5"
+      footer={
+        <View class="flex-row items-center gap-2">
+          <Button
+            testID="home-cards-close"
+            variant="secondary"
+            label={t("shared.actions.close")}
+            onPress={props.onClose}
+          />
+        </View>
+      }
     >
-      <Text class="text-lg font-medium text-card-foreground">
-        {t("home.page.settings.title")}
-      </Text>
       <View class="gap-0.5">
         <Each of={HOME_CARD_ORDER} key={(entry) => entry.key}>
           {(entry) => (
@@ -37,15 +44,15 @@ export function HomeCardsDialog(props: {
               checked={props.cards()[entry().key] === true}
               disabled={props.busy()}
               onChange={({ checked }) => props.onToggle(entry().key, checked)}
-              class="flex-row items-center gap-2.5 rounded-md px-1 py-1.5 hover:bg-foreground/4 disabled:opacity-50"
-              indicatorClass="group size-5 shrink-0 items-center justify-center rounded-[4px] border-2 border-foreground/40 transition-colors checked:border-primary checked:bg-primary"
+              class="min-h-(--row-height) flex-row items-center gap-2.5 rounded-(--radius-control) px-1.5 py-1 transition-colors duration-[120ms] motion-reduce:transition-none hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-45"
+              indicatorClass="group size-[18px] shrink-0 items-center justify-center rounded-[4px] border border-input bg-surface transition-colors duration-[120ms] motion-reduce:transition-none checked:border-primary checked:bg-primary"
               indicator={
-                <Text class="hidden text-sm font-bold text-primary-foreground group-checked:flex">
+                <Text class="hidden text-[11px] font-bold text-primary-foreground group-checked:flex">
                   ✓
                 </Text>
               }
             >
-              <Text class="text-base text-card-foreground">{t(entry().label)}</Text>
+              <Text class="text-sm text-card-foreground">{t(entry().label)}</Text>
             </Checkbox>
           )}
         </Each>
@@ -55,15 +62,6 @@ export function HomeCardsDialog(props: {
           {props.error()}
         </Text>
       </If>
-      <View class="flex-row justify-end gap-2">
-        <Button
-          testID="home-cards-close"
-          onPress={props.onClose}
-          class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8"
-        >
-          <Text class="text-sm text-card-foreground">{t("shared.actions.close")}</Text>
-        </Button>
-      </View>
     </Dialog>
   );
 }

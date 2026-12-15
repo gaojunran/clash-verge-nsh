@@ -3,18 +3,18 @@
 // category, with search, pause/follow, copy and local clear. The ring belongs to
 // the core, so clearing hides what was already shown rather than deleting the file.
 import { Clipboard, cleanup, List, signal, Text, View } from "nsh";
-import { Input, Select, type SelectItem } from "nsh/base";
+import type { SelectItem } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import clearIcon from "../../assets/icons/ui/clear.svg";
 import copyIcon from "../../assets/icons/ui/copy.svg";
-import dropdown from "../../assets/icons/ui/dropdown.svg";
 import pauseIcon from "../../assets/icons/ui/pause.svg";
 import playIcon from "../../assets/icons/ui/play.svg";
 import { Chip, type ChipTone } from "../components/Chip";
 import { Empty } from "../components/Empty";
-import { Icon } from "../components/Icon";
+import { SelectMenu } from "../components/FieldSelect";
 import { IconButton } from "../components/IconButton";
+import { Input } from "../components/Input";
 import { PageContent } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
 
@@ -82,22 +82,14 @@ function FilterSelect(props: {
   onChange: (value: string) => void;
 }) {
   return (
-    <Select
+    <SelectMenu
       testID={props.testID}
-      accessibilityLabel={props.label}
+      label={props.label}
+      widthClass="w-[148px]"
       items={props.items}
       value={props.value}
-      onChange={(event) => event.value !== null && props.onChange(event.value)}
-      popupClass="max-h-[320px] rounded-lg bg-popover py-1 shadow-lg"
-      itemClass="px-3 py-1.5 text-sm text-popover-foreground focus:bg-foreground/6 selected:bg-primary/12"
-      trigger={
-        <View class="h-8 w-[148px] flex-row items-center rounded-lg border border-foreground/23 bg-card pl-2.5 pr-1.5 hover:border-foreground focus-visible:border-2 focus-visible:border-primary">
-          <Text class="flex-1 text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
-            {props.display}
-          </Text>
-          <Icon src={dropdown} size={16} class="ml-1.5 tint-muted-foreground" />
-        </View>
-      }
+      display={props.display}
+      onChange={props.onChange}
     />
   );
 }
@@ -222,7 +214,7 @@ export function CoreLogs() {
           onChange={({ value }) => query.set(value)}
           placeholder={t("shell.logs.search")}
           autoCorrect={false}
-          class="h-8 min-w-[160px] flex-1 rounded-lg border border-foreground/23 bg-card px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary"
+          class="min-w-[160px] flex-1"
         />
       </View>
 

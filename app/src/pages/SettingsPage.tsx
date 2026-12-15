@@ -2,19 +2,21 @@
 // cards — system and Clash on the left, Verge basic and advanced on the right — with
 // only controls the app can actually carry out.
 import { cleanup, Scroll, signal, Text, View } from "nsh";
-import { Button, Dialog, Input, Select, type SelectItem } from "nsh/base";
+import type { SelectItem } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import settingsIcon from "../../assets/icons/nav/settings.svg";
 import developerBoard from "../../assets/icons/ui/developer-board.svg";
-import dropdown from "../../assets/icons/ui/dropdown.svg";
 import infoIcon from "../../assets/icons/ui/info.svg";
 import router from "../../assets/icons/ui/router.svg";
 import themeSystem from "../../assets/icons/ui/theme-system.svg";
+import { Button } from "../components/Button";
 import { BypassDialog } from "../components/BypassDialog";
 import { Card } from "../components/Card";
 import { Chip } from "../components/Chip";
-import { Icon } from "../components/Icon";
+import { Dialog } from "../components/Dialog";
+import { FieldSelect } from "../components/FieldSelect";
+import { Input } from "../components/Input";
 import { SettingItem } from "../components/SettingItem";
 import { SettingGroups, SettingList } from "../components/SettingList";
 import { ToggleSwitch } from "../components/ToggleSwitch";
@@ -71,9 +73,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const CLASH_INPUT =
-  "h-8 w-[150px] rounded-lg border border-foreground/23 bg-background px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary disabled:opacity-50";
-
 function SettingSelect(props: {
   testID: string;
   label: string;
@@ -84,23 +83,16 @@ function SettingSelect(props: {
   onChange: (value: string) => void;
 }) {
   return (
-    <Select
+    <FieldSelect
       testID={props.testID}
-      accessibilityLabel={props.label}
+      label={props.label}
+      showLabel={false}
+      widthClass="w-[150px]"
       items={props.items}
       value={props.value}
+      display={props.display}
       disabled={props.disabled}
-      onChange={(event) => event.value !== null && props.onChange(event.value)}
-      popupClass="max-h-[320px] rounded-lg bg-popover py-1 shadow-lg"
-      itemClass="px-3 py-1.5 text-sm text-popover-foreground focus:bg-foreground/6 selected:bg-primary/12"
-      trigger={
-        <View class="h-8 w-[150px] flex-row items-center rounded-lg border border-foreground/23 pl-2.5 pr-1.5 hover:border-foreground focus-visible:border-2 focus-visible:border-primary">
-          <Text class="flex-1 text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
-            {props.display}
-          </Text>
-          <Icon src={dropdown} size={16} class="ml-1.5 tint-muted-foreground" />
-        </View>
-      }
+      onChange={props.onChange}
     />
   );
 }
@@ -112,21 +104,15 @@ function CoreButton(props: {
   testID?: string;
   onPress: () => void;
 }) {
-  const tone = props.primary
-    ? "border-primary bg-primary hover:bg-primary/90"
-    : "border-border hover:bg-foreground/4 active:bg-foreground/8";
   return (
     <Button
       testID={props.testID}
       accessibilityLabel={props.label}
+      variant={props.primary ? "primary" : "secondary"}
+      label={props.label}
       disabled={props.disabled}
       onPress={props.onPress}
-      class={`h-7 flex-row items-center rounded-lg border px-2.5 disabled:opacity-50 ${tone}`}
-    >
-      <Text class={`text-xs font-medium ${props.primary ? "text-primary-foreground" : "text-card-foreground"}`}>
-        {props.label}
-      </Text>
-    </Button>
+    />
   );
 }
 
@@ -568,7 +554,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
             keyboardType="number-pad"
             autoCorrect={false}
             disabled={systemBusy()}
-            class={CLASH_INPUT}
+            class="w-[150px]"
           />
         </SettingItem>
       </SettingList>
@@ -647,7 +633,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
             keyboardType="number-pad"
             autoCorrect={false}
             disabled={systemBusy()}
-            class={CLASH_INPUT}
+            class="w-[150px]"
           />
         </SettingItem>
         <SettingItem
@@ -1056,7 +1042,7 @@ function ClashConfigCard(props: { verge: Record<string, unknown>; initial: Clash
               keyboardType="number-pad"
               autoCorrect={false}
               disabled={busy()}
-              class={CLASH_INPUT}
+              class="w-[150px]"
             />
           </SettingItem>
           <SettingItem label={t("settings.sections.clash.form.fields.logLevel")}>
@@ -1130,7 +1116,7 @@ function ClashConfigCard(props: { verge: Record<string, unknown>; initial: Clash
               autoCorrect={false}
               autoCapitalize="none"
               disabled={busy() || !externalEnabled()}
-              class={CLASH_INPUT}
+              class="w-[150px]"
             />
           </SettingItem>
           <SettingItem label={t("settings.sections.externalController.fields.secret")}>
@@ -1145,7 +1131,7 @@ function ClashConfigCard(props: { verge: Record<string, unknown>; initial: Clash
               autoCorrect={false}
               autoCapitalize="none"
               disabled={busy() || !externalEnabled()}
-              class={CLASH_INPUT}
+              class="w-[150px]"
             />
           </SettingItem>
           <SettingItem
@@ -1263,18 +1249,31 @@ function DisplayCard(props: { verge: Record<string, unknown> }) {
       <Dialog
         testID="hotkey-dialog"
         open={hotkeyOpen()}
-        animation="fade"
-        accessibilityLabel={t("settings.modals.hotkey.title")}
+        title={t("settings.modals.hotkey.title")}
+        widthClass="w-[470px]"
         onOpenChange={(event) => {
           if (!event.open) hotkeyOpen.set(false);
         }}
-        backdropClass="bg-black/40"
-        class="m-auto w-[470px] gap-3 rounded-2xl bg-card p-5"
+        footer={
+          <View class="flex-row items-center gap-2">
+            <Button
+              testID="hotkey-cancel"
+              variant="secondary"
+              label={t("shared.actions.cancel")}
+              disabled={hotkeyBusy()}
+              onPress={() => hotkeyOpen.set(false)}
+            />
+            <Button
+              testID="hotkey-save"
+              variant="primary"
+              label={t("shared.actions.save")}
+              disabled={hotkeyBusy()}
+              onPress={() => void saveHotkeys()}
+            />
+          </View>
+        }
       >
-        <Text class="text-lg font-medium text-card-foreground">
-          {t("settings.modals.hotkey.title")}
-        </Text>
-        <View class="flex-row items-center justify-between gap-3 border-b border-border pb-2">
+        <View class="flex-row items-center justify-between gap-3">
           <Text class="text-sm text-card-foreground">
             {t("settings.modals.hotkey.toggles.enableGlobal")}
           </Text>
@@ -1302,7 +1301,7 @@ function DisplayCard(props: { verge: Record<string, unknown> }) {
                   autoCorrect={false}
                   autoCapitalize="none"
                   disabled={hotkeyBusy()}
-                  class={CLASH_INPUT}
+                  class="w-[150px]"
                 />
               </View>
             )}
@@ -1313,26 +1312,6 @@ function DisplayCard(props: { verge: Record<string, unknown> }) {
             {hotkeyError()}
           </Text>
         </If>
-        <View class="flex-row justify-end gap-2">
-          <Button
-            testID="hotkey-cancel"
-            disabled={hotkeyBusy()}
-            onPress={() => hotkeyOpen.set(false)}
-            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8 disabled:opacity-50"
-          >
-            <Text class="text-sm text-card-foreground">{t("shared.actions.cancel")}</Text>
-          </Button>
-          <Button
-            testID="hotkey-save"
-            disabled={hotkeyBusy()}
-            onPress={() => void saveHotkeys()}
-            class="h-8 flex-row items-center rounded-lg border border-primary bg-primary px-3 hover:bg-primary/90 active:bg-primary/80 disabled:opacity-50"
-          >
-            <Text class="text-sm font-medium text-primary-foreground">
-              {t("shared.actions.save")}
-            </Text>
-          </Button>
-        </View>
       </Dialog>
     </Card>
   );
@@ -1576,59 +1555,58 @@ function AboutCard(props: {
       <Dialog
         testID="backup-restore-dialog"
         open={restorePath() !== ""}
-        animation="fade"
+        title={t("settings.modals.backup.actions.restore")}
         accessibilityLabel={t("settings.modals.backup.messages.confirmRestore")}
+        widthClass="w-[420px]"
         onOpenChange={(event) => {
           if (!event.open) restorePath.set("");
         }}
-        backdropClass="bg-black/40"
-        class="m-auto w-[420px] gap-3 rounded-2xl bg-card p-5"
+        footer={
+          <View class="flex-row items-center gap-2">
+            <Button
+              testID="backup-restore-cancel"
+              variant="secondary"
+              label={t("shared.actions.cancel")}
+              disabled={backupBusy()}
+              onPress={() => restorePath.set("")}
+            />
+            <Button
+              testID="backup-restore-confirm"
+              variant="primary"
+              label={t("settings.modals.backup.actions.restore")}
+              disabled={backupBusy()}
+              onPress={() => void restoreBackup()}
+            />
+          </View>
+        }
       >
-        <Text class="text-lg font-medium text-card-foreground">
-          {t("settings.modals.backup.actions.restore")}
-        </Text>
         <Text class="text-sm text-muted-foreground">
           {t("settings.modals.backup.messages.confirmRestore")}
         </Text>
         <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 2 }}>
           {restorePath()}
         </Text>
-        <View class="flex-row justify-end gap-2">
-          <Button
-            testID="backup-restore-cancel"
-            disabled={backupBusy()}
-            onPress={() => restorePath.set("")}
-            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8 disabled:opacity-50"
-          >
-            <Text class="text-sm text-card-foreground">{t("shared.actions.cancel")}</Text>
-          </Button>
-          <Button
-            testID="backup-restore-confirm"
-            disabled={backupBusy()}
-            onPress={() => void restoreBackup()}
-            class="h-8 flex-row items-center rounded-lg border border-primary bg-primary px-3 hover:bg-primary/90 active:bg-primary/80 disabled:opacity-50"
-          >
-            <Text class="text-sm font-medium text-primary-foreground">
-              {t("settings.modals.backup.actions.restore")}
-            </Text>
-          </Button>
-        </View>
       </Dialog>
       <Dialog
         testID="third-party-licenses-dialog"
         open={licensesOpen()}
-        animation="fade"
-        accessibilityLabel={t("shell.settings.thirdPartyLicenses")}
+        title={t("shell.settings.thirdPartyLicenses")}
+        widthClass="w-[620px]"
         onOpenChange={(event) => {
           if (!event.open) licensesOpen.set(false);
         }}
-        backdropClass="bg-black/40"
-        class="m-auto w-[620px] gap-3 rounded-2xl bg-card p-5"
+        footer={
+          <View class="flex-row items-center gap-2">
+            <Button
+              testID="third-party-licenses-close"
+              variant="secondary"
+              label={t("shared.actions.close")}
+              onPress={() => licensesOpen.set(false)}
+            />
+          </View>
+        }
       >
-        <Text class="text-lg font-medium text-card-foreground">
-          {t("shell.settings.thirdPartyLicenses")}
-        </Text>
-        <Scroll class="max-h-[420px] rounded-lg bg-background p-3">
+        <Scroll class="max-h-[420px] rounded-(--radius-control) bg-surface-2 p-3">
           <Text
             testID="third-party-licenses-text"
             class="font-mono text-xs leading-5 text-card-foreground"
@@ -1636,15 +1614,6 @@ function AboutCard(props: {
             {licensesText()}
           </Text>
         </Scroll>
-        <View class="flex-row justify-end">
-          <Button
-            testID="third-party-licenses-close"
-            onPress={() => licensesOpen.set(false)}
-            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8"
-          >
-            <Text class="text-sm text-card-foreground">{t("shared.actions.close")}</Text>
-          </Button>
-        </View>
       </Dialog>
       <View class="mt-2 gap-2">
         <SettingList title={t("shell.settings.webdav")}>
@@ -1661,7 +1630,7 @@ function AboutCard(props: {
               autoCorrect={false}
               autoCapitalize="none"
               disabled={webdavBusy()}
-              class="h-8 w-[200px] rounded-lg border border-foreground/23 bg-background px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary disabled:opacity-50"
+              class="w-[200px]"
             />
           </SettingItem>
           <SettingItem label={t("settings.modals.backup.fields.username")}>
@@ -1673,7 +1642,7 @@ function AboutCard(props: {
               autoCorrect={false}
               autoCapitalize="none"
               disabled={webdavBusy()}
-              class="h-8 w-[200px] rounded-lg border border-foreground/23 bg-background px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary disabled:opacity-50"
+              class="w-[200px]"
             />
           </SettingItem>
           <SettingItem label={t("shared.labels.password")}>
@@ -1686,7 +1655,7 @@ function AboutCard(props: {
               autoCorrect={false}
               autoCapitalize="none"
               disabled={webdavBusy()}
-              class="h-8 w-[200px] rounded-lg border border-foreground/23 bg-background px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary disabled:opacity-50"
+              class="w-[200px]"
             />
           </SettingItem>
         </SettingList>
@@ -1730,17 +1699,30 @@ function AboutCard(props: {
       <Dialog
         testID="webdav-restore-dialog"
         open={remoteOpen()}
-        animation="fade"
-        accessibilityLabel={t("shell.settings.webdav.restoreListTitle")}
+        title={t("shell.settings.webdav.restoreListTitle")}
+        widthClass="w-[460px]"
         onOpenChange={(event) => {
           if (!event.open) remoteOpen.set(false);
         }}
-        backdropClass="bg-black/40"
-        class="m-auto w-[460px] gap-3 rounded-2xl bg-card p-5"
+        footer={
+          <View class="flex-row items-center gap-2">
+            <Button
+              testID="webdav-restore-cancel"
+              variant="secondary"
+              label={t("shared.actions.cancel")}
+              disabled={webdavBusy()}
+              onPress={() => remoteOpen.set(false)}
+            />
+            <Button
+              testID="webdav-restore-confirm"
+              variant="primary"
+              label={t("settings.modals.backup.actions.restore")}
+              disabled={webdavBusy() || selectedRemote() === ""}
+              onPress={() => void restoreWebdav()}
+            />
+          </View>
+        }
       >
-        <Text class="text-lg font-medium text-card-foreground">
-          {t("shell.settings.webdav.restoreListTitle")}
-        </Text>
         <If when={remoteFiles().length === 0}>
           <Text testID="webdav-no-backups" class="text-sm text-muted-foreground">
             {t("shell.settings.webdav.noBackups")}
@@ -1752,12 +1734,9 @@ function AboutCard(props: {
               <Button
                 testID={`webdav-file-${index()}`}
                 accessibilityLabel={file().filename}
+                variant="secondary"
                 onPress={() => selectedRemote.set(file().filename)}
-                class={`flex-row items-center justify-between gap-3 rounded-lg border px-3 py-2 ${
-                  selectedRemote() === file().filename
-                    ? "border-primary bg-primary/10"
-                    : "border-border hover:bg-foreground/4"
-                }`}
+                class={`h-auto justify-start py-2 ${selectedRemote() === file().filename ? "border-primary bg-primary/12" : ""}`}
               >
                 <View class="min-w-0 flex-1">
                   <Text class="text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
@@ -1778,26 +1757,6 @@ function AboutCard(props: {
             {webdavError()}
           </Text>
         </If>
-        <View class="flex-row justify-end gap-2">
-          <Button
-            testID="webdav-restore-cancel"
-            disabled={webdavBusy()}
-            onPress={() => remoteOpen.set(false)}
-            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8 disabled:opacity-50"
-          >
-            <Text class="text-sm text-card-foreground">{t("shared.actions.cancel")}</Text>
-          </Button>
-          <Button
-            testID="webdav-restore-confirm"
-            disabled={webdavBusy() || selectedRemote() === ""}
-            onPress={() => void restoreWebdav()}
-            class="h-8 flex-row items-center rounded-lg border border-primary bg-primary px-3 hover:bg-primary/90 active:bg-primary/80 disabled:opacity-50"
-          >
-            <Text class="text-sm font-medium text-primary-foreground">
-              {t("settings.modals.backup.actions.restore")}
-            </Text>
-          </Button>
-        </View>
       </Dialog>
     </Card>
   );

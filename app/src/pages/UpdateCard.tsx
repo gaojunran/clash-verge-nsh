@@ -3,12 +3,12 @@
 // for this installation (directory, AppImage or deb) with progress, an
 // installing state and a restart prompt; failures keep the release page link.
 import { openUrl, signal, Text, View } from "nsh";
-import { Button } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import { afterFirstFrame } from "../first-frame";
 import cloudDownload from "../../assets/icons/ui/cloud-download.svg";
 import close from "../../assets/icons/ui/close.svg";
+import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { IconButton } from "../components/IconButton";
 
@@ -33,21 +33,16 @@ function UpdateButton(props: {
   disabled?: boolean;
   onPress: () => void;
 }) {
-  const tone = props.primary
-    ? "border-primary bg-primary hover:bg-primary/90"
-    : "border-border hover:bg-foreground/4 active:bg-foreground/8";
   return (
     <Button
       testID={props.testID}
       accessibilityLabel={props.label}
+      variant={props.primary ? "primary" : "secondary"}
+      label={props.label}
       disabled={props.disabled}
       onPress={props.onPress}
-      class={`h-7 flex-row items-center rounded-lg border px-2.5 disabled:opacity-50 ${tone}`}
-    >
-      <Text class={`text-xs font-medium ${props.primary ? "text-primary-foreground" : "text-card-foreground"}`}>
-        {props.label}
-      </Text>
-    </Button>
+      class="px-2.5"
+    />
   );
 }
 

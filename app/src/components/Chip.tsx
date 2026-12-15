@@ -1,42 +1,37 @@
-// MUI's small `Chip` as upstream uses it: filled in a tone for a delay or a mode,
-// outlined for a capability (`current-proxy-card.tsx:1118-1145`).
+// A compact label: neutral surface and text, with a state dot or text color for
+// semantic tones; no filled color capsules (`docs/native-design-plan.md` §5.2).
 import { Text, View } from "nsh";
 
 export type ChipTone = "neutral" | "primary" | "success" | "warning" | "error";
 
-// The text on a filled chip is MUI's contrast text for that color, which for
-// success flips between the two themes.
-const FILLED: Record<ChipTone, [string, string]> = {
-  neutral: ["bg-foreground/8", "text-foreground"],
-  primary: ["bg-primary", "text-primary-foreground"],
-  success: ["bg-success", "text-white dark:text-black/87"],
-  warning: ["bg-warning", "text-black/87"],
-  error: ["bg-destructive", "text-destructive-foreground"],
+const TEXT: Record<ChipTone, string> = {
+  neutral: "text-muted-foreground",
+  primary: "text-primary",
+  success: "text-success",
+  warning: "text-warning",
+  error: "text-destructive",
 };
 
-const SOFT: Record<ChipTone, [string, string]> = {
-  neutral: ["bg-foreground/8", "text-foreground"],
-  primary: ["bg-primary/10", "text-primary"],
-  success: ["bg-success/10", "text-success"],
-  warning: ["bg-warning/10", "text-warning"],
-  error: ["bg-destructive/10", "text-destructive"],
-};
-
-const OUTLINED: Record<ChipTone, [string, string]> = {
-  neutral: ["border-foreground/25", "text-foreground"],
-  primary: ["border-primary/50", "text-primary"],
-  success: ["border-success/50", "text-success"],
-  warning: ["border-warning/50", "text-warning"],
-  error: ["border-destructive/50", "text-destructive"],
+const DOT: Record<ChipTone, string> = {
+  neutral: "bg-muted-foreground",
+  primary: "bg-primary",
+  success: "bg-success",
+  warning: "bg-warning",
+  error: "bg-destructive",
 };
 
 export function Chip(props: { label: string; tone?: ChipTone; outlined?: boolean; soft?: boolean }) {
-  const look = () => (props.outlined ? OUTLINED : props.soft ? SOFT : FILLED)[props.tone ?? "neutral"];
+  const tone = () => props.tone ?? "neutral";
   return (
     <View
-      class={`h-6 shrink-0 justify-center rounded-full px-2 ${props.outlined ? "border" : ""} ${look()[0]}`}
+      class={`h-6 shrink-0 flex-row items-center gap-1.5 rounded-full border border-separator px-2 ${
+        props.outlined ? "bg-transparent" : "bg-surface-2"
+      }`}
     >
-      <Text class={`text-[13px] ${look()[1]}`}>{props.label}</Text>
+      <If when={tone() !== "neutral"}>
+        <View class={`size-1.5 shrink-0 rounded-full ${DOT[tone()]}`} />
+      </If>
+      <Text class={`text-[12px] font-medium ${TEXT[tone()]}`}>{props.label}</Text>
     </View>
   );
 }

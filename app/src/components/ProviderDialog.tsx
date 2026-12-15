@@ -1,18 +1,19 @@
 // Upstream's `ProviderButton` (`src/components/proxy/provider-button.tsx`): the
 // proxies page header's "Proxy Provider" dialog, listing each core provider with
 // its type, vehicle, update time and node count. A row's Update asks the core to
-// fetch it again (`PUT /providers/proxies/{name}`), then re-reads the list so
-// the new `updatedAt` is what the row shows.
+// fetch it again (`PUT /providers/proxies/{name}`), then re-reads the list so the
+// new `updatedAt` is what the row shows.
 import { List, signal, Text, View } from "nsh";
-import { Button, Dialog } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import router from "../../assets/icons/ui/router.svg";
 import retry from "../../assets/icons/ui/retry.svg";
+import { formatProviderTime, type ProxyProviderSummary } from "../provider";
+import { Button } from "./Button";
 import { Chip } from "./Chip";
+import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { TypeBadge } from "./TypeBadge";
-import { formatProviderTime, type ProxyProviderSummary } from "../provider";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -105,12 +106,13 @@ export function ProviderButton(props: {
         <Button
           testID="proxies-providers-button"
           accessibilityLabel={t("proxies.page.provider.title")}
+          variant="secondary"
           disabled={props.unavailable}
           onPress={show}
-          class="h-8 flex-row items-center gap-1.5 rounded-lg border border-primary px-2.5 hover:bg-primary/10 active:bg-primary/15 disabled:border-warning disabled:opacity-60 disabled:text-warning"
+          class="gap-1.5 px-2.5"
         >
           <Icon src={router} size={16} class="tint-primary" />
-          <Text class="text-[13px] font-medium text-primary">
+          <Text class="text-sm font-medium text-primary">
             {t("proxies.page.provider.title")}
           </Text>
         </Button>
@@ -119,30 +121,31 @@ export function ProviderButton(props: {
       <Dialog
         testID="proxies-providers-dialog"
         open={open()}
-        animation="fade"
-        accessibilityLabel={t("proxies.page.provider.title")}
+        title={t("proxies.page.provider.title")}
+        widthClass="w-[560px]"
+        headerAction={
+          <Button
+            testID="proxies-providers-update-all"
+            variant="primary"
+            label={t("proxies.page.provider.actions.updateAll")}
+            disabled={updating().length > 0}
+            onPress={() => void updateAll()}
+          />
+        }
         onOpenChange={(event) => {
           if (!event.open) open.set(false);
         }}
-        backdropClass="bg-black/40"
-        class="m-auto w-[560px] gap-3 rounded-2xl bg-card p-5"
+        footer={
+          <View class="flex-row items-center gap-2">
+            <Button
+              testID="proxies-providers-close"
+              variant="secondary"
+              label={t("shared.actions.close")}
+              onPress={() => open.set(false)}
+            />
+          </View>
+        }
       >
-        <View class="flex-row items-center justify-between gap-3">
-          <Text class="text-lg font-medium text-card-foreground">
-            {t("proxies.page.provider.title")}
-          </Text>
-          <Button
-            testID="proxies-providers-update-all"
-            disabled={updating().length > 0}
-            onPress={() => void updateAll()}
-            class="h-7 flex-row items-center gap-1 rounded-lg bg-primary px-2.5 hover:bg-primary/90 active:bg-primary/80 disabled:opacity-50"
-          >
-            <Text class="text-xs font-medium text-primary-foreground">
-              {t("proxies.page.provider.actions.updateAll")}
-            </Text>
-          </Button>
-        </View>
-
         <If when={failure() !== ""}>
           <Text testID="proxies-providers-error" class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
             {failure()}
@@ -175,7 +178,7 @@ export function ProviderButton(props: {
           {(provider) => (
             <View
               testID={`provider-row-${provider().name}`}
-              class="mb-2 flex-row items-center gap-3 rounded-lg bg-background px-3 py-2.5"
+              class="mb-2 flex-row items-center gap-3 rounded-(--radius-control) bg-surface-2 px-3 py-2.5"
             >
               <View class="min-w-0 flex-1 gap-1">
                 <View class="flex-row flex-wrap items-center gap-1.5">
@@ -204,9 +207,10 @@ export function ProviderButton(props: {
               <Button
                 testID={`provider-update-${provider().name}`}
                 accessibilityLabel={`${t("proxies.page.provider.actions.update")} ${provider().name}`}
+                variant="secondary"
                 disabled={updating().includes(provider().name)}
                 onPress={() => void updateOne(provider().name)}
-                class="h-7 flex-row items-center gap-1 rounded-lg border border-primary px-2 hover:bg-primary/10 active:bg-primary/15 disabled:opacity-40"
+                class="gap-1 px-2"
               >
                 <Icon src={retry} size={14} class="tint-primary" />
                 <Text class="text-xs text-primary">
@@ -218,16 +222,6 @@ export function ProviderButton(props: {
             </View>
           )}
         </List>
-
-        <View class="flex-row justify-end">
-          <Button
-            testID="proxies-providers-close"
-            onPress={() => open.set(false)}
-            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8"
-          >
-            <Text class="text-sm text-card-foreground">{t("shared.actions.close")}</Text>
-          </Button>
-        </View>
       </Dialog>
     </View>
   );

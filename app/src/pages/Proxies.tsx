@@ -6,7 +6,6 @@
 // the same search and sort. Hidden groups and nodes stay out of the list unless
 // asked for; group icons follow upstream's `enable_group_icon` rules.
 import { cleanup, computed, effect, Image, List, signal, Storage, Text, View } from "nsh";
-import { Button, Dialog, Input, Select, Switch, type SelectItem } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import { perfMark } from "../perf";
@@ -15,9 +14,14 @@ import chevron from "../../assets/icons/ui/chevron.svg";
 import clear from "../../assets/icons/ui/clear.svg";
 import close from "../../assets/icons/ui/close.svg";
 import delayTest from "../../assets/icons/ui/delay-test.svg";
-import dropdown from "../../assets/icons/ui/dropdown.svg";
 import link from "../../assets/icons/ui/link.svg";
+import { Button } from "../components/Button";
 import { Chip } from "../components/Chip";
+import { Dialog } from "../components/Dialog";
+import { FieldSelect, SelectMenu } from "../components/FieldSelect";
+import { Input } from "../components/Input";
+import { SegmentedControl } from "../components/SegmentedControl";
+import { ToggleSwitch } from "../components/ToggleSwitch";
 import { Empty } from "../components/Empty";
 import { ErrorState } from "../components/ErrorState";
 import { Icon } from "../components/Icon";
@@ -250,63 +254,36 @@ function ModeSwitch(props: {
   onSwitch: (mode: string) => void;
 }) {
   return (
-    <View class="flex-row overflow-hidden rounded-lg border border-foreground/23">
-      <Each of={MODES}>
-        {(entry, index) => (
-          <Button
-            testID={`proxies-mode-${entry().mode}`}
-            accessibilityLabel={t(entry().label)}
-            selected={props.mode === entry().mode}
-            disabled={props.busy}
-            onPress={() => props.onSwitch(entry().mode)}
-            class="h-8 items-center justify-center px-3 disabled:opacity-50"
-            classList={{
-              "border-l border-foreground/23": index() > 0,
-              "bg-primary": props.mode === entry().mode,
-              "hover:bg-foreground/6": props.mode !== entry().mode,
-            }}
-          >
-            <Text
-              class="text-[13px] font-medium"
-              classList={{
-                "text-primary-foreground": props.mode === entry().mode,
-                "text-foreground": props.mode !== entry().mode,
-              }}
-            >
-              {t(entry().label)}
-            </Text>
-          </Button>
-        )}
-      </Each>
-    </View>
+    <SegmentedControl
+      items={MODES.map((entry) => ({
+        value: entry.mode,
+        label: t(entry.label),
+        testID: `proxies-mode-${entry.mode}`,
+      }))}
+      value={props.mode}
+      disabled={props.busy}
+      onChange={props.onSwitch}
+    />
   );
 }
 
 function SortSelect(props: { value: SortMode; onChange: (mode: SortMode) => void }) {
-  const items = (): SelectItem[] =>
+  const items = (): { value: string; title: string }[] =>
     SORTS.map((entry) => ({ value: entry.mode, title: t(entry.label) }));
   const display = () =>
     t(SORTS.find((entry) => entry.mode === props.value)?.label ?? SORTS[0].label);
   return (
-    <Select
+    <SelectMenu
       testID="proxies-sort"
-      accessibilityLabel={t("shell.proxies.sort")}
+      label={t("shell.proxies.sort")}
+      widthClass="w-[144px]"
       items={items()}
       value={props.value}
-      onChange={(event) => {
-        const next = SORTS.find((entry) => entry.mode === event.value)?.mode;
+      display={display()}
+      onChange={(value) => {
+        const next = SORTS.find((entry) => entry.mode === value)?.mode;
         if (next) props.onChange(next);
       }}
-      popupClass="max-h-[320px] rounded-lg bg-popover py-1 shadow-lg"
-      itemClass="px-3 py-1.5 text-sm text-popover-foreground focus:bg-foreground/6 selected:bg-primary/12"
-      trigger={
-        <View class="h-8 w-[144px] flex-row items-center rounded-lg border border-foreground/23 bg-card pl-2.5 pr-1.5 hover:border-foreground focus-visible:border-2 focus-visible:border-primary">
-          <Text class="flex-1 text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
-            {display()}
-          </Text>
-          <Icon src={dropdown} size={16} class="ml-1.5 tint-muted-foreground" />
-        </View>
-      }
     />
   );
 }
@@ -353,9 +330,10 @@ function GroupHeaderRow(props: {
         <Button
           testID={`delay-${header().group.name}`}
           accessibilityLabel={t("shell.proxies.testAll")}
+          variant="secondary"
           disabled={props.busy}
           onPress={() => props.onMeasure(header().group)}
-          class="h-7 flex-row items-center gap-1 rounded-lg border border-foreground/23 px-2 hover:bg-foreground/6 disabled:opacity-40"
+          class="gap-1 px-2"
         >
           <Icon src={delayTest} size={16} class="tint-foreground" />
           <Text class="text-xs text-foreground">{t("shell.proxies.testAll")}</Text>
@@ -473,22 +451,15 @@ function ChainGroupSelect(props: {
     return group ? `${group.name} (${group.type})` : "-";
   };
   return (
-    <Select
+    <FieldSelect
       testID="proxies-chain-group"
-      accessibilityLabel={t("proxies.page.rules.select")}
+      label={t("proxies.page.rules.select")}
+      showLabel={false}
+      widthClass="w-[190px]"
       items={items()}
       value={props.value}
-      onChange={(event) => props.onChange(event.value ?? "")}
-      popupClass="max-h-[320px] rounded-lg bg-popover py-1 shadow-lg"
-      itemClass="px-3 py-1.5 text-sm text-popover-foreground focus:bg-foreground/6 selected:bg-primary/12"
-      trigger={
-        <View class="h-8 min-w-[140px] max-w-[220px] flex-row items-center rounded-lg border border-foreground/23 bg-card pl-2.5 pr-1.5 hover:border-foreground">
-          <Text class="flex-1 text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
-            {display()}
-          </Text>
-          <Icon src={dropdown} size={16} class="ml-1.5 tint-muted-foreground" />
-        </View>
-      }
+      display={display()}
+      onChange={(value) => props.onChange(value)}
     />
   );
 }
@@ -541,19 +512,12 @@ function ChainPanel(props: {
           </If>
           <Button
             testID="proxies-chain-connect"
+            variant={props.connected ? "danger" : "primary"}
             disabled={props.busy || props.connectDisabled}
             onPress={props.onConnect}
-            class="h-7 flex-row items-center gap-1 rounded-lg px-2.5 disabled:opacity-40"
-            classList={{
-              "bg-destructive hover:bg-destructive/90": props.connected,
-              "bg-success hover:bg-success/90": !props.connected,
-            }}
-          >
-            <If when={!props.connected}>
-              <Icon src={link} size={14} class="tint-white" />
-            </If>
-            <Text class="text-xs font-medium text-white">{connectLabel()}</Text>
-          </Button>
+            class="gap-1 px-2"
+            label={connectLabel()}
+          />
         </View>
       </View>
 
@@ -590,12 +554,12 @@ function ChainPanel(props: {
             </Text>
             <Button
               testID="proxies-chain-exit"
+              variant="secondary"
               disabled={props.busy}
+              label={t("shared.actions.close")}
               onPress={props.onExit}
-              class="h-7 flex-row items-center rounded-lg border border-border px-2.5 hover:bg-foreground/4"
-            >
-              <Text class="text-xs text-card-foreground">{t("shared.actions.close")}</Text>
-            </Button>
+              class="px-2.5"
+            />
           </View>
         }
       >
@@ -1118,14 +1082,11 @@ export function ProxiesPage() {
         <Button
           testID="proxies-chain-toggle"
           accessibilityLabel={t("proxies.page.actions.toggleChain")}
+          variant={chainMode() ? "primary" : "secondary"}
           selected={chainMode()}
           disabled={busy()}
           onPress={() => void toggleChainMode()}
-          class="h-8 flex-row items-center gap-1.5 rounded-lg border px-2.5 active:opacity-80 disabled:opacity-50"
-          classList={{
-            "border-primary bg-primary text-primary-foreground hover:bg-primary/90": chainMode(),
-            "border-foreground/23 bg-card text-card-foreground hover:bg-foreground/6": !chainMode(),
-          }}
+          class="gap-1.5 px-2.5"
         >
           <Icon
             src={link}
@@ -1133,11 +1094,7 @@ export function ProxiesPage() {
             class={chainMode() ? "tint-primary-foreground" : "tint-foreground"}
           />
           <Text
-            class="text-[13px] font-medium"
-            classList={{
-              "text-primary-foreground": chainMode(),
-              "text-card-foreground": !chainMode(),
-            }}
+            class={`text-sm font-medium ${chainMode() ? "text-primary-foreground" : "text-foreground"}`}
           >
             {t("proxies.page.actions.toggleChain")}
           </Text>
@@ -1147,41 +1104,35 @@ export function ProxiesPage() {
       <Dialog
         testID="proxies-chain-confirm"
         open={chainConfirm()}
-        animation="fade"
+        title={t("proxies.page.chain.header")}
         accessibilityLabel={t("proxies.page.actions.toggleChain")}
+        widthClass="w-[470px]"
         onOpenChange={(event) => {
           if (!event.open) chainConfirm.set(false);
         }}
-        backdropClass="bg-black/40"
-        class="m-auto w-[470px] gap-3 rounded-2xl bg-card p-5"
+        footer={
+          <View class="flex-row items-center gap-2">
+            <Button
+              testID="proxies-chain-confirm-cancel"
+              variant="secondary"
+              label={t("shared.actions.cancel")}
+              onPress={() => chainConfirm.set(false)}
+            />
+            <Button
+              testID="proxies-chain-confirm-ok"
+              variant="primary"
+              label={t("shared.actions.confirm")}
+              onPress={() => {
+                chainConfirm.set(false);
+                applyChainMode(true);
+              }}
+            />
+          </View>
+        }
       >
-        <Text class="text-lg font-bold text-card-foreground">
-          {t("proxies.page.chain.header")}
-        </Text>
         <Text class="text-sm text-muted-foreground">
           {t("proxies.page.chain.instruction")}
         </Text>
-        <View class="flex-row justify-end gap-2">
-          <Button
-            testID="proxies-chain-confirm-cancel"
-            onPress={() => chainConfirm.set(false)}
-            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8"
-          >
-            <Text class="text-sm text-card-foreground">{t("shared.actions.cancel")}</Text>
-          </Button>
-          <Button
-            testID="proxies-chain-confirm-ok"
-            onPress={() => {
-              chainConfirm.set(false);
-              applyChainMode(true);
-            }}
-            class="h-8 flex-row items-center rounded-lg bg-primary px-3 hover:bg-primary/90 active:bg-primary/80"
-          >
-            <Text class="text-sm font-medium text-primary-foreground">
-              {t("shared.actions.confirm")}
-            </Text>
-          </Button>
-        </View>
       </Dialog>
 
       <PageContent>
@@ -1193,18 +1144,16 @@ export function ProxiesPage() {
             onChange={({ value }) => query.set(value)}
             placeholder={t("shell.proxies.search")}
             autoCorrect={false}
-            class="h-8 min-w-[160px] flex-1 rounded-lg border border-foreground/23 bg-card px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary"
+            class="min-w-[160px] flex-1"
           />
           <SortSelect value={sort()} onChange={(next) => sort.set(next)} />
           <View class="flex-row items-center gap-1.5">
             <Text class="text-sm text-card-foreground">{t("shell.proxies.showHidden")}</Text>
-            <Switch
+            <ToggleSwitch
               testID="proxies-show-hidden"
-              accessibilityLabel={t("shell.proxies.showHidden")}
+              label={t("shell.proxies.showHidden")}
               checked={showHidden()}
-              onChange={(event) => showHidden.set(event.checked)}
-              trackClass="w-9 rounded-full bg-foreground/20 p-0.5 transition-colors checked:bg-primary"
-              thumbClass="size-4 rounded-full bg-white transition-transform checked:translate-x-4"
+              onChange={(checked) => showHidden.set(checked)}
             />
           </View>
         </View>

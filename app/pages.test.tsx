@@ -17,6 +17,9 @@ import {
 import { invalidBypassEntries, normalizeBypass } from "./src/bypass";
 import { startCoreExitWatcher } from "./src/notify";
 import { formatProviderTime } from "./src/provider";
+import { BUTTON_BASE_CLASS, buttonClass } from "./src/components/Button";
+import { INPUT_BASE_CLASS } from "./src/components/Input";
+import { SEGMENTED_INDICATOR_CLASS } from "./src/components/SegmentedControl";
 
 /** One group with two nodes, the shape `ProxyViewV1` serializes to. */
 const VIEW = {
@@ -4054,4 +4057,83 @@ test("switching to settings and home reads page data through the async loaders, 
   expect(loadCalls).toContain("loadVerge");
   expect(loadCalls).toContain("loadProfileSummary");
   expect(loadCalls).toContain("loadSystemInfo");
+});
+
+test("the control layer keeps its five state classes and reduced-motion transitions", () => {
+  for (const variant of ["primary", "secondary", "ghost", "danger"] as const) {
+    const cls = buttonClass(variant);
+    expect(cls).toContain("hover:");
+    expect(cls).toContain("active:");
+    expect(cls).toContain("focus-visible:ring-2");
+    expect(cls).toContain("disabled:opacity-45");
+    expect(cls).toContain("motion-reduce:transition-none");
+    expect(cls).toContain("h-(--control-height)");
+    expect(cls).toContain("rounded-(--radius-control)");
+  }
+  expect(BUTTON_BASE_CLASS).toContain("transition-colors");
+  expect(INPUT_BASE_CLASS).toContain("focus:border-primary");
+  expect(INPUT_BASE_CLASS).toContain("focus:ring-2 focus:ring-primary");
+  expect(INPUT_BASE_CLASS).toContain("disabled:opacity-45");
+  expect(INPUT_BASE_CLASS).toContain("motion-reduce:transition-none");
+  expect(SEGMENTED_INDICATOR_CLASS).toContain("transition-transform");
+  expect(SEGMENTED_INDICATOR_CLASS).toContain("motion-reduce:transition-none");
+  expect(SEGMENTED_INDICATOR_CLASS).not.toContain("translate-y");
+});
+
+test("the controls showcase follows platform tokens and drives every control state", async () => {
+  const platforms: ["macos" | "windows" | "linux", number, number][] = [
+    ["macos", 28, 46],
+    ["windows", 32, 53],
+    ["linux", 34, 56],
+  ];
+  for (const [os, height, toggleWidth] of platforms) {
+    const app = await open("./App.tsx", {
+      ...DESKTOP,
+      platform: os,
+      colorScheme: "light",
+      modules: modules({
+        "Native.verge": JSON.stringify({ start_page: "/__controls", theme_mode: "light", language: "en" }),
+        "Native.systemLanguage": "en",
+      }),
+    });
+    await app.waitFor("id:controls-page");
+    expect(app.layout("id:controls-btn-primary")?.height).toBe(height);
+    expect(app.layout("id:controls-input")?.height).toBe(height);
+    expect(app.layout("id:controls-toggle-off")?.height).toBe(height);
+    expect(app.layout("id:controls-toggle-off")?.width).toBe(toggleWidth);
+    expect(app.layout("id:controls-segmented")?.height).toBe(height);
+    expect(app.layout("id:controls-icon-play")?.height).toBe(height);
+
+    if (os !== "linux") continue;
+    expect(app.accessibility("id:controls-toggle-on")?.checked).toBe("true");
+    await app.press("id:controls-toggle-off");
+    expect(app.accessibility("id:controls-toggle-off")?.checked).toBe("true");
+    await expect(app.press("id:controls-toggle-disabled-off")).rejects.toMatchObject({
+      code: "ERR_NSH_TEST_DISABLED",
+    });
+    expect(app.viewStyle("id:controls-btn-disabled")?.effectiveOpacity).toBeLessThan(1);
+
+    const rest = app.viewStyle("id:controls-btn-secondary")?.backgroundColor;
+    await app.hover("id:controls-btn-secondary");
+    expect(app.viewStyle("id:controls-btn-secondary")?.backgroundColor).not.toBe(rest);
+
+    expect(app.accessibility("id:controls-seg-rule")?.selected).toBe(true);
+    await app.press("id:controls-seg-global");
+    expect(app.accessibility("id:controls-seg-global")?.selected).toBe(true);
+    expect(app.accessibility("id:controls-seg-rule")?.selected).toBe(false);
+
+    await app.press("id:controls-select");
+    await app.press("text:Global >> nth=1");
+    expect(app.accessibility("label:Mode")?.value).toBe("Global");
+
+    await app.press("id:controls-dialog-open");
+    await app.waitFor("id:controls-dialog");
+    const texts = app.texts();
+    expect(texts).toContain("Sample dialog");
+    expect(texts).toContain("Unified header, body and actions");
+    expect(texts).toContain("Cancel");
+    expect(texts).toContain("Confirm");
+    await app.press("id:controls-dialog-cancel");
+    await app.waitUntil(() => !app.shows("id:controls-dialog"));
+  }
 });
