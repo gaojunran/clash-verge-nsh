@@ -9,7 +9,7 @@ import { cleanup, computed, effect, Image, List, signal, Storage, Text, View } f
 import { Button, Dialog, Input, Select, Switch, type SelectItem } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
-import { perfMark, perfMode } from "../perf";
+import { perfMark } from "../perf";
 import checkCircle from "../../assets/icons/ui/check-circle.svg";
 import chevron from "../../assets/icons/ui/chevron.svg";
 import clear from "../../assets/icons/ui/clear.svg";
@@ -729,15 +729,11 @@ export function ProxiesPage() {
   // A delay changes without anyone pressing anything — a url-test group picks again, a
   // health check runs — so the list follows the core rather than the last read, on
   // upstream's 15-second refetch cadence (`proxy-groups.tsx`).
-  const tick = perfMode.includes("no-15s")
-    ? 0
-    : setInterval(() => {
-        perfMark("proxies-15s-tick");
-        void load();
-      }, 15000);
-  cleanup(() => {
-    if (tick !== 0) clearInterval(tick);
-  });
+  const tick = setInterval(() => {
+    perfMark("proxies-15s-tick");
+    void load();
+  }, 15000);
+  cleanup(() => clearInterval(tick));
 
   const switchMode = async (next: string) => {
     busy.set(true);
@@ -1293,7 +1289,7 @@ export function ProxiesPage() {
             each={listItems()}
             keyExtractor={(item) => item.key}
             stickyHeaderIndices={headerIndices()}
-            estimatedItemSize={perfMode.includes("fixed-height") ? 48 : 64}
+            estimatedItemSize={64}
             style={{ flex: 1 }}
             empty={
               <Empty

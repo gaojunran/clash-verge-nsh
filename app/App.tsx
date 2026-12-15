@@ -1,6 +1,6 @@
 // The app shell: a window of the app's own title bar, the sidebar of the eight
 // pages, and the page the sidebar selects.
-import { perfEnabled, perfMark, perfMode } from "./src/perf";
+import { perfEnabled, perfMark } from "./src/perf";
 import { cleanup, effect, mount, setColorScheme, signal, Clipboard, UrlScheme } from "nsh";
 import { Application, Tray, Window } from "nsh/desktop";
 import { t } from "nsh/i18n";
@@ -58,24 +58,18 @@ function AppRoot() {
   // The tray lives above the window: it must exist when the window is hidden by
   // a silent start, so it is set here rather than in the Shell.
   const trayModel = createTrayModel(trayEnvironment(), () => showMainWindow());
-  perfMark("tray-model-built");
   const trayState = signal(trayModel.state());
   cleanup(trayModel.subscribe((state) => trayState.set(state)));
-  const experiments = new Set(perfMode.split(/[,+]/).map((entry) => entry.trim()));
-  const trayTick = experiments.has("no-poll")
-    ? 0
-    : setInterval(() => {
-        perfMark("tray-tick");
-        void trayModel.refresh().then(() => perfMark("tray-refresh-done"));
-      }, 1000);
-  if (trayTick !== 0) cleanup(() => clearInterval(trayTick));
-  const autoUpdateTick = experiments.has("no-poll")
-    ? 0
-    : setInterval(() => {
-        perfMark("autoupdate-tick");
-        void pollProfileAutoUpdate();
-      }, 1000);
-  if (autoUpdateTick !== 0) cleanup(() => clearInterval(autoUpdateTick));
+  const trayTick = setInterval(() => {
+    perfMark("tray-tick");
+    void trayModel.refresh().then(() => perfMark("tray-refresh-done"));
+  }, 1000);
+  cleanup(() => clearInterval(trayTick));
+  const autoUpdateTick = setInterval(() => {
+    perfMark("autoupdate-tick");
+    void pollProfileAutoUpdate();
+  }, 1000);
+  cleanup(() => clearInterval(autoUpdateTick));
 
   // The proxy guard, streams and launch core start after the first frame, so
   // the first render waits for none of their work. The guard runs in Rust; its
@@ -83,7 +77,7 @@ function AppRoot() {
   effect(() => {
     afterFirstFrame(() => {
       perfMark("launch-effect-start");
-      if (!experiments.has("no-streams")) startStreams();
+      startStreams();
       Native.startProxyGuard();
       Native.startProfileAutoUpdate();
       void Native.startCoreOnLaunch()
@@ -95,33 +89,28 @@ function AppRoot() {
       void Native.replayProxyChain().catch((error) =>
         console.warn(`replaying the persisted proxy chain failed: ${error}`),
       );
-      if (!experiments.has("no-poll")) {
-        void pollProfileAutoUpdate();
-        void trayModel.refresh();
-      }
+      void pollProfileAutoUpdate();
+      void trayModel.refresh();
     });
   });
 
   const trayTooltip = signal(formatTrayTooltip(0, 0));
-  if (!experiments.has("no-poll")) {
-    cleanup(
-      startTrayTooltip(
-        () => ({ up: traffic().up, down: traffic().down }),
-        (tooltip) => trayTooltip.set(tooltip),
-      ),
-    );
+  cleanup(
+    startTrayTooltip(
+      () => ({ up: traffic().up, down: traffic().down }),
+      (tooltip) => trayTooltip.set(tooltip),
+    ),
+  );
 
-    cleanup(
-      startCoreExitWatcher(
-        () => Native.coreStatus(),
-        (message) =>
-          notifyEvent("clash-verge-core", t("shell.notify.coreExited", { message })),
-      ),
-    );
-  }
+  cleanup(
+    startCoreExitWatcher(
+      () => Native.coreStatus(),
+      (message) =>
+        notifyEvent("clash-verge-core", t("shell.notify.coreExited", { message })),
+    ),
+  );
 
   effect(() => {
-    perfMark("tray-effect-start");
     language();
     Tray.set({
       icon: trayIcon,
@@ -129,7 +118,6 @@ function AppRoot() {
       onClick: () => showMainWindow(),
       menu: buildTrayMenu(trayState(), trayModel.actions),
     });
-    perfMark("tray-effect-done");
   });
   cleanup(() => Tray.set(null));
 
@@ -141,10 +129,8 @@ function AppRoot() {
   cleanup(stopLinks);
 
   effect(() => {
-    perfMark("hotkeys-effect-start");
     hotkeysVersion();
     syncHotkeys();
-    perfMark("hotkeys-effect-done");
   });
   cleanup(() => clearHotkeys());
 
