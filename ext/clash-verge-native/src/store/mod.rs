@@ -16,6 +16,7 @@ pub mod apply;
 pub mod backup;
 pub mod clash;
 pub mod dirs;
+pub(crate) mod encrypt;
 pub mod io;
 // The index's own types are upstream's (`clash-verge-profile`), which the web
 // target does not build (`docs/p2-runtime.md` §1.6).
@@ -25,6 +26,9 @@ pub mod profiles;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod subscription;
 pub mod verge;
+// WebDAV backup listing, upload and restore; native only.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod webdav;
 
 use clash::IClashTemp;
 pub use dirs::Paths;
@@ -44,6 +48,14 @@ const SCRIPT_UID: &str = "Script";
 /// Upstream's default `dns` patch as JSON, for the DNS overwrite switch.
 pub fn dns_template_json() -> String {
     IClashTemp::default_dns_json()
+}
+
+/// One backup file reported by a WebDAV PROPFIND list.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, JsObject)]
+pub struct WebdavFile {
+    pub filename: String,
+    pub last_modified: String,
+    pub content_length: u64,
 }
 
 /// What the shell shows about the store: where the app keeps its files, and how
@@ -168,6 +180,26 @@ mod web {
         Err(NO_FILES.into())
     }
 
+    pub async fn webdav_test(
+        _url: String,
+        _username: String,
+        _password: String,
+    ) -> Result<(), String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn webdav_backup() -> Result<String, String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn webdav_list() -> Result<Vec<super::WebdavFile>, String> {
+        Err(NO_FILES.into())
+    }
+
+    pub async fn webdav_restore(_filename: String) -> Result<(), String> {
+        Err(NO_FILES.into())
+    }
+
     pub async fn update_all_profiles() -> Result<crate::render::ProfileUpdateAll, String> {
         Err(NO_FILES.into())
     }
@@ -197,7 +229,8 @@ pub use native::{
     import_backup, import_local_profile, import_profile, lock_write, patch_clash, patch_verge,
     paths, pick_backup_file, pick_backup_save_path, pick_profile_file, read_profile_file,
     reconcile_tun_unavailable, reload, reorder_profile, save_profile_file, select_profile,
-    update_all_profiles, update_profile, verge_json,
+    update_all_profiles, update_profile, verge_json, webdav_backup, webdav_list, webdav_restore,
+    webdav_test,
 };
 /// The other layers' tests build a home with it; the store's own call it directly.
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -211,6 +244,7 @@ pub use web::{
     import_local_profile, import_profile, patch_clash, patch_verge, paths, pick_backup_file,
     pick_backup_save_path, pick_profile_file, read_profile_file, reload, reorder_profile,
     save_profile_file, select_profile, update_all_profiles, update_profile, verge_json,
+    webdav_backup, webdav_list, webdav_restore, webdav_test,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -226,7 +260,7 @@ mod native {
 
     use super::{
         AppInfo, CLASH_HEADER, IClashTemp, IVerge, MERGE_UID, PROFILES_HEADER, Paths, SCRIPT_UID,
-        VERGE_HEADER, apply, backup, io, profiles,
+        VERGE_HEADER, apply, backup, io, profiles, webdav,
     };
 
     /// What rendering a profile produced (`src-tauri/src/config/runtime.rs:6`).
@@ -618,6 +652,22 @@ mod native {
 
     pub async fn import_backup(path: String) -> Result<(), String> {
         backup::import_to(config(), &std::path::PathBuf::from(path)).await
+    }
+
+    pub async fn webdav_test(url: String, username: String, password: String) -> Result<(), String> {
+        webdav::test(&url, &username, &password).await
+    }
+
+    pub async fn webdav_backup() -> Result<String, String> {
+        webdav::backup(config()).await
+    }
+
+    pub async fn webdav_list() -> Result<Vec<super::WebdavFile>, String> {
+        webdav::list(config()).await
+    }
+
+    pub async fn webdav_restore(filename: String) -> Result<(), String> {
+        webdav::restore(config(), filename).await
     }
 
     pub async fn update_all_profiles() -> Result<crate::render::ProfileUpdateAll, String> {

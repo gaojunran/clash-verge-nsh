@@ -1,7 +1,7 @@
 // The settings page at design batch 3 (`docs/design-spec.md` §4.3): two columns of
 // cards — system and Clash on the left, Verge basic and advanced on the right — with
 // only controls the app can actually carry out.
-import { cleanup, signal, Text, View } from "nsh";
+import { cleanup, Scroll, signal, Text, View } from "nsh";
 import { Button, Dialog, Input, Select, type SelectItem } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
@@ -1018,11 +1018,129 @@ function DisplayCard(props: { verge: Record<string, unknown> }) {
   );
 }
 
-function AboutCard(props: { info: AppInfo }) {
+type WebdavEntry = Awaited<ReturnType<typeof Native.webdavList>>[number];
+
+function formatWebdavSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function AboutCard(props: { info: AppInfo; verge: Record<string, unknown> }) {
   const backupBusy = signal(false);
   const backupMessage = signal("");
   const backupError = signal("");
   const restorePath = signal("");
+  const webdavUrl = signal(
+    typeof props.verge.webdav_url === "string" ? props.verge.webdav_url : "",
+  );
+  const webdavUsername = signal(
+    typeof props.verge.webdav_username === "string" ? props.verge.webdav_username : "",
+  );
+  const webdavPassword = signal(
+    typeof props.verge.webdav_password === "string" ? props.verge.webdav_password : "",
+  );
+  const webdavBusy = signal(false);
+  const webdavMessage = signal("");
+  const webdavError = signal("");
+  const remoteFiles = signal<WebdavEntry[]>([]);
+  const remoteOpen = signal(false);
+  const selectedRemote = signal("");
+
+  const webdavValues = () => ({
+    url: webdavUrl().trim(),
+    username: webdavUsername().trim(),
+    password: webdavPassword(),
+  });
+
+  const webdavProblem = () => {
+    const { url, username, password } = webdavValues();
+    if (!url) return t("settings.modals.backup.messages.webdavUrlRequired");
+    if (!/^https?:\/\/[^\s/]+/i.test(url)) {
+      return t("settings.modals.backup.messages.invalidWebdavUrl");
+    }
+    if (!username) return t("settings.modals.backup.messages.usernameRequired");
+    if (!password) return t("settings.modals.backup.messages.passwordRequired");
+    return "";
+  };
+
+  const runWebdav = async (action: () => Promise<void>) => {
+    if (webdavBusy()) return;
+    webdavBusy.set(true);
+    webdavMessage.set("");
+    webdavError.set("");
+    try {
+      await action();
+    } catch (failure) {
+      webdavError.set(errorMessage(failure));
+    }
+    webdavBusy.set(false);
+  };
+
+  const persistWebdav = async () => {
+    const { url, username, password } = webdavValues();
+    await Native.patchVerge(
+      JSON.stringify({ webdav_url: url, webdav_username: username, webdav_password: password }),
+    );
+  };
+
+  const rejectWebdav = (problem: string) => {
+    webdavMessage.set("");
+    webdavError.set(problem);
+  };
+
+  const saveWebdav = async () => {
+    const problem = webdavProblem();
+    if (problem) return rejectWebdav(problem);
+    await runWebdav(async () => {
+      await persistWebdav();
+      webdavMessage.set(t("settings.modals.backup.messages.webdavConfigSaved"));
+    });
+  };
+
+  const testWebdav = async () => {
+    const problem = webdavProblem();
+    if (problem) return rejectWebdav(problem);
+    await runWebdav(async () => {
+      const { url, username, password } = webdavValues();
+      await Native.webdavTest(url, username, password);
+      webdavMessage.set(t("shell.settings.webdav.testSuccess"));
+    });
+  };
+
+  const backupWebdav = async () => {
+    const problem = webdavProblem();
+    if (problem) return rejectWebdav(problem);
+    await runWebdav(async () => {
+      await persistWebdav();
+      const filename = await Native.webdavBackup();
+      webdavMessage.set(`${t("shell.settings.webdav.backupSuccess")}: ${filename}`);
+    });
+  };
+
+  const openRemoteRestore = async () => {
+    const problem = webdavProblem();
+    if (problem) return rejectWebdav(problem);
+    await runWebdav(async () => {
+      await persistWebdav();
+      const files = await Native.webdavList();
+      const list = Array.isArray(files) ? files : [];
+      remoteFiles.set(list);
+      selectedRemote.set("");
+      remoteOpen.set(true);
+    });
+  };
+
+  const restoreWebdav = async () => {
+    const filename = selectedRemote();
+    if (!filename) return;
+    await runWebdav(async () => {
+      await Native.webdavRestore(filename);
+      remoteOpen.set(false);
+      webdavMessage.set(t("shell.settings.webdav.restoreSuccess"));
+    });
+  };
 
   const exportBackup = async () => {
     if (backupBusy()) return;
@@ -1159,6 +1277,159 @@ function AboutCard(props: { info: AppInfo }) {
           </Button>
         </View>
       </Dialog>
+      <View class="mt-5 gap-2">
+        <SettingList title={t("shell.settings.webdav")}>
+          <SettingItem
+            label={t("settings.modals.backup.fields.webdavUrl")}
+            hint={t("shell.settings.webdav.hint")}
+          >
+            <Input
+              testID="webdav-url"
+              accessibilityLabel={t("settings.modals.backup.fields.webdavUrl")}
+              value={webdavUrl()}
+              onChange={({ value }) => webdavUrl.set(value)}
+              placeholder="https://dav.example.com/webdav"
+              autoCorrect={false}
+              autoCapitalize="none"
+              disabled={webdavBusy()}
+              class="h-8 w-[200px] rounded-lg border border-foreground/23 bg-background px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary disabled:opacity-50"
+            />
+          </SettingItem>
+          <SettingItem label={t("settings.modals.backup.fields.username")}>
+            <Input
+              testID="webdav-username"
+              accessibilityLabel={t("settings.modals.backup.fields.username")}
+              value={webdavUsername()}
+              onChange={({ value }) => webdavUsername.set(value)}
+              autoCorrect={false}
+              autoCapitalize="none"
+              disabled={webdavBusy()}
+              class="h-8 w-[200px] rounded-lg border border-foreground/23 bg-background px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary disabled:opacity-50"
+            />
+          </SettingItem>
+          <SettingItem label={t("shared.labels.password")}>
+            <Input
+              testID="webdav-password"
+              accessibilityLabel={t("shared.labels.password")}
+              masked
+              value={webdavPassword()}
+              onChange={({ value }) => webdavPassword.set(value)}
+              autoCorrect={false}
+              autoCapitalize="none"
+              disabled={webdavBusy()}
+              class="h-8 w-[200px] rounded-lg border border-foreground/23 bg-background px-2.5 text-sm text-card-foreground placeholder:text-muted-foreground focus:border-primary disabled:opacity-50"
+            />
+          </SettingItem>
+        </SettingList>
+        <View class="flex-row flex-wrap items-center gap-2 pt-1">
+          <CoreButton
+            testID="webdav-save"
+            label={t("shared.actions.save")}
+            disabled={webdavBusy()}
+            onPress={() => void saveWebdav()}
+          />
+          <CoreButton
+            testID="webdav-test"
+            label={t("shell.settings.webdav.test")}
+            disabled={webdavBusy()}
+            onPress={() => void testWebdav()}
+          />
+          <CoreButton
+            testID="webdav-backup"
+            label={t("shell.settings.webdav.backup")}
+            disabled={webdavBusy()}
+            onPress={() => void backupWebdav()}
+          />
+          <CoreButton
+            testID="webdav-restore"
+            label={t("shell.settings.webdav.restore")}
+            disabled={webdavBusy()}
+            onPress={() => void openRemoteRestore()}
+          />
+        </View>
+        <If when={webdavMessage() !== ""}>
+          <Text testID="webdav-message" class="text-xs text-primary" style={{ numberOfLines: 2 }}>
+            {webdavMessage()}
+          </Text>
+        </If>
+        <If when={webdavError() !== ""}>
+          <Text testID="webdav-error" class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
+            {webdavError()}
+          </Text>
+        </If>
+      </View>
+      <Dialog
+        testID="webdav-restore-dialog"
+        open={remoteOpen()}
+        animation="fade"
+        accessibilityLabel={t("shell.settings.webdav.restoreListTitle")}
+        onOpenChange={(event) => {
+          if (!event.open) remoteOpen.set(false);
+        }}
+        backdropClass="bg-black/40"
+        class="m-auto w-[460px] gap-3 rounded-2xl bg-card p-5"
+      >
+        <Text class="text-lg font-medium text-card-foreground">
+          {t("shell.settings.webdav.restoreListTitle")}
+        </Text>
+        <If when={remoteFiles().length === 0}>
+          <Text testID="webdav-no-backups" class="text-sm text-muted-foreground">
+            {t("shell.settings.webdav.noBackups")}
+          </Text>
+        </If>
+        <Scroll class="max-h-[280px] gap-1">
+          <Each of={remoteFiles()} key={(file) => file.filename}>
+            {(file, index) => (
+              <Button
+                testID={`webdav-file-${index()}`}
+                accessibilityLabel={file().filename}
+                onPress={() => selectedRemote.set(file().filename)}
+                class={`flex-row items-center justify-between gap-3 rounded-lg border px-3 py-2 ${
+                  selectedRemote() === file().filename
+                    ? "border-primary bg-primary/10"
+                    : "border-border hover:bg-foreground/4"
+                }`}
+              >
+                <View class="min-w-0 flex-1">
+                  <Text class="text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
+                    {file().filename}
+                  </Text>
+                  <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                    {[file().lastModified, formatWebdavSize(file().contentLength)]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </Text>
+                </View>
+              </Button>
+            )}
+          </Each>
+        </Scroll>
+        <If when={webdavError() !== ""}>
+          <Text testID="webdav-dialog-error" class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
+            {webdavError()}
+          </Text>
+        </If>
+        <View class="flex-row justify-end gap-2">
+          <Button
+            testID="webdav-restore-cancel"
+            disabled={webdavBusy()}
+            onPress={() => remoteOpen.set(false)}
+            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8 disabled:opacity-50"
+          >
+            <Text class="text-sm text-card-foreground">{t("shared.actions.cancel")}</Text>
+          </Button>
+          <Button
+            testID="webdav-restore-confirm"
+            disabled={webdavBusy() || selectedRemote() === ""}
+            onPress={() => void restoreWebdav()}
+            class="h-8 flex-row items-center rounded-lg border border-primary bg-primary px-3 hover:bg-primary/90 active:bg-primary/80 disabled:opacity-50"
+          >
+            <Text class="text-sm font-medium text-primary-foreground">
+              {t("settings.modals.backup.actions.restore")}
+            </Text>
+          </Button>
+        </View>
+      </Dialog>
     </Card>
   );
 }
@@ -1175,7 +1446,7 @@ export function SettingsPage() {
       <View class="flex-1 gap-3">
         <ClashConfigCard verge={verge} />
         <DisplayCard verge={verge} />
-        <AboutCard info={info} />
+        <AboutCard info={info} verge={verge} />
       </View>
     </View>
   );

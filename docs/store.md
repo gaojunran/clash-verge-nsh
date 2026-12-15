@@ -54,18 +54,17 @@ permissions → `rename` 覆盖。任何一步失败都删掉临时文件。读�
 
 | 文件 | 内容 |
 |---|---|
-| `store/verge.rs` | `IVerge`（73 字段）+ `IVergeTheme` + `IVergeTestItem` + `ProfileDnsSettings` + `DEFAULT_PAC`，`template()` 的默认值逐字段对齐 `config/verge.rs:323`，`patch_config` 语义同 `patch_opt_field!` |
+| `store/verge.rs` | `IVerge`（76 字段，含 P6 补齐的 3 个 WebDAV 字段）+ `IVergeTheme` + `IVergeTestItem` + `ProfileDnsSettings` + `DEFAULT_PAC`，`template()` 的默认值逐字段对齐 `config/verge.rs:323`，`patch_config` 语义同 `patch_opt_field!` |
 | `store/clash.rs` | `IClashTemp` + `template()` + `guard()`（端口归一化 0→默认、字符串端口、`external-controller` 补 `127.0.0.1` 与通配地址改回环）+ `ClashInfo`，常量 7895–7899/`127.0.0.1:9097` 照 `constants.rs` |
 
-**省略的字段只有 3 个**：`webdav_url` / `webdav_username` / `webdav_password`。上游用
-`config/encrypt.rs` 的 AES-GCM（`<home>/.encryption_key`）序列化它们；P2-A 不做加密，按普通字符串读
-会把 Tauri 写下的密文当明文，按明文写回去会破坏它——所以宁可不碰。`docs/p2-runtime.md` §2 P2-A 的
-"这一层不做的"已经把这件工作推后。
+P6 已补齐此前省略的 3 个字段 `webdav_url` / `webdav_username` / `webdav_password`：它们按上游
+`config/encrypt.rs` 的 AES-GCM（`<home>/.encryption_key`）经 `store/encrypt.rs` 序列化，密钥来源是
+本地密钥文件而不是 keyring。`store/io.rs` 的 `read_yaml` / `save_yaml` 在文件所在目录的加密作用域内
+解析/序列化，因此文件里是密文，内存快照与 `Native.verge()` JSON 是明文。
 
-其余每个字段都在，包括上游用 `cfg` 只在某些平台暴露的（`verge_redir_*`、`verge_tproxy_*`、
-`tray_icon`、`enable_tray_speed`）：一份别的平台写下的 `verge.yaml` 也能读全。代价仍是那份文档写明的：
-**一次保存会丢掉这份类型里没有的字段**（含上面三个 webdav 字段），所以 P2 阶段不要直接拷一个真实的
-Tauri `verge.yaml` 进来用。
+其余每个字段也都在，包括上游用 `cfg` 只在某些平台暴露的（`verge_redir_*`、`verge_tproxy_*`、
+`tray_icon`、`enable_tray_speed`）：一份别的平台写下的 `verge.yaml` 也能读全。一次保存仍会丢掉这份
+类型里没有的未知字段。
 
 `store/mod.rs` 的 `IRuntime` 少了上游的 `dns_override` 字段（P2-B 传 `None`）。
 
@@ -159,7 +158,7 @@ nsh run --target tui                                            # 设置页显�
 
 ## 这一层不做
 
-- `webdav_*` 的 AES-GCM 加密/解密（`config/encrypt.rs`）；
+- `webdav_*` 的 AES-GCM 加密/解密已由 P6 补上（`store/encrypt.rs` 与 `store/webdav.rs`）；
 - `profiles.yaml` 的 home URL 归一化、`start_page: "/home"` 迁移、`update_interval` 修正等
   （`utils/init.rs`、上游 `load_profiles` 的清理逻辑）；
 - 应用日志（上游用 `clash-verge-logging`；P2-A 的加载失败只在 `reload()` 的 `Err` 里可见）；

@@ -59,12 +59,22 @@ serde_json = "1"
 serde_yaml_ng = "0.10"
 # The update check compares the manifest's version with this app's version.
 semver = "1"
+# WebDAV credentials in verge.yaml use upstream's AES-GCM scheme
+# (`src-tauri/src/config/encrypt.rs`). IVerge's serde hooks compile on both
+# targets, so the cipher is a shared dependency; the key file and RNG are
+# native-only.
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
+base64 = "0.23.1"
 
 # The web runtime (`nsh run --target web`, what `mise run screenshot` renders)
 # is wasm32-unknown-unknown, where tokio's `net` (mio) does not build; the shell
 # calls none of these crates yet, so the web build leaves them out.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 clash-verge-backup-archive.workspace = true
+# P6: `.encryption_key` generation, backup filenames, and WebDAV PROPFIND XML.
+getrandom = "0.4.4"
+chrono = "0.4.46"
+roxmltree = "0.21.3"
 clash-verge-config-render.workspace = true
 clash-verge-draft.workspace = true
 clash-verge-limiter.workspace = true

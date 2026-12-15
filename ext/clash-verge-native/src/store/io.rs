@@ -15,6 +15,8 @@ use std::{
 use serde::{Serialize, de::DeserializeOwned};
 use serde_yaml_ng::{Mapping, Value};
 
+use super::encrypt;
+
 /// How many temporary names to try before giving up on the directory.
 const TEMP_ATTEMPTS: usize = 16;
 
@@ -22,10 +24,19 @@ const TEMP_ATTEMPTS: usize = 16;
 /// `nanoid` suffix does across processes.
 static TEMP_SERIAL: AtomicU64 = AtomicU64::new(0);
 
-/// Reads a YAML file into `T`.
+fn file_home(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+/// Reads a YAML file into `T`. The encryption hooks are active with the file's
+/// directory as the app home, as upstream's `help::read_yaml` wraps parsing.
 pub fn read_yaml<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
     let text = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    serde_yaml_ng::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
+    encrypt::with_encryption(file_home(path), || {
+        serde_yaml_ng::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
+    })
 }
 
 /// Reads a YAML file as a mapping, with `<<` merge keys applied (`apply_merge`),
@@ -43,10 +54,13 @@ pub fn read_mapping(path: &Path) -> Result<Mapping, String> {
     }
 }
 
-/// Replaces a YAML file with `data`, under a first-line comment.
+/// Replaces a YAML file with `data`, under a first-line comment. Serialization
+/// runs inside the encryption scope for `path`'s home, as upstream's
+/// `help::save_yaml` does.
 pub fn save_yaml<T: Serialize>(path: &Path, data: &T, header: Option<&str>) -> Result<(), String> {
-    let yaml =
-        serde_yaml_ng::to_string(data).map_err(|error| format!("{}: {error}", path.display()))?;
+    let yaml = encrypt::with_encryption(file_home(path), || {
+        serde_yaml_ng::to_string(data).map_err(|error| format!("{}: {error}", path.display()))
+    })?;
     save_yaml_str(path, &yaml, header)
 }
 

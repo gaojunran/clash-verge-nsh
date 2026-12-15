@@ -19,7 +19,7 @@ use clash_verge_backup_archive::BackupWriter;
 use clash_verge_profile::IProfiles;
 use zip::ZipArchive;
 
-use super::{Config, Paths, apply::Snapshot, io};
+use super::{Config, Paths, VERGE_HEADER, apply::Snapshot, encrypt, io, verge::IVerge};
 use crate::render;
 
 const CONFIG_FILES: [&str; 3] = ["verge.yaml", "config.yaml", "profiles.yaml"];
@@ -81,6 +81,34 @@ fn collect_profile_files(
     Ok(())
 }
 
+fn has_webdav_keys(bytes: &[u8]) -> bool {
+    const KEYS: [&[u8]; 3] = [b"webdav_url", b"webdav_username", b"webdav_password"];
+    KEYS.iter()
+        .any(|key| bytes.windows(key.len()).any(|window| window == *key))
+}
+
+/// Removes the WebDAV fields from `verge.yaml` before it enters an archive:
+/// their ciphertext belongs to this machine's key (upstream strips them too).
+fn stripped_verge(path: &Path) -> Result<Vec<u8>, String> {
+    let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if !has_webdav_keys(&bytes) {
+        return Ok(bytes);
+    }
+    let mut value: serde_yaml_ng::Value = serde_yaml_ng::from_str(
+        std::str::from_utf8(&bytes).map_err(|error| format!("{}: {error}", path.display()))?,
+    )
+    .map_err(|error| format!("{}: {error}", path.display()))?;
+    let mapping = value
+        .as_mapping_mut()
+        .ok_or_else(|| format!("{}: not a YAML mapping", path.display()))?;
+    for key in ["webdav_url", "webdav_username", "webdav_password"] {
+        mapping.remove(serde_yaml_ng::Value::String(key.to_owned()));
+    }
+    serde_yaml_ng::to_string(&value)
+        .map(String::into_bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
 fn slash_path(path: &Path) -> String {
     path.components()
         .filter_map(|component| match component {
@@ -136,8 +164,11 @@ pub fn export_to(paths: &Paths, target: &Path) -> Result<(), String> {
             ("config.yaml", paths.clash()),
             ("profiles.yaml", paths.profiles_index()),
         ] {
-            let bytes =
-                fs::read(&source).map_err(|error| format!("{}: {error}", source.display()))?;
+            let bytes = if name == "verge.yaml" {
+                stripped_verge(&source)?
+            } else {
+                fs::read(&source).map_err(|error| format!("{}: {error}", source.display()))?
+            };
             writer
                 .start_file(name)
                 .map_err(|error| format!("adding {name}: {error}"))?
@@ -307,9 +338,53 @@ pub async fn import_to(store: &Config, archive_path: &Path) -> Result<(), String
     result
 }
 
+/// Puts the live WebDAV credentials back into a restored `verge.yaml` (and
+/// removes any the archive carried from another machine), without rewriting a
+/// file that needs neither.
+fn sync_webdav_credentials(
+    paths: &Paths,
+    credentials: [(&str, Option<String>); 3],
+) -> Result<(), String> {
+    let path = paths.verge();
+    let bytes = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let has_archive_keys = has_webdav_keys(&bytes);
+    let has_live = credentials.iter().any(|(_, value)| value.is_some());
+    if !has_archive_keys && !has_live {
+        return Ok(());
+    }
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut value: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(text).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mapping = value
+        .as_mapping_mut()
+        .ok_or_else(|| format!("{}: not a YAML mapping", path.display()))?;
+    for (key, _) in &credentials {
+        mapping.remove(serde_yaml_ng::Value::String((*key).to_owned()));
+    }
+    for (key, secret) in &credentials {
+        if let Some(secret) = secret {
+            let encrypted = encrypt::encrypt_optional_string(&paths.home, secret)?;
+            mapping.insert(
+                serde_yaml_ng::Value::String((*key).to_owned()),
+                serde_yaml_ng::Value::String(encrypted),
+            );
+        }
+    }
+    let yaml = serde_yaml_ng::to_string(&value)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    io::save_yaml_str(&path, &yaml, Some(VERGE_HEADER))
+}
+
 async fn import_staged(store: &Config, staging: &Path) -> Result<(), String> {
     let _write = super::lock_write().await;
     let paths = store.paths();
+    let live_verge: IVerge = store.verge_snapshot();
+    let webdav_credentials = [
+        ("webdav_url", live_verge.webdav_url),
+        ("webdav_username", live_verge.webdav_username),
+        ("webdav_password", live_verge.webdav_password),
+    ];
     let backup_dir = paths.home.join(format!(
         ".backup-profiles-{}-{}",
         std::process::id(),
@@ -344,6 +419,7 @@ async fn import_staged(store: &Config, staging: &Path) -> Result<(), String> {
                 .map_err(|error| format!("{}: {error}", staging.join(name).display()))?;
             io::save_bytes(&destination, &bytes)?;
         }
+        sync_webdav_credentials(paths, webdav_credentials)?;
         Ok(())
     })();
     if let Err(error) = replaced {

@@ -5,7 +5,7 @@
 use nsh_core::prelude::*;
 
 pub use core::{CoreStatus, LogEntry};
-pub use store::AppInfo;
+pub use store::{AppInfo, WebdavFile};
 pub use update::UpdateInfo;
 
 // The web target builds the store's types but none of its I/O
@@ -200,6 +200,28 @@ impl Native {
     /// reloads the store, re-renders and hot-reloads a running core.
     pub async fn import_backup(path: String) -> Result<(), String> {
         store::import_backup(path).await
+    }
+
+    /// Tests the given WebDAV URL and credentials with a depth-0 PROPFIND.
+    pub async fn webdav_test(url: String, username: String, password: String) -> Result<(), String> {
+        store::webdav_test(url, username, password).await
+    }
+
+    /// Exports a backup zip and uploads it to the saved WebDAV server, resolving
+    /// with the timestamped filename on the server.
+    pub async fn webdav_backup() -> Result<String, String> {
+        store::webdav_backup().await
+    }
+
+    /// Lists the `.zip` backup files on the saved WebDAV server, newest first.
+    pub async fn webdav_list() -> Result<Vec<WebdavFile>, String> {
+        store::webdav_list().await
+    }
+
+    /// Downloads the selected WebDAV backup and imports it locally, keeping the
+    /// live WebDAV credentials.
+    pub async fn webdav_restore(filename: String) -> Result<(), String> {
+        store::webdav_restore(filename).await
     }
 
     /// What the core is doing, from memory: `sidecar` or `notRunning`, the process,

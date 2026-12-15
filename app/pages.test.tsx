@@ -2311,6 +2311,122 @@ test("a failed backup export shows the error in the about card", async () => {
   expect(app.texts()).toContain("backup is missing config.yaml");
 });
 
+test("webdav settings save, test, upload and restore a selected remote backup", async () => {
+  const calls: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({
+        start_page: "/",
+        webdav_url: "https://dav.example.com/webdav",
+        webdav_username: "verge",
+        webdav_password: "secret",
+      }),
+      "Native.patchVerge": async (patch: string) => {
+        calls.push(`patch:${patch}`);
+        return patch;
+      },
+      "Native.webdavTest": async (url: string, username: string, password: string) => {
+        calls.push(`test:${url}:${username}:${password}`);
+      },
+      "Native.webdavBackup": async () => {
+        calls.push("backup");
+        return "linux-backup-2026-12-15_12-00-00.zip";
+      },
+      "Native.webdavList": async () => {
+        calls.push("list");
+        return [
+          {
+            filename: "linux-backup-2026-12-15_12-00-00.zip",
+            lastModified: "Tue, 15 Dec 2026 12:00:00 GMT",
+            contentLength: 4096,
+          },
+          {
+            filename: "windows-backup-2026-12-15_11-00-00.zip",
+            lastModified: "Tue, 15 Dec 2026 11:00:00 GMT",
+            contentLength: 2048,
+          },
+        ];
+      },
+      "Native.webdavRestore": async (filename: string) => {
+        calls.push(`restore:${filename}`);
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:webdav-url");
+  expect(app.value("id:webdav-url")).toBe("https://dav.example.com/webdav");
+  expect(app.value("id:webdav-username")).toBe("verge");
+  expect(app.value("id:webdav-password")).toBe("secret");
+
+  await app.clear("id:webdav-url");
+  await app.type("id:webdav-url", "https://dav.example.com/dav/");
+  await app.press("id:webdav-save");
+  await app.waitFor("text:WebDAV configuration saved successfully");
+  expect(JSON.parse(calls[0].slice("patch:".length))).toEqual({
+    webdav_url: "https://dav.example.com/dav/",
+    webdav_username: "verge",
+    webdav_password: "secret",
+  });
+
+  await app.press("id:webdav-test");
+  await app.waitFor("text:WebDAV connection succeeded");
+  expect(calls).toContain("test:https://dav.example.com/dav/:verge:secret");
+
+  await app.press("id:webdav-backup");
+  await app.waitFor(
+    "text:Backup uploaded to WebDAV: linux-backup-2026-12-15_12-00-00.zip",
+  );
+
+  await app.press("id:webdav-restore");
+  await app.waitFor("id:webdav-restore-dialog");
+  expect(app.texts()).toContain("linux-backup-2026-12-15_12-00-00.zip");
+  expect(app.texts()).toContain("windows-backup-2026-12-15_11-00-00.zip");
+  await app.press("id:webdav-file-0");
+  await app.press("id:webdav-restore-confirm");
+  await app.waitFor("text:Restored from WebDAV");
+  expect(app.shows("id:webdav-restore-dialog")).toBe(false);
+  expect(calls.filter((call) => !call.startsWith("patch:"))).toEqual([
+    "test:https://dav.example.com/dav/:verge:secret",
+    "backup",
+    "list",
+    "restore:linux-backup-2026-12-15_12-00-00.zip",
+  ]);
+});
+
+test("a failed webdav connection test shows the error and an empty remote list says so", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({
+        start_page: "/",
+        webdav_url: "https://dav.example.com/webdav",
+        webdav_username: "verge",
+        webdav_password: "secret",
+      }),
+      "Native.patchVerge": async (patch: string) => patch,
+      "Native.webdavTest": async () => {
+        throw new Error("WebDAV connection test failed: authentication required (HTTP 401)");
+      },
+      "Native.webdavList": async () => [],
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:webdav-test");
+  await app.press("id:webdav-test");
+  await app.waitFor("id:webdav-error");
+  expect(app.texts()).toContain(
+    "WebDAV connection test failed: authentication required (HTTP 401)",
+  );
+
+  await app.press("id:webdav-restore");
+  await app.waitFor("id:webdav-restore-dialog");
+  expect(app.texts()).toContain("No backups on the WebDAV server");
+  expect(app.accessibility("id:webdav-restore-confirm")?.disabled).toBe(true);
+});
+
 test("the home network card toggles the system proxy and asks for the service before TUN", async () => {
   let status = { state: "notInstalled", version: "", protocol: "", detail: "" };
   const calls: string[] = [];

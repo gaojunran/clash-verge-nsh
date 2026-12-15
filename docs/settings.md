@@ -105,12 +105,34 @@
 - 设置页「高级」卡新增「备份」分组：`backup-export` / `backup-import` 按钮；导出显示
   成功路径 `backup-message`；导入先弹 `backup-restore-dialog` 确认后调用 `importBackup`，
   失败显示 `backup-error`。
-- **WebDAV 不做**：上游的 `webdav_url` / `webdav_username` / `webdav_password` 在 `IVerge`
-  中经 `config/encrypt.rs`（AES-GCM + `<home>/.encryption_key`）加密，本项目的 `IVerge`
-  明确未实现该加解密（见 `store/verge.rs` 文件头），也没有远端存储/认证交互；因此本批
-  只做本地 zip 导出/导入，界面不放置任何 WebDAV 按钮或输入框。
+- 导出会把 `verge.yaml` 里的 `webdav_url` / `webdav_username` / `webdav_password` 去掉
+  （它们属于本机的加密密钥），导入时把当前运行的 WebDAV 凭据重新加密写回，并删掉备份里
+  残留的旧凭据；上游 `core/backup.rs` 与 `feat/backup.rs` 同样剥离并保留现场凭据。
 
-## 6. 测试与验收
+## 6. WebDAV 备份（P6）
+
+- **凭据加密** `ext/clash-verge-native/src/store/encrypt.rs` 移植自上游
+  `src-tauri/src/config/encrypt.rs`：AES-256-GCM（`aes-gcm` 0.11）、12 字节随机 nonce、
+  密文与 tag 拼接后 base64；`IVerge` 的三个 WebDAV 字段用 `serialize_encrypted` /
+  `deserialize_encrypted`，只在 `store/io.rs` 读写 YAML 的加密作用域内加密/解密，内存快照和
+  `Native.verge()` 返回给 TSX 的 JSON 仍是明文。密钥来源与上游一致，是
+  `<home>/.encryption_key` 本地文件（32 字节，首次使用生成），上游没有用 Tauri keyring。
+- **同步** `ext/clash-verge-native/src/store/webdav.rs`：reqwest 自定义方法实现
+  PROPFIND（depth 0 测试连接 / depth 1 列出 `clash-verge-rev-backup/` 下的 `.zip`）、
+  MKCOL（已存在按 405 处理）、PUT、GET；TLS 用 `webpki-roots` 静态根证书（与 update/IP
+  检查同一配方）。上传复用 `store/backup.rs::export_to`，文件名为
+  `<os>-backup-%Y-%m-%d_%H-%M-%S.zip`；恢复复用 `import_to` 并在导入后保留当前 WebDAV
+  凭据。模块函数：`webdavTest(url, username, password)`、`webdavBackup()`、
+  `webdavList()`、`webdavRestore(filename)`；web target 同签名替身返回明确错误。
+- **界面**：设置页「Verge 高级」卡新增「WebDAV 备份」分组：URL（`webdav-url`）、
+  用户名（`webdav-username`）、密码（`webdav-password`，masked）输入框，以及保存
+  （`webdav-save`）、测试连接（`webdav-test`）、备份到 WebDAV（`webdav-backup`）、
+  从 WebDAV 恢复（`webdav-restore`）按钮；测试连接显式使用输入框当前值，保存/备份/列远端
+  前先 `patchVerge` 持久化三个字段；恢复先列出远端 `.zip` 备份到 `webdav-restore-dialog`，
+  选中后确认才下载导入。失败在 `webdav-error`（对话框内 `webdav-dialog-error`）显示，
+  成功消息在 `webdav-message`。
+
+## 7. 测试与验收
 
 - Rust（`cargo test --manifest-path ext/clash-verge-native/Cargo.toml --lib`）：
   - `store::clash::tests::the_default_dns_patch_matches_upstream_and_null_removes_the_section`
@@ -126,9 +148,18 @@
   - `store::backup::tests::import_rejects_invalid_archives_without_touching_the_live_config`
     （缺文件、缺 profiles、路径穿越、额外条目、坏 YAML，现有配置逐字节不变）
   - `store::verge::tests::silent_start_proxy_guard_and_hotkeys_patch_and_round_trip`
+  - `store::encrypt::tests::encryption_round_trips_and_uses_a_fresh_nonce_and_key_file`
+  - `store::encrypt::tests::verge_webdav_fields_are_encrypted_on_disk_and_plain_to_the_shell`
+  - `store::webdav::tests::the_static_tls_client_builds_without_a_system_certificate_store`
+  - `store::webdav::tests::list_xml_parsing_handles_namespaces_and_encodings`
+  - `store::webdav::tests::invalid_remote_filenames_are_rejected`
+  - `store::webdav::tests::webdav_backup_list_test_and_restore_round_trip_against_a_local_server`
+    （本地 tokio HTTP 服务实现 Basic 认证、MKCOL、PROPFIND/PUT/GET：测试连接、上传、列表、
+    下载恢复与凭据保留、404 错误全链路）
 - TSX（`nsh test`，`app/pages.test.tsx`）：静默启动/守卫开关与间隔校验、静默启动无主窗口且
   reopen 显示、DNS 模板开关与失败回显、热键对话框保存上游函数表、备份导出/导入确认流程与
-  失败回显。
+  失败回显、WebDAV 保存/测试连接/上传/远端列表选择恢复与失败回显。
 - 截图：`.tmp/shots/p4/settings-light.png`、`.tmp/shots/p4/settings-dark.png`，另有
   向下滚动的 `.tmp/shots/p4/settings-light-lower.png`、`settings-dark-lower.png`、
-  `settings-light-bottom.png` 展示热键与备份区域（1100×720，dark 由点击侧栏主题按钮真实切换）。
+  `settings-light-bottom.png` 展示热键与备份区域（1100×720，dark 由点击侧栏主题按钮真实切换）；
+  P6 WebDAV 原生 GTK 截图：`.tmp/shots/p6/webdav-light.png`、`webdav-dark.png`。

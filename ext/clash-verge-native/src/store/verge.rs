@@ -4,18 +4,13 @@
 //! rev 56cae8e9), field for field, `template()` values included: the Tauri app and
 //! this one then read and write the same file with the same meaning.
 //!
-//! Fields left out, and why an omission only loses data — `patch_config` and the
-//! save in `store/mod.rs` write the whole struct, so a field that is not here is
-//! dropped from the file the first time the app saves it:
+//! `webdav_url` / `webdav_username` / `webdav_password` are serialized through
+//! `store/encrypt.rs` (AES-GCM under `<home>/.encryption_key`), as upstream's
+//! `config/encrypt.rs` does. They are plaintext in memory and for the shell's
+//! JSON, and encrypted only while `store/io.rs` reads or writes `verge.yaml`.
 //!
-//! - `webdav_url` / `webdav_username` / `webdav_password`: upstream serializes
-//!   them through `config/encrypt.rs` (AES-GCM under `<home>/.encryption_key`).
-//!   Reading them as plain strings would either fail on a real Tauri file or
-//!   write them back in the clear; the encryption is not part of P2-A
-//!   (`docs/p2-runtime.md` §2 P2-A "这一层不做的").
-//!
-//! Everything else is here, including the per-platform fields upstream hides with
-//! `cfg`: they are what a Tauri file written on another platform carries.
+//! Per-platform fields upstream hides with `cfg` are all here: they are what a
+//! Tauri file written on another platform carries.
 
 use serde::{Deserialize, Serialize};
 
@@ -174,6 +169,30 @@ pub struct IVerge {
     pub verge_port: Option<u16>,
 
     pub verge_http_enabled: Option<bool>,
+
+    #[serde(
+        serialize_with = "crate::store::encrypt::serialize_encrypted",
+        deserialize_with = "crate::store::encrypt::deserialize_encrypted",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub webdav_url: Option<String>,
+
+    #[serde(
+        serialize_with = "crate::store::encrypt::serialize_encrypted",
+        deserialize_with = "crate::store::encrypt::deserialize_encrypted",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub webdav_username: Option<String>,
+
+    #[serde(
+        serialize_with = "crate::store::encrypt::serialize_encrypted",
+        deserialize_with = "crate::store::encrypt::deserialize_encrypted",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub webdav_password: Option<String>,
 
     #[cfg(target_os = "macos")]
     pub enable_tray_speed: Option<bool>,
@@ -388,6 +407,10 @@ impl IVerge {
         patch_opt_field!(enable_auto_backup_schedule);
         patch_opt_field!(auto_backup_interval_hours);
         patch_opt_field!(auto_backup_on_change);
+
+        patch_opt_field!(webdav_url);
+        patch_opt_field!(webdav_username);
+        patch_opt_field!(webdav_password);
 
         #[cfg(target_os = "macos")]
         patch_opt_field!(enable_tray_speed);
