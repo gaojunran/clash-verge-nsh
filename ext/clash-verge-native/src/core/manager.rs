@@ -1039,6 +1039,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    /// The exact path the Windows app takes on launch: a fresh home under a path
+    /// containing spaces and Chinese characters, the renderer writing the runtime
+    /// config, the real startup decision (`service_enabled` on, SCM probe returning
+    /// not installed), and the bundled core extracted and served over its named pipe.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "starts a real mihomo core: run with `--ignored live`"]
+    async fn live_windows_start_core_on_launch_serves_the_app_clients() {
+        let _exclusive = exclusive();
+
+        let home = std::env::temp_dir().join("Clash Verge 测试").join("data");
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).expect("a home path with spaces and Chinese");
+        assert!(
+            home.to_string_lossy().contains(' ') && home.to_string_lossy().contains('测'),
+            "the launch home exercises spaces and non-ASCII: {}",
+            home.display()
+        );
+        let paths = Paths::at(&home);
+        crate::store::ensure_defaults(&paths).expect("a fresh first launch");
+        crate::store::install_for_tests(paths.clone());
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("a free port");
+        let mixed = listener.local_addr().expect("an address").port();
+        drop(listener);
+        crate::store::patch_clash(serde_json::json!({ "mixed-port": mixed }).to_string())
+            .await
+            .expect("the first render on a free port");
+
+        let generated = crate::render::generate()
+            .await
+            .expect("the launch renderer writes clash-verge.yaml");
+        println!("rendered {}", generated.path);
+        let rendered = std::fs::read_to_string(&paths.runtime_config).expect("runtime config");
+        assert!(rendered.contains("external-controller-pipe"), "{rendered}");
+
+        crate::core::start()
+            .await
+            .expect("start_core_on_launch's core start succeeds");
+        let status = crate::core::status();
+        println!(
+            "launch start → mode={} pid={} version={:?} last_error={:?}",
+            status.mode, status.pid, status.version, status.last_error
+        );
+        assert_eq!(status.mode, "sidecar");
+        assert_eq!(status.last_error, "");
+        assert!(!status.version.is_empty());
+        let version = crate::api::version().await.expect("app client /version");
+        assert_eq!(version.version, status.version);
+        let view = crate::api::proxy_view()
+            .await
+            .expect("app client /proxies through the client cache");
+        assert!(view.contains("DIRECT"), "{view}");
+        let core = crate::core::path();
+        assert!(core.contains("Clash Verge 测试"), "{core}");
+        println!("launch app clients → version={} proxy_view_bytes={} core={core}", version.version, view.len());
+
+        crate::core::stop().await.expect("the core stops");
+        assert_eq!(crate::core::status().mode, "notRunning");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     /// macOS's `sockaddr_un.sun_path` is 104 bytes, and the real data directory
     /// `<home>/verge-mihomo.sock` is already 104 bytes for a nine-character user
     /// name. Proves the kernel rejects that legacy path, then serves the short
