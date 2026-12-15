@@ -705,7 +705,9 @@ async function startCoreFromSettings(app) {
   run(BENCH, ["scroll", String(bounds.x + 500), String(bounds.y + 400), "-100", "24"], { timeout: 5_000 });
   await sleep(800);
   saveShot(options.target, `${app.id}-settings-scrolled`);
-  clickRelative(app, 435, 365);
+  // At the normalized 940x677 window the Start button center is at (393, 379)
+  // relative to the window origin.
+  clickRelative(app, 393, 379);
   await sleep(400);
   saveShot(options.target, `${app.id}-settings-after-start`);
   await waitFor(() => socketReady(app), { timeoutMs: 15_000, label: `${app.id} core socket` });
