@@ -620,14 +620,14 @@ rules:
         let before = std::fs::read(paths.clash()).expect("config.yaml");
         let touched = std::cell::Cell::new(false);
 
-        let error = commit_clash(&store, patch(r#"{"tun":{}}"#), |_| {
+        let error = commit_clash(&store, patch(r#"{"tun":{"unknown":true}}"#), |_| {
             touched.set(true);
             async { Ok(()) }
         })
         .await
-        .expect_err("an unknown key is refused");
+        .expect_err("an unknown tun key is refused");
 
-        assert!(error.contains("not an editable"), "{error}");
+        assert!(error.contains("not an editable TUN setting"), "{error}");
         assert!(!touched.get(), "the core is not touched");
         assert_eq!(std::fs::read(paths.clash()).expect("config.yaml"), before);
         assert_eq!(store.clash_snapshot().get_log_level(), "info");
@@ -902,6 +902,94 @@ rules:
         assert_eq!(dns.get("enable"), Some(&true.into()));
         assert_eq!(dns.get("enhanced-mode"), Some(&"fake-ip".into()));
         assert_eq!(dns.get("fake-ip-range"), Some(&"198.18.0.1/16".into()));
+    }
+
+    #[tokio::test]
+    async fn tun_advanced_patch_renders_into_tun_and_a_failed_render_rolls_back() {
+        let (_tmp, paths) = home();
+        let store = Config::at(paths.clone());
+        commit_verge_tun(
+            &store,
+            &verge_patch(r#"{"enable_tun_mode":true}"#),
+            |_, _| async { Ok(()) },
+            |_| async { Ok(()) },
+        )
+        .await
+        .expect("tun mode turns on");
+        let effects = std::cell::RefCell::new(Vec::new());
+
+        commit_clash(
+            &store,
+            patch(
+                r#"{"tun":{"stack":"mixed","device":"utun9","auto-route":false,"auto-detect-interface":false,"dns-hijack":["any:53","8.8.8.8:53"],"strict-route":true,"mtu":1400}}"#,
+            ),
+            |effect| {
+                effects.borrow_mut().push(effect);
+                async { Ok(()) }
+            },
+        )
+        .await
+        .expect("advanced tun fields are saved");
+        assert_eq!(effects.borrow().as_slice(), [CoreEffect::Reload]);
+        let saved = store.clash_snapshot();
+        let tun = saved
+            .0
+            .get("tun")
+            .and_then(|value| value.as_mapping())
+            .expect("saved tun");
+        assert_eq!(tun.get("enable"), Some(&serde_yaml_ng::Value::Bool(false)));
+        assert_eq!(tun.get("stack"), Some(&"mixed".into()));
+        assert_eq!(tun.get("device"), Some(&"utun9".into()));
+        assert_eq!(tun.get("mtu"), Some(&1400u64.into()));
+        let rendered_tun = rendered(&paths)
+            .get("tun")
+            .and_then(|value| value.as_mapping())
+            .expect("rendered tun")
+            .clone();
+        assert_eq!(rendered_tun.get("enable"), Some(&true.into()));
+        assert_eq!(rendered_tun.get("stack"), Some(&"mixed".into()));
+        assert_eq!(rendered_tun.get("device"), Some(&"utun9".into()));
+        assert_eq!(rendered_tun.get("auto-route"), Some(&false.into()));
+        assert_eq!(rendered_tun.get("auto-detect-interface"), Some(&false.into()));
+        assert_eq!(rendered_tun.get("strict-route"), Some(&true.into()));
+        assert_eq!(rendered_tun.get("mtu"), Some(&1400u64.into()));
+        assert_eq!(
+            rendered_tun.get("dns-hijack"),
+            Some(&serde_yaml_ng::Value::Sequence(vec![
+                "any:53".into(),
+                "8.8.8.8:53".into()
+            ]))
+        );
+
+        let clash_before = std::fs::read(paths.clash()).expect("config.yaml");
+        let runtime_before = std::fs::read(&paths.runtime_config).expect("clash-verge.yaml");
+        let touched = std::cell::Cell::new(false);
+        std::fs::write(paths.profiles.join("sub.yaml"), "proxies: [").expect("broken profile");
+        let error = commit_clash(
+            &store,
+            patch(r#"{"tun":{"mtu":1300}}"#),
+            |_| {
+                touched.set(true);
+                async { Ok(()) }
+            },
+        )
+        .await
+        .expect_err("a failed render must reject the patch");
+        assert!(error.contains("rendering the profile"), "{error}");
+        assert!(!touched.get(), "a failed render never reaches the core");
+        assert_eq!(std::fs::read(paths.clash()).expect("config.yaml"), clash_before);
+        assert_eq!(
+            std::fs::read(&paths.runtime_config).expect("clash-verge.yaml"),
+            runtime_before
+        );
+        let after = store.clash_snapshot();
+        let tun = after
+            .0
+            .get("tun")
+            .and_then(|value| value.as_mapping())
+            .expect("tun rolled back");
+        assert_eq!(tun.get("mtu"), Some(&1400u64.into()));
+        assert_eq!(tun.get("stack"), Some(&"mixed".into()));
     }
 
     #[tokio::test]

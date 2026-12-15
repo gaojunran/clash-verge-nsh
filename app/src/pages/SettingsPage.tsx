@@ -17,12 +17,19 @@ import { Icon } from "../components/Icon";
 import { SettingItem } from "../components/SettingItem";
 import { SettingList } from "../components/SettingList";
 import { ToggleSwitch } from "../components/ToggleSwitch";
+import { TunAdvancedDialog } from "../components/TunAdvancedDialog";
 import { TunInstallDialog } from "../components/TunInstallDialog";
 import { HOTKEY_FUNCTIONS, formatHotkeys, hotkeysVersion, parseHotkeys } from "../hotkeys";
 import { language, languages, setLanguage } from "../i18n";
 import { memoryUsage, setMemoryUsage, setTrafficGraph, trafficGraph } from "../preferences";
 import { routes, type Route } from "../routes";
 import { setThemeMode, themeMode, type ThemeMode } from "../theme";
+import {
+  buildTunAdvancedPatch,
+  DEFAULT_TUN_ADVANCED,
+  parseTunAdvanced,
+  type TunAdvancedValues,
+} from "../tunAdvanced";
 
 const THEMES: { mode: ThemeMode; label: TranslationKey }[] = [
   { mode: "light", label: "settings.sections.appearance.light" },
@@ -125,6 +132,19 @@ type ServiceState = {
   detail: string;
 };
 
+type ServiceRecovery = {
+  available: boolean;
+  desiredRunning: boolean;
+  lastRecoveryAt: number;
+  detail: string;
+};
+
+const TUN_PROBLEM_KEYS = {
+  device: "shell.settings.tunAdvanced.invalidDevice",
+  dnsHijack: "shell.settings.tunAdvanced.invalidDnsHijack",
+  mtu: "shell.settings.tunAdvanced.invalidMtu",
+} as const;
+
 function SystemCard(props: { verge: Record<string, unknown> }) {
   const storedStart = typeof props.verge.start_page === "string" ? props.verge.start_page : "/";
   const startPage = signal(routes.some((route) => startValue(route) === storedStart) ? storedStart : "/");
@@ -142,11 +162,25 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
   const service = signal<ServiceState | null>(null);
   const serviceError = signal("");
   const serviceBusy = signal(false);
+  const recovery = signal<ServiceRecovery | null>(null);
+  const tunAdvancedOpen = signal(false);
+  const tunAdvancedBusy = signal(false);
+  const tunAdvancedError = signal("");
+  const tunAdvanced = signal<TunAdvancedValues>(DEFAULT_TUN_ADVANCED);
   const coreMode = signal(Native.coreStatus().mode);
 
   const refreshCoreMode = () => coreMode.set(Native.coreStatus().mode);
   const modeTick = setInterval(refreshCoreMode, 1000);
   cleanup(() => clearInterval(modeTick));
+
+  const refreshRecovery = async () => {
+    try {
+      const next = await Native.serviceRecovery();
+      recovery.set(next && typeof next === "object" ? (next as ServiceRecovery) : null);
+    } catch {
+      recovery.set(null);
+    }
+  };
 
   const refreshService = async () => {
     try {
@@ -155,6 +189,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
     } catch (failure) {
       serviceError.set(errorMessage(failure));
     }
+    await refreshRecovery();
   };
   void refreshService();
 
@@ -182,6 +217,16 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
     serviceBusy.set(false);
   };
 
+  const serviceHint = () => {
+    const detail = service()?.detail ?? "";
+    return detail === "" ? undefined : detail;
+  };
+  const serviceInstalled = () => {
+    const state = service()?.state;
+    return state === "installed" || state === "versionMismatch";
+  };
+  const serviceReady = () => service()?.state === "installed";
+
   const serviceValue = () => {
     const current = service();
     if (!current) return t("shell.settings.service.checking");
@@ -197,21 +242,53 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
     }
     return t("shell.settings.service.notInstalled");
   };
-  const serviceHint = () => {
-    const detail = service()?.detail ?? "";
-    return detail === "" ? undefined : detail;
+  const recoveryValue = () => {
+    const current = recovery();
+    if (!service()) return t("shell.settings.service.checking");
+    if (!current || !current.available) return t("shell.settings.recovery.unavailable");
+    return current.desiredRunning
+      ? t("shell.settings.recovery.active")
+      : t("shell.settings.recovery.idle");
   };
-  const serviceInstalled = () => {
-    const state = service()?.state;
-    return state === "installed" || state === "versionMismatch";
+  const recoveryHint = () => {
+    const detail = recovery()?.detail ?? "";
+    return detail === "" ? t("shell.settings.recovery.hint") : detail;
   };
-  const serviceReady = () => service()?.state === "installed";
 
   const modeLabel = () => {
     const mode = coreMode();
     if (mode === "service") return t("shell.settings.tun.modeService");
     if (mode === "sidecar") return t("shell.settings.tun.modeSidecar");
     return t("shell.settings.tun.modeNotRunning");
+  };
+
+  const openTunAdvanced = async () => {
+    tunAdvancedError.set("");
+    try {
+      const clash = parseObject(await Native.clashConfig());
+      tunAdvanced.set(parseTunAdvanced(clash));
+      tunAdvancedOpen.set(true);
+    } catch (failure) {
+      systemError.set(errorMessage(failure));
+    }
+  };
+
+  const saveTunAdvanced = async () => {
+    if (tunAdvancedBusy()) return;
+    const { patch, problem } = buildTunAdvancedPatch(tunAdvanced());
+    if (problem) {
+      tunAdvancedError.set(t(TUN_PROBLEM_KEYS[problem]));
+      return;
+    }
+    tunAdvancedBusy.set(true);
+    tunAdvancedError.set("");
+    try {
+      await Native.patchClashConfig(JSON.stringify(patch));
+      tunAdvancedOpen.set(false);
+    } catch (failure) {
+      tunAdvancedError.set(errorMessage(failure));
+    }
+    tunAdvancedBusy.set(false);
   };
 
   const toggleTun = async (checked: boolean) => {
@@ -225,6 +302,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
     try {
       await Native.enableTunMode(checked);
       tunEnabled.set(checked);
+      void refreshRecovery();
     } catch (failure) {
       systemError.set(errorMessage(failure));
     }
@@ -438,6 +516,17 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
           value={modeLabel()}
           testID="setting-core-mode"
         />
+        <SettingItem
+          label={t("shell.settings.tunAdvanced.title")}
+          hint={t("shell.settings.tunAdvanced.hint")}
+          testID="setting-tun-advanced-row"
+        >
+          <CoreButton
+            testID="setting-tun-advanced-open"
+            label={t("shell.settings.tunAdvanced.open")}
+            onPress={() => void openTunAdvanced()}
+          />
+        </SettingItem>
       </SettingList>
       <SettingList title={t("shell.settings.service.group")}>
         <SettingItem
@@ -445,6 +534,12 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
           value={serviceValue()}
           hint={serviceHint()}
           testID="setting-service-status"
+        />
+        <SettingItem
+          label={t("shell.settings.recovery.label")}
+          value={recoveryValue()}
+          hint={recoveryHint()}
+          testID="setting-recovery"
         />
         <SettingItem label={t("shell.settings.service.actions")} testID="setting-service-actions">
           <View class="flex-row items-center gap-2">
@@ -482,6 +577,20 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
           tunDialog.set(false);
           void runService(() => Native.installService());
         }}
+      />
+      <TunAdvancedDialog
+        open={() => tunAdvancedOpen()}
+        busy={() => tunAdvancedBusy()}
+        error={() => tunAdvancedError()}
+        values={() => tunAdvanced()}
+        update={(patch) => {
+          tunAdvanced.set({ ...tunAdvanced(), ...patch });
+          if (tunAdvancedError()) tunAdvancedError.set("");
+        }}
+        onClose={() => {
+          if (!tunAdvancedBusy()) tunAdvancedOpen.set(false);
+        }}
+        onSave={() => void saveTunAdvanced()}
       />
     </Card>
   );

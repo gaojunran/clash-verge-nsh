@@ -122,6 +122,11 @@ impl ServicePaths {
         self.owner_root(&clash_verge_service_ipc::owner_key(identity))
     }
 
+    /// The persisted desired state for one owner key.
+    pub fn desired_state_path(&self, owner_key: &str) -> PathBuf {
+        self.owner_root(owner_key).join("desired-state.json")
+    }
+
     pub fn is_upstream_path(path: &Path) -> bool {
         let text = path.to_string_lossy();
         text == "/etc/systemd/system/clash-verge-service.service"

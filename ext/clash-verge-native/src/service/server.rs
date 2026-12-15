@@ -4,7 +4,7 @@
 
 use std::{
     os::unix::fs::OpenOptionsExt as _,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -29,6 +29,7 @@ use super::auth::{
     hash_session_token,
 };
 use super::core::{CoreManager, read_log_snapshot};
+use super::desired::{self, DesiredState};
 use super::paths::ServicePaths;
 use super::protocol::{BUILD_VERSION, DIGEST_HEADER, Response, protocol_info};
 use super::runtime;
@@ -39,6 +40,8 @@ const HANDLER_TIMEOUT: Duration = Duration::from_secs(25);
 struct ActiveOwner {
     owner_key: String,
     identity: OwnerIdentity,
+    #[serde(default)]
+    app_data_root: String,
     generation: u64,
     session_token_hash: String,
     core_pid: Option<u32>,
@@ -52,26 +55,14 @@ pub struct AppState {
     active: Arc<Mutex<Option<ActiveOwner>>>,
     mutation: Arc<Mutex<()>>,
     generation: Arc<Mutex<u64>>,
+    last_recovery_at: Arc<Mutex<Option<u64>>>,
 }
 
 impl AppState {
-    /// Creates the process state and discards a stale active-owner record (D5: no
-    /// desired-state restore after a service restart, so a recorded owner cannot be
-    /// active when no core is running).
+    /// Creates the process state. A persisted active-owner record is kept for
+    /// `restore_desired_state` so a service restart can bring the core back; a
+    /// corrupt record is ignored (and replaced) when recovery runs.
     pub fn new(paths: ServicePaths) -> Self {
-        let active_path = paths.active_owner_path();
-        if active_path.exists() {
-            match std::fs::remove_file(&active_path) {
-                Ok(()) => eprintln!(
-                    "service: discarded stale active-owner state at {}",
-                    active_path.display()
-                ),
-                Err(error) => eprintln!(
-                    "service: could not discard stale active-owner state {}: {error}",
-                    active_path.display()
-                ),
-            }
-        }
         let generation = std::fs::read(paths.generation_path())
             .ok()
             .and_then(|bytes| serde_json::from_slice::<GenerationFile>(&bytes).ok())
@@ -83,6 +74,127 @@ impl AppState {
             active: Arc::new(Mutex::new(None)),
             mutation: Arc::new(Mutex::new(())),
             generation: Arc::new(Mutex::new(generation)),
+            last_recovery_at: Arc::new(Mutex::new(None)),
+        }
+    }
+}
+
+impl AppState {
+    /// Restores the core recorded by `active-owner.json` when its persisted
+    /// desired state still says it should run (a service restart under systemd
+    /// `Restart=always`, or an app reconnect after the service crashed). The
+    /// active owner keeps its generation and session token hash so the app's
+    /// cached session remains valid for stop/reload. Corrupt or unusable state
+    /// is cleared instead of blocking IPC startup.
+    pub async fn restore_desired_state(&self) -> Result<(), String> {
+        let _mutation = self.mutation.lock().await;
+        let active_path = self.paths.active_owner_path();
+        let bytes = match std::fs::read(&active_path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(format!(
+                    "failed to read active owner {}: {error}",
+                    active_path.display()
+                ));
+            }
+        };
+        let active: ActiveOwner = match serde_json::from_slice(&bytes) {
+            Ok(active) => active,
+            Err(error) => {
+                eprintln!(
+                    "service: discarding corrupt active-owner state at {}: {error}",
+                    active_path.display()
+                );
+                let _ = std::fs::remove_file(&active_path);
+                return Ok(());
+            }
+        };
+        let desired_path = self.paths.desired_state_path(&active.owner_key);
+        let desired = desired::load(&desired_path);
+        if !desired.core_should_be_running {
+            clear_active_owner(self).await;
+            return Ok(());
+        }
+        eprintln!(
+            "service: restoring core from desired state generation {} (tun={})",
+            desired.generation, desired.enable_tun_mode
+        );
+
+        let outcome: Result<(), (String, bool)> = async {
+            let Some(core_path) = desired.core_path.as_deref() else {
+                return Err(("desired state has no core path".to_owned(), true));
+            };
+            let Some(runtime_dir) = desired.runtime_dir.as_deref().map(PathBuf::from) else {
+                return Err(("desired state has no runtime directory".to_owned(), true));
+            };
+            let Some(config_path) = desired.config_path.as_deref().map(PathBuf::from) else {
+                return Err(("desired state has no config path".to_owned(), true));
+            };
+            let owner_root = self.paths.owner_root_for(&active.identity);
+            if runtime_dir != owner_root.join("runtime")
+                || config_path != runtime_dir.join("config.yaml")
+                || !config_path.is_file()
+            {
+                return Err((
+                    format!(
+                        "persisted config path {} is not the owner's runtime config",
+                        config_path.display()
+                    ),
+                    true,
+                ));
+            }
+            let validated = runtime::validate_core_path(&self.paths, core_path).map_err(|error| {
+                (
+                    format!("persisted core is no longer usable: {}", error.message),
+                    true,
+                )
+            })?;
+            let owner = AuthenticatedOwner {
+                key: active.owner_key.clone(),
+                identity: active.identity.clone(),
+                app_data_root: PathBuf::from(&active.app_data_root),
+            };
+            let running = {
+                let mut core = self.core.lock().await;
+                core.start(
+                    &owner,
+                    &validated.executable,
+                    &runtime_dir,
+                    &config_path,
+                )
+                .await
+                .map_err(|error| (format!("failed to restore the core: {error}"), false))?
+            };
+            let updated = ActiveOwner {
+                core_pid: Some(running.pid),
+                started_at: running.started_at,
+                ..active.clone()
+            };
+            persist_active_owner(self, updated)
+                .await
+                .map_err(|error| (format!("failed to record the restored owner: {error}"), false))?;
+            *self.last_recovery_at.lock().await = Some(desired::now_secs());
+            Ok(())
+        }
+        .await;
+
+        match outcome {
+            Ok(()) => Ok(()),
+            Err((reason, clear_intent)) => {
+                if clear_intent {
+                    let mut cleared = desired;
+                    cleared.core_should_be_running = false;
+                    cleared.generation = cleared.generation.wrapping_add(1);
+                    cleared.updated_at = desired::now_secs();
+                    if let Err(error) = desired::persist(&desired_path, &cleared) {
+                        eprintln!("service: failed to clear desired state: {error}");
+                    }
+                    clear_active_owner(self).await;
+                }
+                self.core.lock().await.record_failure(reason.clone());
+                Err(reason)
+            }
         }
     }
 }
@@ -92,7 +204,7 @@ struct GenerationFile {
     generation: u64,
 }
 
-fn write_private_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+pub(super) fn write_private_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let bytes = serde_json::to_vec(value).map_err(|error| error.to_string())?;
     let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -384,6 +496,7 @@ fn build_router(state: AppState) -> Router {
                 let active_generation = mine.map(|active| active.generation);
                 let is_active = active_generation.is_some();
                 let snapshot = if is_active { core_snapshot } else { Default::default() };
+                let desired = desired::load(&state.paths.desired_state_path(&owner.key));
                 ok_json(ServiceStatusSnapshot {
                     is_active,
                     active_generation,
@@ -392,11 +505,11 @@ fn build_router(state: AppState) -> Router {
                     core_started_at: snapshot.core_started_at,
                     last_core_exit_reason: snapshot.last_core_exit_reason,
                     restart_count: snapshot.restart_count,
-                    last_recovery_at: None,
-                    desired_core_should_be_running: false,
-                    desired_generation: 0,
-                    desired_updated_at: 0,
-                    desired_persistence_error: None,
+                    last_recovery_at: *state.last_recovery_at.lock().await,
+                    desired_core_should_be_running: desired.core_should_be_running,
+                    desired_generation: desired.generation,
+                    desired_updated_at: desired.updated_at,
+                    desired_persistence_error: desired.persistence_error,
                 })
             }
         })
@@ -423,6 +536,8 @@ fn build_router(state: AppState) -> Router {
                     Ok(validated) => validated,
                     Err(error) => return service_error(error),
                 };
+                let enable_tun_mode = desired::tun_enabled_in_yaml(&start.runtime.yaml);
+                let previous = state.active.lock().await.clone();
                 {
                     let mut core = state.core.lock().await;
                     if core.is_running()
@@ -431,6 +546,18 @@ fn build_router(state: AppState) -> Router {
                         return service_error(ServiceError::owner_switch_failed(format!(
                             "Failed to stop the previous owner core: {error}"
                         )));
+                    }
+                }
+                if let Some(previous) = previous {
+                    let path = state.paths.desired_state_path(&previous.owner_key);
+                    let mut state_desired = desired::load(&path);
+                    if state_desired.core_should_be_running {
+                        state_desired.core_should_be_running = false;
+                        state_desired.generation = state_desired.generation.wrapping_add(1);
+                        state_desired.updated_at = desired::now_secs();
+                        if let Err(error) = desired::persist(&path, &state_desired) {
+                            eprintln!("service: failed to clear the previous owner's desired state: {error}");
+                        }
                     }
                 }
                 clear_active_owner(&state).await;
@@ -476,14 +603,40 @@ fn build_router(state: AppState) -> Router {
                 let active = ActiveOwner {
                     owner_key: owner.key.clone(),
                     identity: owner.identity.clone(),
+                    app_data_root: owner.app_data_root.to_string_lossy().into_owned(),
                     generation,
                     session_token_hash: proposed_hash,
                     core_pid: Some(running.pid),
                     started_at: running.started_at,
                 };
+                let desired_state = DesiredState {
+                    core_should_be_running: true,
+                    enable_tun_mode,
+                    core_path: Some(validated.core.executable.to_string_lossy().into_owned()),
+                    runtime_dir: Some(runtime_dir.to_string_lossy().into_owned()),
+                    config_path: Some(config_path.to_string_lossy().into_owned()),
+                    generation,
+                    updated_at: desired::now_secs(),
+                    persistence_error: None,
+                };
+                let desired_path = state.paths.desired_state_path(&owner.key);
+                if let Err(error) = desired::persist(&desired_path, &desired_state) {
+                    let _ = state.core.lock().await.stop().await;
+                    clear_active_owner(&state).await;
+                    return service_unavailable(format!(
+                        "Failed to persist desired state: {error}"
+                    ));
+                }
                 if let Err(error) = persist_active_owner(&state, active).await {
                     let _ = state.core.lock().await.stop().await;
                     clear_active_owner(&state).await;
+                    let stopped = DesiredState {
+                        core_should_be_running: false,
+                        ..desired_state
+                    };
+                    if let Err(clear_error) = desired::persist(&desired_path, &stopped) {
+                        eprintln!("service: failed to clear desired state after a failed start: {clear_error}");
+                    }
                     return service_unavailable(format!(
                         "Failed to commit owner state: {error}"
                     ));
@@ -510,6 +663,16 @@ fn build_router(state: AppState) -> Router {
                 }
                 if let Err(error) = state.core.lock().await.stop().await {
                     return service_unavailable(format!("Failed to stop core: {error}"));
+                }
+                let desired_path = state.paths.desired_state_path(&owner.key);
+                let mut desired_state = desired::load(&desired_path);
+                desired_state.core_should_be_running = false;
+                desired_state.generation = desired_state.generation.wrapping_add(1);
+                desired_state.updated_at = desired::now_secs();
+                if let Err(error) = desired::persist(&desired_path, &desired_state) {
+                    return service_unavailable(format!(
+                        "Failed to persist desired state: {error}"
+                    ));
                 }
                 clear_active_owner(&state).await;
                 ok_empty("Core stopped successfully")
@@ -553,9 +716,23 @@ fn build_router(state: AppState) -> Router {
                     &validated,
                     &owner_root,
                 ) {
-                    Ok(config_path) => ok_json(StageRuntimeOutcome::Staged {
-                        config_path: config_path.to_string_lossy().into_owned(),
-                    }),
+                    Ok(config_path) => {
+                        let desired_path = state.paths.desired_state_path(&owner.key);
+                        let mut desired_state = desired::load(&desired_path);
+                        desired_state.enable_tun_mode =
+                            desired::tun_enabled_in_yaml(&request.payload.yaml);
+                        desired_state.config_path =
+                            Some(config_path.to_string_lossy().into_owned());
+                        desired_state.updated_at = desired::now_secs();
+                        if let Err(error) = desired::persist(&desired_path, &desired_state) {
+                            eprintln!(
+                                "service: failed to update desired state after staging the runtime: {error}"
+                            );
+                        }
+                        ok_json(StageRuntimeOutcome::Staged {
+                            config_path: config_path.to_string_lossy().into_owned(),
+                        })
+                    }
                     Err(error) => ok_json(StageRuntimeOutcome::RestartRequired {
                         reason: StageRejection::RuntimeUnwritable {
                             detail: error.message,
@@ -696,6 +873,11 @@ pub async fn run_server(paths: ServicePaths) -> Result<(), String> {
 
     cleanup_stale_socket(&paths.socket_path).await?;
     let state = AppState::new(paths.clone());
+    if let Err(error) = state.restore_desired_state().await {
+        eprintln!(
+            "service: desired-state restore failed; keeping IPC available: {error}"
+        );
+    }
     eprintln!(
         "clash-verge-nsh-service {BUILD_VERSION}: serving {}",
         paths.socket_path.display()

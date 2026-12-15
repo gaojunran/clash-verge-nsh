@@ -226,6 +226,13 @@ impl CoreManager {
         self.running.clone()
     }
 
+    /// Records a failure that happened outside a spawn attempt (for example a
+    /// desired-state restore that rejected its persisted core or config).
+    pub fn record_failure(&mut self, reason: String) {
+        self.refresh_exited();
+        self.last_exit_reason = Some(reason);
+    }
+
     pub fn logs(&mut self) -> Vec<String> {
         self.refresh_exited();
         self.ring_lines()

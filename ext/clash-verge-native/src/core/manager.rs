@@ -53,6 +53,13 @@ fn startup_decision(tun_enabled: bool, service_state: &str) -> StartupChoice {
     }
 }
 
+/// Startup recovery after the app reconnects to a service whose core is gone:
+/// only when TUN is still enabled and the service is installed, and only when
+/// no core is known to be running.
+fn should_resume_tun(mode: Mode, tun_enabled: bool, service_state: &str) -> bool {
+    mode == Mode::NotRunning && tun_enabled && service_state == "installed"
+}
+
 /// What the manager knows, plus the handles that end a run: the flag the supervisor
 /// watches, the notification it sends once the process is gone, and the task that frees
 /// the system-wide lock at that moment.
@@ -247,6 +254,27 @@ impl CoreManager {
             Mode::NotRunning => self.start_service_locked().await,
             Mode::Sidecar => Err("the core is running as a sidecar".into()),
         }
+    }
+
+    /// Restores the service core when the app starts with TUN enabled but the
+    /// kernel is not running (the service's desired state may still arm it).
+    pub async fn resume_tun(&self) -> Result<(), String> {
+        if !self.service_enabled {
+            return Ok(());
+        }
+        let _lifecycle = self.lifecycle.lock().await;
+        let tun_enabled = crate::store::config()
+            .verge_snapshot()
+            .enable_tun_mode
+            .unwrap_or(false);
+        if !tun_enabled {
+            return Ok(());
+        }
+        let service = crate::service::service_status().await;
+        if !should_resume_tun(self.status().mode, tun_enabled, &service.state) {
+            return Ok(());
+        }
+        self.start_locked().await
     }
 
     /// [`Self::start`] with the lifecycle lock already held.
@@ -595,6 +623,10 @@ pub async fn start() -> Result<(), String> {
     global().start().await
 }
 
+pub async fn resume_tun() -> Result<(), String> {
+    global().resume_tun().await
+}
+
 pub async fn stop() -> Result<(), String> {
     global().stop().await
 }
@@ -717,6 +749,20 @@ mod tests {
             startup_decision(false, "versionMismatch"),
             StartupChoice::Wait
         );
+    }
+
+    #[test]
+    fn startup_recovers_tun_only_when_the_core_is_down_and_the_service_is_installed() {
+        use super::{Mode, should_resume_tun};
+        assert!(should_resume_tun(Mode::NotRunning, true, "installed"));
+        assert!(!should_resume_tun(Mode::Service, true, "installed"));
+        assert!(!should_resume_tun(Mode::Sidecar, true, "installed"));
+        assert!(!should_resume_tun(Mode::NotRunning, false, "installed"));
+        assert!(!should_resume_tun(
+            Mode::NotRunning,
+            true,
+            "notInstalled"
+        ));
     }
 
     #[tokio::test]

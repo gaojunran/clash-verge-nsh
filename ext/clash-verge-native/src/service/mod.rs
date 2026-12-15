@@ -36,24 +36,41 @@ pub struct ServiceStatus {
     pub detail: String,
 }
 
+/// What the settings page shows for automatic core recovery (`serviceRecovery()`).
+#[derive(Debug, Clone, JsObject)]
+pub struct ServiceRecovery {
+    /// Whether the service is installed and answered `/status`.
+    pub available: bool,
+    /// Whether the persisted desired state says the core should be running.
+    pub desired_running: bool,
+    /// Unix seconds of the last desired-state restore; 0 when none happened yet.
+    pub last_recovery_at: u64,
+    /// Persistence error or probe detail; "" when healthy.
+    pub detail: String,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{
-    core_start_via_service, core_stop_via_service, install_service, service_status, uninstall_service,
+    core_start_via_service, core_stop_via_service, install_service, service_recovery,
+    service_status, uninstall_service,
 };
 
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
 pub use web::{
-    core_start_via_service, core_stop_via_service, install_service, service_status, uninstall_service,
+    core_start_via_service, core_stop_via_service, install_service, service_recovery,
+    service_status, uninstall_service,
 };
 
 #[cfg(all(feature = "server", unix))]
 pub mod auth;
 #[cfg(all(feature = "server", unix))]
 pub mod core;
+#[cfg(all(feature = "server", unix))]
+pub mod desired;
 #[cfg(all(feature = "server", unix))]
 pub mod install;
 #[cfg(all(feature = "server", unix))]

@@ -83,6 +83,13 @@ function modules(overrides: Record<string, unknown>): OpenOptions["modules"] {
       "Native.corePath": "/opt/verge-mihomo",
       "Native.coreVersion": async () => "",
       "Native.serviceStatus": async () => ({ state: "notInstalled", version: "", protocol: "", detail: "" }),
+      "Native.serviceRecovery": async () => ({
+        available: false,
+        desiredRunning: false,
+        lastRecoveryAt: 0,
+        detail: "",
+      }),
+      "Native.resumeTunCore": async () => {},
       "Native.enableTunMode": async () => {},
       "Native.systemInfo": {
         os: "Ubuntu 24.04 LTS",
@@ -2714,6 +2721,149 @@ test("a failed webdav connection test shows the error and an empty remote list s
   await app.waitFor("id:webdav-restore-dialog");
   expect(app.texts()).toContain("No backups on the WebDAV server");
   expect(app.accessibility("id:webdav-restore-confirm")?.disabled).toBe(true);
+});
+
+test("startup asks the service to resume a TUN core when the kernel is not running", async () => {
+  const calls: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.resumeTunCore": async () => {
+        calls.push("resume");
+      },
+    }),
+  });
+
+  await app.waitFor("id:home-network");
+  await app.waitUntil(() => calls.includes("resume"));
+  expect(calls).toEqual(["resume"]);
+});
+
+test("TUN advanced settings load defaults and saved fields, validate, and patch only whitelisted keys", async () => {
+  const calls: string[] = [];
+  const clash: Record<string, unknown> = {
+    "mixed-port": 7890,
+    "log-level": "info",
+    tun: {
+      enable: true,
+      stack: "gvisor",
+      device: "utun7",
+      "auto-route": false,
+      "auto-detect-interface": false,
+      "dns-hijack": ["any:53", "1.1.1.1:53"],
+      "strict-route": true,
+      mtu: 1400,
+    },
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.serviceStatus": async () => ({
+        state: "installed",
+        version: "0.1.0",
+        protocol: "2.6",
+        detail: "",
+      }),
+      "Native.serviceRecovery": async () => ({
+        available: true,
+        desiredRunning: true,
+        lastRecoveryAt: 1797240000,
+        detail: "",
+      }),
+      "Native.verge": JSON.stringify({ start_page: "/", enable_tun_mode: true }),
+      "Native.clashConfig": JSON.stringify(clash),
+      "Native.patchClashConfig": async (patch: string) => {
+        calls.push(patch);
+        return patch;
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:settings-system");
+  await app.waitFor("text:Armed");
+  expect(app.texts()).toContain(
+    "Restores the core after a service restart from the persisted desired state.",
+  );
+
+  await app.press("id:setting-tun-advanced-open");
+  await app.waitFor("id:tun-advanced-dialog");
+  expect(app.value("id:tun-advanced-device")).toBe("utun7");
+  expect(app.value("id:tun-advanced-dns-hijack")).toBe("any:53,1.1.1.1:53");
+  expect(app.value("id:tun-advanced-mtu")).toBe("1400");
+  expect(app.accessibility("id:tun-advanced-auto-route")?.checked).toBe("false");
+  expect(app.accessibility("id:tun-advanced-auto-detect-interface")?.checked).toBe("false");
+  expect(app.accessibility("id:tun-advanced-strict-route")?.checked).toBe("true");
+
+  await app.clear("id:tun-advanced-device");
+  await app.press("id:tun-advanced-save");
+  await app.waitFor("id:tun-advanced-error");
+  expect(app.texts()).toContain("Device name must be 1-15 characters with no spaces.");
+
+  await app.clear("id:tun-advanced-device");
+  await app.type("id:tun-advanced-device", "utun8");
+  await app.clear("id:tun-advanced-mtu");
+  await app.type("id:tun-advanced-mtu", "100");
+  await app.press("id:tun-advanced-save");
+  await app.waitFor("text:MTU must be an integer from 576 to 65535.");
+
+  await app.clear("id:tun-advanced-mtu");
+  await app.type("id:tun-advanced-mtu", "1500");
+  await app.clear("id:tun-advanced-dns-hijack");
+  await app.type("id:tun-advanced-dns-hijack", "any:53 bad");
+  await app.press("id:tun-advanced-save");
+  await app.waitFor("text:DNS hijack entries must not contain spaces.");
+  expect(calls).toEqual([]);
+
+  await app.clear("id:tun-advanced-dns-hijack");
+  await app.type("id:tun-advanced-dns-hijack", "any:53,8.8.8.8:53");
+  await app.press("id:tun-advanced-stack-mixed");
+  await app.press("id:tun-advanced-auto-route");
+  await app.press("id:tun-advanced-auto-detect-interface");
+  await app.press("id:tun-advanced-strict-route");
+  await app.press("id:tun-advanced-save");
+  await app.waitUntil(() => calls.length === 1);
+  expect(JSON.parse(calls[0])).toEqual({
+    tun: {
+      stack: "mixed",
+      device: "utun8",
+      "auto-route": true,
+      "auto-detect-interface": true,
+      "dns-hijack": ["any:53", "8.8.8.8:53"],
+      "strict-route": false,
+      mtu: 1500,
+    },
+  });
+  await app.waitUntil(() => app.shows("id:tun-advanced-dialog") === false);
+});
+
+test("a failed TUN advanced save keeps the dialog open and shows the core error", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.clashConfig": JSON.stringify({ tun: { enable: true } }),
+      "Native.patchClashConfig": async () => {
+        throw new Error("the configuration was saved, but the core did not apply it: boom");
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:settings-system");
+  await app.press("id:setting-tun-advanced-open");
+  await app.waitFor("id:tun-advanced-dialog");
+  expect(app.value("id:tun-advanced-device")).toBe("Mihomo");
+  expect(app.value("id:tun-advanced-dns-hijack")).toBe("any:53");
+  expect(app.value("id:tun-advanced-mtu")).toBe("1500");
+  expect(app.accessibility("id:tun-advanced-auto-route")?.checked).toBe("true");
+  expect(app.accessibility("id:tun-advanced-strict-route")?.checked).toBe("false");
+
+  await app.press("id:tun-advanced-save");
+  await app.waitFor("id:tun-advanced-error");
+  expect(app.texts()).toContain(
+    "the configuration was saved, but the core did not apply it: boom",
+  );
+  expect(app.shows("id:tun-advanced-dialog")).toBe(true);
 });
 
 test("the home network card toggles the system proxy and asks for the service before TUN", async () => {

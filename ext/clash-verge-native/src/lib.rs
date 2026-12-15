@@ -141,6 +141,11 @@ impl Native {
         service::service_status().await
     }
 
+    /// The persisted desired state and last recovery time reported by the service.
+    pub async fn service_recovery() -> service::ServiceRecovery {
+        service::service_recovery().await
+    }
+
     /// Installs or reinstalls the privileged service with the current core,
     /// elevating through pkexec and falling back to sudo.
     pub async fn install_service() -> Result<(), String> {
@@ -243,6 +248,12 @@ impl Native {
     /// sentence a user can act on, not with the Rust error underneath.
     pub async fn core_start() -> Result<(), String> {
         core::start().await
+    }
+
+    /// Restores the service core on app startup when TUN is enabled but the kernel is
+    /// not running (the service may still be armed from the persisted desired state).
+    pub async fn resume_tun_core() -> Result<(), String> {
+        core::resume_tun().await
     }
 
     /// Stops the core and resolves once its process is gone.

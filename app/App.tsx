@@ -43,6 +43,9 @@ function AppRoot() {
   // the mounted tree so the spawned task has a reactive owner.
   effect(() => {
     Native.startProxyGuard();
+    void Native.resumeTunCore().catch((error) =>
+      console.warn(`resuming the TUN core failed: ${error}`),
+    );
     void Native.replayProxyChain().catch((error) =>
       console.warn(`replaying the persisted proxy chain failed: ${error}`),
     );
