@@ -990,7 +990,10 @@ mod tests {
         );
 
         let manager = CoreManager::with_core(paths.clone(), core);
-        manager.start().await.expect("the core starts on its named pipe");
+        manager
+            .start()
+            .await
+            .expect("the core starts on its named pipe");
         let running = manager.report();
         println!(
             "start → mode={} pid={} version={:?} last_error={:?}",
@@ -1024,15 +1027,31 @@ mod tests {
             .json()
             .await
             .expect("proxies JSON");
-        println!("GET /proxies keys → {:?}", proxies["proxies"].as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()));
+        println!(
+            "GET /proxies keys → {:?}",
+            proxies["proxies"]
+                .as_object()
+                .map(|m| m.keys().cloned().collect::<Vec<_>>())
+        );
         assert!(proxies["proxies"].get("DIRECT").is_some());
 
         crate::store::install_for_tests(paths.clone());
-        let version = crate::api::version().await.expect("the app client reads /version");
+        let version = crate::api::version()
+            .await
+            .expect("the app client reads /version");
         assert!(!version.version.is_empty());
-        let view = crate::api::proxy_view().await.expect("the app client reads /proxies");
-        assert!(view.contains("DIRECT"), "the proxy view comes from the core");
-        println!("app client → version={} proxy_view_bytes={}", version.version, view.len());
+        let view = crate::api::proxy_view()
+            .await
+            .expect("the app client reads /proxies");
+        assert!(
+            view.contains("DIRECT"),
+            "the proxy view comes from the core"
+        );
+        println!(
+            "app client → version={} proxy_view_bytes={}",
+            version.version,
+            view.len()
+        );
 
         manager.stop().await.expect("the core stops");
         assert_eq!(manager.report().mode, "notRunning");
@@ -1095,7 +1114,11 @@ mod tests {
         assert!(view.contains("DIRECT"), "{view}");
         let core = crate::core::path();
         assert!(core.contains("Clash Verge 测试"), "{core}");
-        println!("launch app clients → version={} proxy_view_bytes={} core={core}", version.version, view.len());
+        println!(
+            "launch app clients → version={} proxy_view_bytes={} core={core}",
+            version.version,
+            view.len()
+        );
 
         crate::core::stop().await.expect("the core stops");
         assert_eq!(crate::core::status().mode, "notRunning");
