@@ -349,66 +349,22 @@ function runUntimed(cmd, args, { timeout = 120_000 } = {}) {
   return result.stdout;
 }
 
-function parseApplescriptLines(text) {
-  const lines = [];
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (!line) continue;
-    const parts = line.split("|");
-    if (parts.length < 6) continue;
-    const [role, name, desc, ...rest] = parts;
-    const size = rest[rest.length - 1];
-    const position = rest[rest.length - 2];
-    const value = rest.slice(0, -2).join("|");
-    const [x, y] = position.split(",").map(Number);
-    const [w, h] = size.split("x").map(Number);
-    lines.push({ role, name, description: desc, value, x, y, w, h });
-  }
-  return lines;
-}
-
-function axDump(app, needle = "", limit = 80) {
-  const pid = mainPid(app);
-  if (!pid) return [];
-  const script = path.join(AX_DIR, "axdump.applescript");
-  const result = run("osascript", [script, String(pid), needle, String(limit)], {
-    allowFailure: true,
-    timeout: 8_000,
-  });
-  if (result.status !== 0) return [];
-  return parseApplescriptLines(result.stdout);
-}
-
-function axPress(app, label) {
-  const pid = mainPid(app);
-  if (!pid) return false;
-  const script = path.join(AX_DIR, "axpress.applescript");
-  const result = run("osascript", [script, String(pid), label], { allowFailure: true, timeout: 8_000 });
-  const line = result.stdout.split("\n").find((entry) => entry.trim()) ?? "";
-  if (line.startsWith("NOTFOUND") || !line) return false;
-  const match = line.match(/^(pressed|found)\|(.*)\|(-?\d+),(-?\d+)\|(\d+)x(\d+)$/);
-  if (!match) return false;
-  const [, status, , x, y, w, h] = match;
-  if (status === "pressed") return true;
-  click(Number(x) + Number(w) / 2, Number(y) + Number(h) / 2);
-  return true;
-}
-
 function windowBounds(app) {
   const pid = mainPid(app);
-  if (!pid) return null;
-  const script = `tell application "System Events"
-  tell (first process whose unix id is ${pid})
-    set p to position of window 1
-    set s to size of window 1
-    return ((item 1 of p) as text) & "," & ((item 2 of p) as text) & "," & ((item 1 of s) as text) & "," & ((item 2 of s) as text)
-  end tell
-end tell`;
-  const result = run("osascript", ["-e", script], { allowFailure: true, timeout: 5_000 });
-  if (result.status !== 0) return null;
-  const [x, y, w, h] = result.stdout.trim().split(",").map(Number);
-  if (![x, y, w, h].every(Number.isFinite) || w < 100 || h < 100) return null;
-  return { x, y, w, h };
+  const fallback = app === upstream ? { x: 42, y: 31, w: 940, h: 677 } : { x: 0, y: 31, w: 1024, h: 679 };
+  if (!pid) return fallback;
+  const result = run(BENCH, ["screens"], { allowFailure: true, timeout: 3_000 });
+  for (const line of result.stdout.split("\n")) {
+    const match = line.match(/^window (\d+) (-?\d+) (-?[\d.]+) (-?[\d.]+) ([\d.]+) ([\d.]+) /);
+    if (!match) continue;
+    if (Number(match[1]) !== pid || Number(match[2]) !== 0) continue;
+    const w = Number(match[5]);
+    const h = Number(match[6]);
+    if (w > 500 && h > 400) {
+      return { x: Number(match[3]), y: Number(match[4]), w, h };
+    }
+  }
+  return fallback;
 }
 
 function clickRelative(app, dx, dy) {
@@ -417,23 +373,25 @@ function clickRelative(app, dx, dy) {
   return bounds;
 }
 
-async function navigateSidebar(app, route, mode = "click") {
-  const relative = {
+const sidebarOffsets = {
+  ours: {
     home: [100, 126],
-    proxies: [100, 181],
-    connections: [100, 292],
+    proxies: [100, 182],
+    connections: [100, 294],
     profiles: [100, 234],
-    settings: [100, 515],
-  }[route];
-  if (mode === "ax" && app === ours) {
-    const label = { home: "Home", proxies: "Proxies", connections: "Connections", profiles: "Profiles", settings: "Settings" }[
-      route
-    ];
-    if (axPress(app, label)) {
-      await sleep(250);
-      return;
-    }
-  }
+    settings: [100, 518],
+  },
+  upstream: {
+    home: [100, 125],
+    proxies: [100, 179],
+    connections: [100, 290],
+    profiles: [100, 234],
+    settings: [100, 512],
+  },
+};
+
+async function navigateSidebar(app, route) {
+  const relative = sidebarOffsets[app.id][route];
   clickRelative(app, relative[0], relative[1]);
   await sleep(250);
 }
@@ -488,20 +446,19 @@ function relatedProcesses(app, mainPidValue) {
 }
 
 function footprintFor(pid) {
-  const result = run("footprint", ["-p", String(pid)], { allowFailure: true, timeout: 8_000 });
+  const result = run("footprint", ["-p", String(pid), "-f", "bytes"], { allowFailure: true, timeout: 8_000 });
   const raw = `${result.stdout}\n${result.stderr}`;
   let bytes = null;
   const patterns = [
-    /(?:total|phys(?:ical)?)\s*footprint[^\d]*([\d.,]+)\s*(bytes|KB|MB|GB)/i,
-    /footprint[^\d]*([\d.,]+)\s*(bytes|KB|MB|GB)/i,
-    /([\d.,]+)\s*(bytes|KB|MB|GB)\s*(?:total\s*)?footprint/i,
+    /Footprint:\s*([\d.,]+)\s*(bytes|B|KB|MB|GB)\b/i,
+    /phys_footprint:\s*([\d.,]+)\s*(bytes|B|KB|MB|GB)\b/i,
   ];
   for (const pattern of patterns) {
     const match = raw.match(pattern);
     if (!match) continue;
     const value = Number(match[1].replace(/,/g, ""));
     const unit = match[2].toLowerCase();
-    const multiplier = unit === "bytes" ? 1 : unit === "kb" ? 1024 : unit === "mb" ? 1024 ** 2 : 1024 ** 3;
+    const multiplier = unit === "b" ? 1 : unit === "kb" ? 1024 : unit === "mb" ? 1024 ** 2 : 1024 ** 3;
     bytes = Math.round(value * multiplier);
     break;
   }
@@ -509,7 +466,7 @@ function footprintFor(pid) {
     pid,
     status: result.status,
     bytes,
-    raw: result.status === 0 && bytes !== null ? undefined : raw.slice(0, 1200),
+    raw: raw.slice(0, 1200),
   };
 }
 
@@ -552,6 +509,53 @@ async function measureCpu(app, mainPidValue, seconds, tickLabel = "") {
     cpuSeconds: Math.max(0, after.seconds - before.seconds),
     percentOfOneCore: (Math.max(0, after.seconds - before.seconds) / wall) * 100,
   };
+}
+
+function cpuSecondsNow(app, mainPidValue) {
+  return relatedProcesses(app, mainPidValue).reduce((sum, process) => sum + parseCpuTime(process.time), 0);
+}
+
+function scrollAndMeasure(app, pid, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(BENCH, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    let scrollFrom = null;
+    let scrollTo = null;
+    let cpuAtStart = null;
+    let cpuAtEnd = null;
+    let wallStart = null;
+    let wallEnd = null;
+    child.stdout.on("data", (chunk) => {
+      output += chunk.toString();
+      for (const line of output.split("\n")) {
+        if (line.startsWith("scrollStart ") && scrollFrom === null) {
+          scrollFrom = Number(line.split(/\s+/)[1]);
+          wallStart = Date.now();
+          cpuAtStart = cpuSecondsNow(app, pid);
+        } else if (line.startsWith("scrollEnd ") && scrollTo === null) {
+          scrollTo = Number(line.split(/\s+/)[1]);
+          wallEnd = Date.now();
+          cpuAtEnd = cpuSecondsNow(app, pid);
+        }
+      }
+    });
+    child.stderr.on("data", (chunk) => {
+      output += chunk.toString();
+    });
+    child.on("error", reject);
+    child.on("close", () => {
+      const wallSeconds = (wallEnd - wallStart) / 1000;
+      const cpuSeconds = Math.max(0, (cpuAtEnd ?? 0) - (cpuAtStart ?? 0));
+      resolve({
+        output,
+        scrollFrom,
+        scrollTo,
+        wallSeconds,
+        cpuSeconds,
+        percentOfOneCore: wallSeconds > 0 ? (cpuSeconds / wallSeconds) * 100 : 0,
+      });
+    });
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -623,34 +627,18 @@ async function launchApp(app) {
 }
 
 async function clickSettingsAndStartCore(app) {
-  let opened = false;
-  if (app === ours) opened = axPress(app, "Settings");
-  if (!opened) {
-    await navigateSidebar(app, "settings");
-  }
+  await navigateSidebar(app, "settings");
   await sleep(500);
-  const bounds = windowBounds(app) ?? { x: 0, y: 31 };
-  // Scroll the settings page to the Clash Setting card.
+  const bounds = windowBounds(app);
+  // Scroll the settings page to the Clash Setting card and press Start.
   run(BENCH, ["scroll", String(bounds.x + 500), String(bounds.y + 400), "-100", "12"], { timeout: 5_000 });
   await sleep(500);
-  let started = false;
-  if (app === ours) {
-    started = axPress(app, "Start");
-    await sleep(250);
-  }
-  if (!started) {
-    clickRelative(app, 435, 363);
-  }
+  clickRelative(app, 435, 365);
   await waitFor(() => socketReady(app), { timeoutMs: 15_000, label: `${app.id} core socket` });
 }
 
 async function expandGroup(app) {
-  if (app === ours) {
-    if (axPress(app, "Select")) {
-      await sleep(500);
-      return;
-    }
-  }
+  // The group header row: the card header spans the content column above the list.
   clickRelative(app, app === ours ? 612 : 458, app === ours ? 173 : 131);
   await sleep(500);
 }
@@ -724,12 +712,12 @@ async function runSample(app, sampleIndex, bigProfile) {
   } catch {
     if (app !== ours) throw new Error(`${app.id} core did not start automatically`);
     await clickSettingsAndStartCore(app);
-    await navigateSidebar(app, "home", "ax");
+    await navigateSidebar(app, "home");
   }
   if (!socketReady(app)) {
     if (app !== ours) throw new Error(`${app.id} core socket never appeared`);
     await clickSettingsAndStartCore(app);
-    await navigateSidebar(app, "home", "ax");
+    await navigateSidebar(app, "home");
   }
   await waitFor(() => socketReady(app), { timeoutMs: 12_000, label: `${app.id} core socket` });
   await sleep(3500);
@@ -785,9 +773,7 @@ async function runSample(app, sampleIndex, bigProfile) {
   const scrollStream = startStream(options.scrollSeconds + 1.5, scrollRegion);
   await scrollStream.ready;
   await sleep(300);
-  const cpuStart = cpuSecondsByRelated(app, pid);
-  const scrollStartWall = Date.now();
-  const scrollOutput = runUntimed(BENCH, [
+  const scrollResult = await scrollAndMeasure(app, pid, [
     "scroll",
     String(bounds.x + 480),
     String(bounds.y + 380),
@@ -795,21 +781,14 @@ async function runSample(app, sampleIndex, bigProfile) {
     String(scrollCount),
     String(1 / 60),
   ]);
-  const scrollEndWall = Date.now();
-  const cpuEnd = cpuSecondsByRelated(app, pid);
   await scrollStream.done;
-  const scrollWall = (scrollEndWall - scrollStartWall) / 1000;
   const scrollCpu = {
-    wallSeconds: scrollWall,
-    cpuSeconds: Math.max(0, cpuEnd.seconds - cpuStart.seconds),
-    percentOfOneCore: (Math.max(0, cpuEnd.seconds - cpuStart.seconds) / scrollWall) * 100,
+    wallSeconds: scrollResult.wallSeconds,
+    cpuSeconds: scrollResult.cpuSeconds,
+    percentOfOneCore: scrollResult.percentOfOneCore,
   };
-  const parseTs = (prefix) => {
-    const line = scrollOutput.split("\n").find((entry) => entry.startsWith(prefix));
-    return line ? Number(line.split(/\s+/)[1]) : null;
-  };
-  const scrollFrom = parseTs("scrollStart") ?? scrollStartWall / 1000;
-  const scrollTo = parseTs("scrollEnd") ?? scrollEndWall / 1000;
+  const scrollFrom = scrollResult.scrollFrom;
+  const scrollTo = scrollResult.scrollTo;
   const scrollFrames = scrollStream.frames.filter((frame) => frame.ts >= scrollFrom - 0.02 && frame.ts <= scrollTo + 0.02);
   const intervals = [];
   let changedFrames = 0;
@@ -838,7 +817,7 @@ async function runSample(app, sampleIndex, bigProfile) {
   // --- connections page with live traffic ---
   const trafficHandle = startTraffic();
   await sleep(1200);
-  await navigateSidebar(app, "connections", "ax");
+  await navigateSidebar(app, "connections");
   await sleep(3500);
   saveShot(options.target, `s${sampleIndex}-${app.id}-connections`);
   const connectionsMemory = measureMemory(app, pid);
@@ -951,12 +930,8 @@ async function prepareHome(app, bigProfile) {
   await sleep(5000);
   const runtime = path.join(app.home, "clash-verge.yaml");
   if (app === ours && !existsSync(runtime)) {
-    let pressed = axPress(app, "Generate config");
-    log(`ours generate press: ${pressed}`);
-    if (!pressed) {
-      // The top-right generate icon is the last button in the profiles header.
-      clickRelative(app, 976, 65);
-    }
+    // The top-right generate icon is the last button in the profiles header.
+    clickRelative(app, 990, 70);
     await waitFor(() => existsSync(runtime), { timeoutMs: 20_000, label: "ours clash-verge.yaml" });
   }
   await sleep(2000);

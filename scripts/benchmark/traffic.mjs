@@ -5,6 +5,7 @@
 // then opens continuous HTTP requests through mihomo's mixed port (7897) so the
 // selected node carries steady download traffic and the core keeps live connections.
 import http from "node:http";
+import net from "node:net";
 
 const PROXY_PORT = 20000;
 const TARGET_PORT = 18080;
@@ -52,6 +53,25 @@ const proxy = http.createServer((req, res) => {
   });
   req.on("close", () => upstream.destroy());
   req.pipe(upstream);
+});
+
+// mihomo's HTTP outbound tunnels TCP through CONNECT on the upstream proxy.
+proxy.on("connect", (req, clientSocket, head) => {
+  const match = /^(.+):(\d+)$/.exec(req.url ?? "");
+  if (!match) {
+    clientSocket.destroy();
+    return;
+  }
+  const upstream = net.connect(Number(match[2]), match[1], () => {
+    clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    if (head && head.length > 0) upstream.write(head);
+    upstream.pipe(clientSocket);
+    clientSocket.pipe(upstream);
+  });
+  upstream.on("error", () => clientSocket.destroy());
+  clientSocket.on("error", () => upstream.destroy());
+  sockets.add(upstream);
+  upstream.on("close", () => sockets.delete(upstream));
 });
 
 for (const server of [target, proxy]) {

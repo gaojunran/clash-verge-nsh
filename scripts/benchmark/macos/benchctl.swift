@@ -3,6 +3,7 @@
 import AppKit
 import CoreGraphics
 import CoreMedia
+import Darwin
 import Foundation
 import ScreenCaptureKit
 
@@ -18,6 +19,18 @@ func number(_ args: [String], _ index: Int) -> Double {
 
 func emit(_ line: String) {
   FileHandle.standardOutput.write((line + "\n").data(using: .utf8)!)
+}
+
+var timebase: mach_timebase_info_data_t = {
+  var info = mach_timebase_info_data_t()
+  mach_timebase_info(&info)
+  return info
+}()
+
+func waitMilliseconds(_ milliseconds: Double) {
+  let nanoseconds = milliseconds * 1_000_000
+  let ticks = UInt64(nanoseconds * Double(timebase.denom) / Double(timebase.numer))
+  mach_wait_until(mach_absolute_time() + ticks)
 }
 
 final class HashOutput: NSObject, SCStreamOutput {
@@ -107,11 +120,11 @@ func streamCommand(_ args: [String]) {
 func clickCommand(_ args: [String]) {
   let point = CGPoint(x: number(args, 0), y: number(args, 1))
   CGWarpMouseCursorPosition(point)
-  usleep(80_000)
+  waitMilliseconds(30)
   CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
-  usleep(30_000)
+  waitMilliseconds(15)
   CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
-  usleep(50_000)
+  waitMilliseconds(25)
   CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
 }
 
@@ -122,11 +135,14 @@ func scrollCommand(_ args: [String]) {
   let intervalUs = args.count > 4 ? UInt32(number(args, 4) * 1_000_000) : 16_667
   CGWarpMouseCursorPosition(point)
   CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
-  usleep(100_000)
+  waitMilliseconds(50)
   emit(String(format: "scrollStart %.6f", Date().timeIntervalSince1970))
-  for _ in 0..<count {
+  let intervalNanoseconds = Double(intervalUs) * 1000
+  let intervalTicks = UInt64(intervalNanoseconds * Double(timebase.denom) / Double(timebase.numer))
+  let start = mach_absolute_time()
+  for index in 0..<count {
     CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
-    usleep(intervalUs)
+    mach_wait_until(start + UInt64(index + 1) * intervalTicks)
   }
   emit(String(format: "scrollEnd %.6f", Date().timeIntervalSince1970))
 }
@@ -135,11 +151,11 @@ func dragCommand(_ args: [String]) {
   let from = CGPoint(x: number(args, 0), y: number(args, 1))
   let to = CGPoint(x: number(args, 2), y: number(args, 3))
   CGWarpMouseCursorPosition(from)
-  usleep(60_000)
+  waitMilliseconds(40)
   CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: from, mouseButton: .left)?.post(tap: .cghidEventTap)
-  usleep(40_000)
+  waitMilliseconds(30)
   CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: to, mouseButton: .left)?.post(tap: .cghidEventTap)
-  usleep(40_000)
+  waitMilliseconds(30)
   CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: to, mouseButton: .left)?.post(tap: .cghidEventTap)
 }
 
