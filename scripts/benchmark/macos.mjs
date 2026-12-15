@@ -295,9 +295,9 @@ function mainPid(app) {
 }
 
 function socketPath(app) {
-  // Upstream v2.6 keeps its sidecar socket in the per-user temporary directory
-  // on macOS (`sidecar_ipc_path_for`); ours keeps it under the app home.
-  return app === upstream ? path.join(tmpdir(), "verge-mihomo.sock") : path.join(app.home, "verge-mihomo.sock");
+  // Both apps keep their sidecar socket in the per-user temporary directory on
+  // macOS (`sidecar_ipc_path_for` / `Paths::core_ipc`).
+  return path.join(tmpdir(), "verge-mihomo.sock");
 }
 
 function socketReady(app) {

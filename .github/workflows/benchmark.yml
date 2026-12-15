@@ -26,6 +26,10 @@ on:
         description: "Override the scroll duration in seconds (empty keeps the default/smoke value)"
         type: string
         default: ""
+      ours_ref:
+        description: "Check out app/, ext/ and nsh.json from an older commit (for pre-fix measurements with this harness)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -48,6 +52,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check out the app source at a past commit
+        if: inputs.target == 'current' && inputs.ours_ref != ''
+        run: |
+          set -euo pipefail
+          git checkout "${{ inputs.ours_ref }}" -- app ext nsh.json
+
       - name: Cache Cargo and mihomo downloads
         if: inputs.target == 'current'
         uses: actions/cache@v4
@@ -59,6 +69,7 @@ jobs:
             ext/clash-verge-native/target
             ${{ runner.temp }}/clash-verge-nsh-mihomo
           key: ${{ runner.os }}-${{ runner.arch }}-release-${{ hashFiles('ext/clash-verge-native/Cargo.lock', 'nsh.json', 'ext/clash-verge-native/build.rs') }}
+          save-always: true
 
       - name: Set up mise
         if: inputs.target == 'current'
