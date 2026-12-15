@@ -1047,6 +1047,8 @@ function AboutCard(props: { info: AppInfo; verge: Record<string, unknown> }) {
   const remoteFiles = signal<WebdavEntry[]>([]);
   const remoteOpen = signal(false);
   const selectedRemote = signal("");
+  const licensesOpen = signal(false);
+  const licensesText = signal("");
 
   const webdavValues = () => ({
     url: webdavUrl().trim(),
@@ -1202,6 +1204,16 @@ function AboutCard(props: { info: AppInfo; verge: Record<string, unknown> }) {
         <SettingItem label={t("shell.native.upstream")} value={Native.upstream()} />
         <SettingItem label={t("shell.native.dataDir")} value={props.info.dataDir || "—"} />
         <SettingItem label={t("shell.core.path")} value={Native.corePath() || "—"} />
+        <SettingItem label={t("shell.settings.thirdPartyLicenses")}>
+          <CoreButton
+            testID="third-party-licenses"
+            label={t("shell.settings.thirdPartyLicenses")}
+            onPress={() => {
+              licensesText.set(Native.thirdPartyNotices());
+              licensesOpen.set(true);
+            }}
+          />
+        </SettingItem>
       </SettingList>
       <View class="mt-5">
         <SettingList title={t("shell.settings.backup")}>
@@ -1274,6 +1286,38 @@ function AboutCard(props: { info: AppInfo; verge: Record<string, unknown> }) {
             <Text class="text-sm font-medium text-primary-foreground">
               {t("settings.modals.backup.actions.restore")}
             </Text>
+          </Button>
+        </View>
+      </Dialog>
+      <Dialog
+        testID="third-party-licenses-dialog"
+        open={licensesOpen()}
+        animation="fade"
+        accessibilityLabel={t("shell.settings.thirdPartyLicenses")}
+        onOpenChange={(event) => {
+          if (!event.open) licensesOpen.set(false);
+        }}
+        backdropClass="bg-black/40"
+        class="m-auto w-[620px] gap-3 rounded-2xl bg-card p-5"
+      >
+        <Text class="text-lg font-medium text-card-foreground">
+          {t("shell.settings.thirdPartyLicenses")}
+        </Text>
+        <Scroll class="max-h-[420px] rounded-lg bg-background p-3">
+          <Text
+            testID="third-party-licenses-text"
+            class="font-mono text-xs leading-5 text-card-foreground"
+          >
+            {licensesText()}
+          </Text>
+        </Scroll>
+        <View class="flex-row justify-end">
+          <Button
+            testID="third-party-licenses-close"
+            onPress={() => licensesOpen.set(false)}
+            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8"
+          >
+            <Text class="text-sm text-card-foreground">{t("shared.actions.close")}</Text>
           </Button>
         </View>
       </Dialog>

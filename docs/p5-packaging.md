@@ -579,6 +579,62 @@ AppImage 是 static-pie ELF；deb `Installed-Size: 66211`、`Depends: libgtk-4-1
 未做/留待第二批：不实现下载并自替换的自动安装（`Download` 打开 Release 页）；真实 GitHub Release
 `latest.json`、签名和 CI 发布矩阵、macOS/Windows 包未验证。
 
+## 5.2 P7 发布流水线和第三方许可（2026-12-15）
+
+### 发布流水线
+
+- 版本号唯一来源：`nsh.json` 的 `version`。`scripts/package.sh`、`scripts/release-notes.sh`、
+  `scripts/update-manifest.mjs` 和 `.github/workflows/release.yml` 都从这里读；workflow 会校验
+  推送的 tag `v*` 必须等于 `v<nsh.json version>`，不一致直接失败。
+- `.github/workflows/release.yml`：push tag `v*` 触发，`ubuntu-24.04` runner：
+  1. checkout（`fetch-depth: 0`，changelog 和上一篇 tag 需要完整历史）；
+  2. `jdx/mise-action` 安装 `mise.toml` 里的 rust/node/nsh；
+  3. `apt-get` 安装 GTK4/WebKitGTK 6.0 开发包、gcc、gzip、tar、file；
+  4. `scripts/release-notes.sh --out CHANGES.md` 从上一个 `v*` tag 到当前 tag 的非 merge 提交生成
+     `CHANGES.md`；
+  5. `NSH_PACKAGE_NATIVE=1 mise run package`：在 runner 自身上直接构建（runner 就是 noble，不需要
+     本机 jammy 的 chroot 前缀），产物仍是 `dist/` 下带版本号的 `tar.gz`、`AppImage`、`deb`；
+  6. `NSH_UPDATE_SIGNING_KEY` 环境下运行 `node scripts/update-manifest.mjs --version "$version"
+     --notes CHANGES.md --base-url https://github.com/<repo>/releases/download/<tag> --out dist
+     dist/Clash-Verge-<ver>-linux-x86_64.tar.gz dist/Clash-Verge-<ver>-x86_64.AppImage
+     dist/clash-verge_<ver>_amd64.deb`，与 p7-update 的 `scripts/update-manifest.mjs` 共用同一份
+     清单/签名实现（Ed25519、`nsh-updater-manifest\0` + 清单字节 framing），并核对派生公钥等于
+     `nsh.json` 的 `update.publicKey`；
+  7. `gh release create`（tag 已存在 release 时改为 `gh release upload --clobber`）创建正式
+     Release（非 draft/prerelease），上传三格式产物、`latest.json`、`latest.json.sig`、`CHANGES.md`。
+- `latest.json` 格式见 §3.6（由 `scripts/update-manifest.mjs` 生成，p7-update 定义）：顶层
+  `id`/`version`/`notes`/`platforms.linux-x86_64`（tar.gz 更新归档），`assets.appimage` 与
+  `assets.deb` 各含 `url`/`sha256`/`size`；签名载荷是 `nsh-updater-manifest\0` + `latest.json` 精确字节，
+  `latest.json.sig` 是 base64 Ed25519 签名，应用侧 `checkUpdate()` 用 `update.publicKey` 验签。
+- 签名密钥保管与轮换（**绝不提交私钥**）：应用内置公钥为 `nsh.json` 的
+  `update.publicKey`（当前 `FtWEIB1EbSWdgUjKOapji5qOUMeZpdhN1LHZiVHwdoo=`）；签名私钥种子只通过
+  CI secret `NSH_UPDATE_SIGNING_KEY` 传入 `scripts/update-manifest.mjs`（本机保存在仓库外
+  `~/.config/clash-verge-nsh/update-signing.secret`，0600；另存密码管理器/离线备份，不写进仓库、
+  文档或日志）。生成方法、`update.publicKeys` 双公钥过渡和轮换步骤见 §3.6。
+- 本机验证：用本机签名私钥（经环境变量传入，不落仓库）对真实 `mise run package` 产物运行
+  `node scripts/update-manifest.mjs` 生成 `latest.json` + `latest.json.sig`；用 `nsh.json` 的
+  `update.publicKey` 独立验签通过，三个格式的 `sha256`/`size` 与 `dist/` 文件一致，篡改清单后
+  验签失败，缺少 `NSH_UPDATE_SIGNING_KEY` 时报错拒绝。`mise run package` 实测约 11 分 29 秒，产出
+  `Clash-Verge-0.1.0-linux-x86_64.tar.gz`（42,542,772 B）、`Clash-Verge-0.1.0-x86_64.AppImage`
+  （41,765,368 B）、`clash-verge_0.1.0_amd64.deb`（42,375,210 B），release runner 二进制内可检出
+  内嵌的 NOTICE 文本；`mise run check` 通过，`cargo test` 183 passed / 0 failed / 5 ignored，
+  `nsh test` 257 passed / 0 failed / 5 skipped。workflow 通过 `actionlint 1.7.12 -shellcheck=`
+  （本机 shellcheck shim 无版本，跳过 shellcheck 集成）和 PyYAML 解析检查。
+
+### 许可与声明
+
+- 仓库根 `NOTICE` 列出：内嵌 mihomo v1.19.35（MetaCubeX，GPL-3.0，源码 tag 与获取地址）、
+  上游 clash-verge-rev 的图标/logo/主题/由上游生成的 locales 及复用的 `clash-verge-*` crates
+  （GPL-3.0，固定 rev `56cae8e9`）、从 `tauri-plugin-mihomo` 0.7.1 分叉的四个文件
+  （GPL-3.0）、`app/assets/icons/ui/*.svg` 的 MUI 图标路径（MIT，附 MIT 文本）、以及主要 Rust
+  依赖和 SPDX 许可（nsh-core/nsh-base Apache-2.0，其余见 NOTICE）。
+- `Native.thirdPartyNotices()` 用 `include_str!("../../../NOTICE")` 打包 NOTICE 原文（native 和
+  wasm32 同签名），设置页 Verge 高级「关于」卡片新增「第三方许可」按钮，点击打开对话框滚动展示
+  NOTICE 内容（15 语言文案在 `locales/shell.yml` 的 `shell.settings.thirdPartyLicenses`）。
+- deb 的 `copyright` 文件：核对 NSH 0.9.0 `crates/nsh-cli/src/linux_pkg.rs`，`deb_bytes` 只写
+  `DEBIAN/{control,md5sums}`，没有 copyright 字段/钩子，`nsh.json` 也没有对应配置项，因此当前
+  `nsh package` 不支持填入；NOTICE 仍随二进制内嵌并可在应用内查看。
+
 ## 6. 待确认决策（给主会话）
 
 1. 是否同意第一批就内嵌稳定版 mihomo（+~22.7 MB 压缩体积、+60 MB 用户数据目录解压文件），还是先只

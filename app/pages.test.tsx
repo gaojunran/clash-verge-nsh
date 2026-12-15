@@ -2480,6 +2480,26 @@ test("backup export and import use picked paths and confirm before restoring", a
   ]);
 });
 
+test("the third-party licenses button shows the bundled NOTICE", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.thirdPartyNotices":
+        "Clash Verge NSH - Third-Party Notices: Bundled mihomo kernel (GPL-3.0)",
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:third-party-licenses");
+  await app.press("id:third-party-licenses");
+  await app.waitFor("id:third-party-licenses-dialog");
+  expect(app.texts()).toContain(
+    "Clash Verge NSH - Third-Party Notices: Bundled mihomo kernel (GPL-3.0)",
+  );
+  await app.press("id:third-party-licenses-close");
+  expect(app.shows("id:third-party-licenses-dialog")).toBe(false);
+});
+
 test("a failed backup export shows the error in the about card", async () => {
   const app = await open("./App.tsx", {
     ...DESKTOP,

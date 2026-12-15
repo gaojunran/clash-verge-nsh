@@ -7,3 +7,6 @@ node_modules/
 .tmp/
 # Local [patch] overrides pointing at a checkout of the upstream crates.
 /.cargo/config.toml
+# Local signing keys (`nsh keygen keys/update`); never commit secrets.
+/keys/
+*.secret
