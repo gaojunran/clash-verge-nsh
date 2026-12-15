@@ -234,6 +234,41 @@ async fn apply_to_core(effect: CoreEffect) -> Result<(), String> {
     }
 }
 
+/// Rewrites the runtime config's `dialer-proxy` links for `chain`, writes
+/// `clash-verge.yaml`, and hot-reloads or restarts a running core. The chain is
+/// kept in the runtime layer so the next render reapplies it. An empty `chain`
+/// clears the links and forgets the chain.
+pub async fn update_proxy_chain(store: &Config, chain: Vec<String>) -> Result<(), String> {
+    update_proxy_chain_with(store, chain, || apply_to_core(CoreEffect::Reload)).await
+}
+
+async fn update_proxy_chain_with<F, Fut>(
+    store: &Config,
+    chain: Vec<String>,
+    apply: F,
+) -> Result<(), String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let _write = super::lock_write().await;
+    if store.runtime_snapshot().config.is_none() {
+        crate::render::render_current(store).await?;
+    }
+    let mut runtime = store.runtime_snapshot();
+    let config = runtime
+        .config
+        .as_mut()
+        .ok_or_else(|| "the profile has not been rendered yet".to_owned())?;
+    super::chain::apply(config, &chain, true)?;
+    crate::render::write::write(store.paths(), config)?;
+    runtime.proxy_chain = chain;
+    store.replace_runtime(runtime);
+    apply().await.map_err(|error| {
+        format!("the configuration was saved, but the core did not apply it: {error}")
+    })
+}
+
 /// The production entry point: a patch saved by the settings page is rendered
 /// and handed to a running core with the effect its keys call for.
 pub async fn patch_clash(store: &Config, patch: Mapping) -> Result<IClashTemp, String> {
@@ -428,9 +463,9 @@ pub async fn reconcile_tun_unavailable(store: &Config) -> Result<(), String> {
 mod tests {
     use std::path::PathBuf;
 
-    use serde_yaml_ng::Mapping;
+    use serde_yaml_ng::{Mapping, Value};
 
-    use super::{CoreEffect, commit_clash, commit_verge_tun};
+    use super::{CoreEffect, commit_clash, commit_verge_tun, update_proxy_chain_with};
     use crate::store::{Config, Paths, clash::IClashTemp, ensure_defaults, verge::IVerge};
 
     const SUBSCRIPTION: &str = r#"
@@ -1131,5 +1166,80 @@ rules:
         .await;
         let _ = crate::core::stop().await;
         outcome.expect("the settings patch works against the real core");
+    }
+
+    #[tokio::test]
+    async fn a_proxy_chain_writes_dialer_proxy_links_and_a_later_render_keeps_them() {
+        let (_tmp, paths) = home();
+        std::fs::write(
+            paths.profiles.join("sub.yaml"),
+            "proxies:\n  - {name: one, type: http, server: 127.0.0.1, port: 18080}\n  \
+             - {name: two, type: http, server: 127.0.0.1, port: 18080}\n  \
+             - {name: three, type: http, server: 127.0.0.1, port: 18080}\nrules:\n  - MATCH,DIRECT\n",
+        )
+        .expect("a subscription with three nodes");
+        let store = Config::at(paths.clone());
+        let effects = std::cell::RefCell::new(Vec::new());
+
+        update_proxy_chain_with(
+            &store,
+            vec!["one".into(), "two".into(), "three".into()],
+            || {
+                effects.borrow_mut().push("reload");
+                async { Ok(()) }
+            },
+        )
+        .await
+        .expect("the chain is applied");
+        let dialer = |config: &Mapping, name: &str| {
+            config
+                .get("proxies")
+                .and_then(Value::as_sequence)
+                .and_then(|proxies| {
+                    proxies.iter().find_map(|proxy| {
+                        let map = proxy.as_mapping()?;
+                        (map.get("name").and_then(Value::as_str) == Some(name))
+                            .then(|| {
+                                map.get("dialer-proxy")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                            })
+                            .flatten()
+                    })
+                })
+        };
+        let config = rendered(&paths);
+        assert_eq!(dialer(&config, "one"), None);
+        assert_eq!(dialer(&config, "two").as_deref(), Some("one"));
+        assert_eq!(dialer(&config, "three").as_deref(), Some("two"));
+        assert_eq!(effects.borrow().as_slice(), ["reload"]);
+
+        commit_clash(&store, patch(r#"{"log-level":"debug"}"#), |_| async {
+            Ok(())
+        })
+        .await
+        .expect("a settings patch after a chain");
+        let config = rendered(&paths);
+        assert_eq!(
+            dialer(&config, "three").as_deref(),
+            Some("two"),
+            "the next render reapplies the chain: {config:?}"
+        );
+
+        let error = update_proxy_chain_with(&store, vec!["one".into(), "nope".into()], || async {
+            Ok(())
+        })
+        .await
+        .expect_err("an unknown node is refused");
+        assert!(error.contains("nope"), "{error}");
+        assert_eq!(dialer(&rendered(&paths), "three").as_deref(), Some("two"));
+
+        update_proxy_chain_with(&store, vec![], || async { Ok(()) })
+            .await
+            .expect("clearing the chain");
+        let config = rendered(&paths);
+        assert_eq!(dialer(&config, "two"), None);
+        assert_eq!(dialer(&config, "three"), None);
+        assert!(store.runtime_snapshot().proxy_chain.is_empty());
     }
 }

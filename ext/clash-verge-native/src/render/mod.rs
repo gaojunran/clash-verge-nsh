@@ -222,9 +222,13 @@ mod native {
     /// (and already holds the write lock).
     pub(crate) async fn render_current(store: &Config) -> Result<Generated, String> {
         let profiles = store.profiles_snapshot();
+        let proxy_chain = store.runtime_snapshot().proxy_chain;
         let (mut rendered, keys, logs) = render_runtime_config(store, &profiles)
             .await
             .map_err(|error| format!("rendering the profile: {error}"))?;
+        if !proxy_chain.is_empty() {
+            crate::store::chain::apply(&mut rendered, &proxy_chain, false)?;
+        }
         let path = write::write(store.paths(), &mut rendered)
             .map_err(|error| format!("writing the runtime config: {error}"))?;
 
@@ -232,6 +236,7 @@ mod native {
             config: Some(rendered),
             exists_keys: keys.clone(),
             chain_logs: logs.clone(),
+            proxy_chain,
         });
 
         let mut keys: Vec<String> = keys.iter().map(String::from).collect();

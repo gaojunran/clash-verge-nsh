@@ -5,26 +5,41 @@
 // members and reveals hidden groups; GLOBAL is flat in global mode and follows
 // the same search and sort. Hidden groups and nodes stay out of the list unless
 // asked for; group icons follow upstream's `enable_group_icon` rules.
-import { cleanup, effect, Image, List, signal, Text, View } from "nsh";
-import { Button, Input, Select, Switch, type SelectItem } from "nsh/base";
+import { cleanup, effect, Image, List, signal, Storage, Text, View } from "nsh";
+import { Button, Dialog, Input, Select, Switch, type SelectItem } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import checkCircle from "../../assets/icons/ui/check-circle.svg";
 import chevron from "../../assets/icons/ui/chevron.svg";
+import clear from "../../assets/icons/ui/clear.svg";
+import close from "../../assets/icons/ui/close.svg";
 import delayTest from "../../assets/icons/ui/delay-test.svg";
 import dropdown from "../../assets/icons/ui/dropdown.svg";
+import link from "../../assets/icons/ui/link.svg";
 import { Chip } from "../components/Chip";
 import { Empty } from "../components/Empty";
 import { ErrorState } from "../components/ErrorState";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { PageHeader } from "../components/PageHeader";
+import { ProviderButton } from "../components/ProviderDialog";
 import { TypeBadge } from "../components/TypeBadge";
+import {
+  CHAIN_EXIT_KEY,
+  CHAIN_GROUP_KEY,
+  CHAIN_ITEMS_KEY,
+  CHAIN_MODE_KEY,
+  parseChainItems,
+  rebindChain,
+  type ProxyChainItem,
+  type ResolvedChainItem,
+} from "../proxy-chain";
 import {
   delayOf,
   delayTone,
   formatDelay,
   type ProxyGroup,
+  type ProxyRecord,
   type ProxyView,
 } from "../proxy-view";
 
@@ -62,6 +77,35 @@ interface MemberRow {
   selectable: boolean;
   provider: string;
   proxyName: string;
+  recordId: string;
+  type: string;
+  sourceKind: "core" | "provider" | "group" | "unresolved";
+}
+
+/** Built-in proxies and groups have no `proxies` entry a `dialer-proxy` could attach to. */
+const BUILTIN_PROXIES = new Set(["DIRECT", "REJECT", "PASS", "PASS-RULE", "COMPATIBLE", "GLOBAL"]);
+
+function isChainableRow(row: MemberRow): boolean {
+  return (
+    row.selectable &&
+    row.sourceKind === "core" &&
+    row.recordId !== "" &&
+    !BUILTIN_PROXIES.has(row.name)
+  );
+}
+
+function rowFromRecord(record: ProxyRecord, current: boolean): MemberRow {
+  return {
+    name: record.name,
+    delay: delayOf(record),
+    current,
+    selectable: true,
+    provider: record.source.kind === "provider" ? record.source.providerName : "",
+    proxyName: record.source.proxyName,
+    recordId: record.recordId,
+    type: record.type,
+    sourceKind: record.source.kind,
+  };
 }
 
 interface HeaderItem {
@@ -150,6 +194,9 @@ function visibleRows(view: ProxyView, group: ProxyGroup): MemberRow[] {
         selectable: true,
         provider: record?.source.kind === "provider" ? record.source.providerName : "",
         proxyName: record?.source.proxyName ?? member.name,
+        recordId: member.recordId,
+        type: record?.type ?? "",
+        sourceKind: record?.source.kind ?? "unresolved",
       }];
     }
     if (member.kind === "group") {
@@ -162,6 +209,9 @@ function visibleRows(view: ProxyView, group: ProxyGroup): MemberRow[] {
         selectable: true,
         provider: "",
         proxyName: member.name,
+        recordId: "",
+        type: "Group",
+        sourceKind: "group",
       }];
     }
     return [{
@@ -171,6 +221,9 @@ function visibleRows(view: ProxyView, group: ProxyGroup): MemberRow[] {
       selectable: false,
       provider: "",
       proxyName: member.name,
+      recordId: "",
+      type: "",
+      sourceKind: "unresolved",
     }];
   });
 }
@@ -320,38 +373,56 @@ function NodeRow(props: {
   busy: boolean;
   onSelect: (group: string, node: string) => void;
   onMeasure: (row: MemberRow) => void;
+  chainMode?: boolean;
+  chainIndex?: number;
+  chainLength?: number;
+  onToggleChain?: (row: MemberRow) => void;
 }) {
   const node = () => props.item() as NodeItem;
   const row = () => node().row;
   const delayClass = () => DELAY_CLASS[delayTone(row().delay)];
+  const inChain = () => props.chainMode === true && (props.chainIndex ?? -1) >= 0;
+  const chainLabel = () => {
+    const index = props.chainIndex ?? -1;
+    const length = props.chainLength ?? 0;
+    if (index < 0) return "";
+    if (length > 1 && index === 0) return t("proxies.page.chain.entryNode");
+    if (length > 1 && index === length - 1) return t("proxies.page.chain.exitNode");
+    return String(index + 1);
+  };
+  const highlighted = () => (props.chainMode ? inChain() : row().current);
   return (
     <View
       testID={`member-${node().group}-${row().name}`}
       onPress={() => {
-        if (!props.busy && row().selectable) props.onSelect(node().group, row().name);
+        if (props.chainMode) {
+          if (!props.busy && isChainableRow(row())) props.onToggleChain?.(row());
+        } else if (!props.busy && row().selectable) {
+          props.onSelect(node().group, row().name);
+        }
       }}
       class="group mb-2 h-10 flex-row items-center gap-2 rounded-lg pr-2"
       classList={{
-        "-ml-[3px] border-l-[3px] border-primary bg-primary/15 pl-[11px] dark:bg-primary/35": row().current,
-        "bg-card pl-2 dark:bg-[#24252F]": !row().current,
-        "hover:bg-muted active:bg-accent": !row().current && row().selectable,
-        "opacity-50": !row().selectable,
+        "-ml-[3px] border-l-[3px] border-primary bg-primary/15 pl-[11px] dark:bg-primary/35": highlighted(),
+        "bg-card pl-2 dark:bg-[#24252F]": !highlighted(),
+        "hover:bg-muted active:bg-accent": !highlighted() && row().selectable,
+        "opacity-50": !row().selectable || (props.chainMode === true && !isChainableRow(row())),
       }}
     >
       <Text
         class="flex-1 text-sm"
         classList={{
-          "font-medium text-primary": row().current,
-          "text-card-foreground": !row().current,
+          "font-medium text-primary": highlighted(),
+          "text-card-foreground": !highlighted(),
         }}
         style={{ numberOfLines: 1 }}
       >
         {row().name}
       </Text>
-      <If when={row().selectable} else={
+      <If when={row().selectable && props.chainMode !== true} else={
         <Text
           testID={`node-delay-${node().group}-${row().name}`}
-          class="text-xs text-muted-foreground"
+          class={`text-xs ${delayClass()}`}
         >
           {formatDelay(row().delay)}
         </Text>
@@ -371,9 +442,196 @@ function NodeRow(props: {
           <Text class="text-xs text-primary">{t("shared.actions.check")}</Text>
         </View>
       </If>
-      <If when={row().current}>
+      <If when={props.chainMode === true}>
+        <If when={inChain()}>
+          <Chip label={chainLabel()} tone="primary" soft />
+        </If>
+      </If>
+      <If when={props.chainMode !== true && row().current}>
         <Icon src={checkCircle} size={16} class="shrink-0 tint-primary" />
       </If>
+    </View>
+  );
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function ChainGroupSelect(props: {
+  value: string;
+  groups: ProxyGroup[];
+  onChange: (name: string) => void;
+}) {
+  const items = () =>
+    props.groups.map((group) => ({ value: group.name, title: `${group.name} (${group.type})` }));
+  const display = () => {
+    const group = props.groups.find((entry) => entry.name === props.value);
+    return group ? `${group.name} (${group.type})` : "-";
+  };
+  return (
+    <Select
+      testID="proxies-chain-group"
+      accessibilityLabel={t("proxies.page.rules.select")}
+      items={items()}
+      value={props.value}
+      onChange={(event) => props.onChange(event.value ?? "")}
+      popupClass="max-h-[320px] rounded-lg bg-popover py-1 shadow-lg"
+      itemClass="px-3 py-1.5 text-sm text-popover-foreground focus:bg-foreground/6 selected:bg-primary/12"
+      trigger={
+        <View class="h-8 min-w-[140px] max-w-[220px] flex-row items-center rounded-lg border border-foreground/23 bg-card pl-2.5 pr-1.5 hover:border-foreground">
+          <Text class="flex-1 text-sm text-card-foreground" style={{ numberOfLines: 1 }}>
+            {display()}
+          </Text>
+          <Icon src={dropdown} size={16} class="ml-1.5 tint-muted-foreground" />
+        </View>
+      }
+    />
+  );
+}
+
+function ChainPanel(props: {
+  items: ResolvedChainItem[];
+  connected: boolean;
+  busy: boolean;
+  connectDisabled: boolean;
+  error: string;
+  onRemove: (index: number) => void;
+  onClear: () => void;
+  onConnect: () => void;
+  onExit: () => void;
+}) {
+  const roleLabel = (index: number) => {
+    if (props.items.length > 1 && index === 0) return t("proxies.page.chain.entryNode");
+    if (props.items.length > 1 && index === props.items.length - 1) {
+      return t("proxies.page.chain.exitNode");
+    }
+    return String(index + 1);
+  };
+  const roleTone = (index: number): "success" | "warning" | "primary" => {
+    if (props.items.length > 1 && index === 0) return "success";
+    if (props.items.length > 1 && index === props.items.length - 1) return "warning";
+    return "primary";
+  };
+  const connectLabel = () =>
+    props.busy
+      ? t("proxies.page.actions.connecting")
+      : props.connected
+        ? t("proxies.page.actions.disconnect")
+        : t("proxies.page.actions.connect");
+  return (
+    <View testID="proxies-chain-panel" class="w-[340px] shrink-0 gap-3 rounded-2xl bg-card p-4">
+      <View class="flex-row items-center justify-between gap-2">
+        <Text class="text-base font-bold text-card-foreground">
+          {t("proxies.page.chain.header")}
+        </Text>
+        <View class="flex-row items-center gap-1.5">
+          <If when={props.items.length > 0}>
+            <IconButton
+              testID="proxies-chain-clear"
+              icon={clear}
+              label={t("proxies.page.actions.clearChainConfig")}
+              size="small"
+              disabled={props.busy}
+              onPress={props.onClear}
+            />
+          </If>
+          <Button
+            testID="proxies-chain-connect"
+            disabled={props.busy || props.connectDisabled}
+            onPress={props.onConnect}
+            class="h-7 flex-row items-center gap-1 rounded-lg px-2.5 disabled:opacity-40"
+            classList={{
+              "bg-destructive hover:bg-destructive/90": props.connected,
+              "bg-success hover:bg-success/90": !props.connected,
+            }}
+          >
+            <If when={!props.connected}>
+              <Icon src={link} size={14} class="tint-white" />
+            </If>
+            <Text class="text-xs font-medium text-white">{connectLabel()}</Text>
+          </Button>
+        </View>
+      </View>
+
+      <View
+        class="rounded-lg border p-2"
+        classList={{
+          "border-warning/30 bg-warning/10": props.items.length === 1,
+          "border-primary/25 bg-primary/10": props.items.length !== 1,
+        }}
+      >
+        <Text class="text-xs text-foreground">
+          {props.items.length === 1
+            ? t("proxies.page.chain.minimumNodesHint")
+            : t("proxies.page.chain.instruction")}
+        </Text>
+      </View>
+
+      <If when={props.error !== ""}>
+        <Text testID="proxies-chain-error" class="text-xs text-destructive" style={{ numberOfLines: 4 }}>
+          {props.error}
+        </Text>
+      </If>
+
+      <List
+        each={props.items}
+        keyExtractor={(item) => item.name}
+        estimatedItemSize={44}
+        class="min-h-0 flex-1"
+        style={{ flex: 1 }}
+        empty={
+          <View class="flex-1 items-center justify-center gap-2 py-6">
+            <Text class="text-center text-xs text-muted-foreground">
+              {t("proxies.page.chain.empty")}
+            </Text>
+            <Button
+              testID="proxies-chain-exit"
+              disabled={props.busy}
+              onPress={props.onExit}
+              class="h-7 flex-row items-center rounded-lg border border-border px-2.5 hover:bg-foreground/4"
+            >
+              <Text class="text-xs text-card-foreground">{t("shared.actions.close")}</Text>
+            </Button>
+          </View>
+        }
+      >
+        {(item, index) => (
+          <View
+            testID={`chain-item-${item().name}`}
+            class="mb-2 flex-row items-center gap-2 rounded-lg border bg-background px-2 py-2"
+            classList={{
+              "border-success": props.items.length > 1 && index() === 0,
+              "border-warning": props.items.length > 1 && index() === props.items.length - 1,
+              "border-border": !(
+                props.items.length > 1 &&
+                (index() === 0 || index() === props.items.length - 1)
+              ),
+              "opacity-55": !item().resolved,
+            }}
+          >
+            <Chip label={roleLabel(index())} tone={roleTone(index())} />
+            <Text
+              class="min-w-0 flex-1 text-sm font-medium text-card-foreground"
+              style={{ numberOfLines: 1 }}
+            >
+              {item().name}
+            </Text>
+            <If when={item().type !== ""}>
+              <TypeBadge label={item().type} />
+            </If>
+            <Text class="text-xs text-muted-foreground">{formatDelay(item().delay)}</Text>
+            <IconButton
+              testID={`chain-remove-${item().name}`}
+              icon={close}
+              label={t("shared.actions.delete")}
+              size="small"
+              disabled={props.busy}
+              onPress={() => props.onRemove(index())}
+            />
+          </View>
+        )}
+      </List>
     </View>
   );
 }
@@ -389,6 +647,30 @@ export function ProxiesPage() {
   // All groups start folded (upstream's `use-head-state.ts:28` `open: false`).
   const expanded = signal<string[]>([]);
   const groupIcons = groupIconsEnabled();
+  const chainMode = signal(false);
+  const chainConfirm = signal(false);
+  const chainItems = signal<ProxyChainItem[]>([]);
+  const chainActive = signal(false);
+  const chainGroup = signal("");
+  const chainError = signal("");
+
+  effect(() => {
+    void (async () => {
+      try {
+        const [enabled, savedItems, savedGroup] = await Promise.all([
+          Storage.getItem(CHAIN_MODE_KEY),
+          Storage.getItem(CHAIN_ITEMS_KEY),
+          Storage.getItem(CHAIN_GROUP_KEY),
+        ]);
+        if (enabled === "true") chainMode.set(true);
+        const items = parseChainItems(savedItems);
+        if (items.length > 0) chainItems.set(items);
+        if (savedGroup) chainGroup.set(savedGroup);
+      } catch {
+        // Storage is a convenience: a failure just starts with no saved chain.
+      }
+    })();
+  });
 
   let last = "";
   const load = async () => {
@@ -473,6 +755,244 @@ export function ProxiesPage() {
     );
   };
 
+  const persistChain = (items: ProxyChainItem[]) => {
+    if (items.length === 0) {
+      void Storage.removeItem(CHAIN_ITEMS_KEY).catch(() => {});
+      return;
+    }
+    const compact = items.map(({ name, recordId, type, delay, provider, proxyName }) => ({
+      name,
+      recordId,
+      type,
+      delay,
+      provider,
+      proxyName,
+    }));
+    void Storage.setItem(CHAIN_ITEMS_KEY, JSON.stringify(compact)).catch(() => {});
+  };
+
+  const clearChainKeys = () => {
+    void Storage.removeItem(CHAIN_GROUP_KEY).catch(() => {});
+    void Storage.removeItem(CHAIN_EXIT_KEY).catch(() => {});
+  };
+
+  const clearChainStorage = () => {
+    clearChainKeys();
+    persistChain([]);
+  };
+
+  const chainGroups = () => (view()?.groups ?? []).filter((group) => group.type === "Selector");
+
+  const activeChainGroup = () => {
+    const groups = chainGroups();
+    const chosen = chainGroup();
+    return groups.find((group) => group.name === chosen)?.name ?? groups[0]?.name ?? "";
+  };
+
+  const resolvedChain = () => rebindChain(view(), chainItems());
+
+  const chainRows = (): MemberRow[] => {
+    const drawn = view();
+    if (!drawn || mode() === "direct") return [];
+    if (mode() === "global") {
+      const ids = drawn.standalone.length > 0 ? drawn.standalone : Object.keys(drawn.records);
+      return ids
+        .flatMap((id): MemberRow[] => {
+          const record = drawn.records[id];
+          if (!record || record.hidden) return [];
+          return [rowFromRecord(record, drawn.global?.now === record.name)];
+        })
+        .filter(isChainableRow);
+    }
+    const group = drawn.groups.find((entry) => entry.name === activeChainGroup());
+    if (!group) return [];
+    return visibleRows(drawn, group).filter(isChainableRow);
+  };
+
+  const chainTargetGroup = () => (mode() === "global" ? "GLOBAL" : activeChainGroup());
+
+  const chainListItems = (): NodeItem[] => {
+    const group = chainTargetGroup() || "chain";
+    return chainRows().map((row, index) => ({
+      kind: "node",
+      key: `chain:${group}:${index}:${row.name}`,
+      group,
+      row,
+    }));
+  };
+
+  const chainIndexOf = (row: MemberRow) =>
+    resolvedChain().findIndex(
+      (item) =>
+        item.resolved &&
+        item.recordId === row.recordId &&
+        item.name === row.name,
+    );
+
+  const cleanChain = (items: ResolvedChainItem[]): ProxyChainItem[] =>
+    items.map(({ name, recordId, type, delay, provider, proxyName }) => ({
+      name,
+      recordId,
+      type,
+      delay,
+      provider,
+      proxyName,
+    }));
+
+  const toggleChainNode = (row: MemberRow) => {
+    if (!isChainableRow(row)) return;
+    const current = resolvedChain();
+    const existing = current.findIndex(
+      (item) => item.resolved && item.recordId === row.recordId && item.name === row.name,
+    );
+    const next =
+      existing >= 0
+        ? current.filter((_, index) => index !== existing)
+        : [
+            ...current,
+            {
+              name: row.name,
+              recordId: row.recordId,
+              type: row.type,
+              delay: row.delay,
+              provider: row.provider,
+              proxyName: row.proxyName,
+              resolved: true,
+            },
+          ];
+    const cleaned = cleanChain(next);
+    chainItems.set(cleaned);
+    chainActive.set(false);
+    chainError.set("");
+    clearChainKeys();
+    persistChain(cleaned);
+  };
+
+  const removeChainItem = (index: number) => {
+    const next = resolvedChain().filter((_, at) => at !== index);
+    const cleaned = cleanChain(next);
+    chainItems.set(cleaned);
+    chainActive.set(false);
+    chainError.set("");
+    clearChainKeys();
+    persistChain(cleaned);
+  };
+
+  const applyChainMode = (enabled: boolean) => {
+    chainMode.set(enabled);
+    chainError.set("");
+    if (!enabled) {
+      chainItems.set([]);
+      chainActive.set(false);
+      chainGroup.set("");
+      clearChainStorage();
+    }
+    void Storage.setItem(CHAIN_MODE_KEY, enabled ? "true" : "false").catch(() => {});
+  };
+
+  const toggleChainMode = async () => {
+    if (busy()) return;
+    if (!chainMode()) {
+      chainConfirm.set(true);
+      return;
+    }
+    busy.set(true);
+    chainError.set("");
+    try {
+      await Native.updateProxyChain([]);
+      applyChainMode(false);
+    } catch (error) {
+      chainError.set(`${t("shell.proxies.chain.clearFailed")}: ${errorMessage(error)}`);
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  const clearChain = async () => {
+    if (busy()) return;
+    busy.set(true);
+    chainError.set("");
+    try {
+      await Native.updateProxyChain([]);
+      chainItems.set([]);
+      chainActive.set(false);
+      clearChainStorage();
+      last = "";
+      await load();
+    } catch (error) {
+      chainError.set(`${t("shell.proxies.chain.clearFailed")}: ${errorMessage(error)}`);
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  const connectChain = async () => {
+    if (busy()) return;
+    const items = resolvedChain();
+    const target = chainTargetGroup();
+    busy.set(true);
+    chainError.set("");
+    try {
+      if (chainActive()) {
+        await Native.updateProxyChain([]);
+        try {
+          await Native.mihomoSelect(target || "GLOBAL", "DIRECT");
+        } catch {
+          if (items[0]?.resolved) {
+            try {
+              await Native.mihomoSelect(target || "GLOBAL", items[0].name);
+            } catch {
+              // The group may not offer either fallback; the chain is still cleared.
+            }
+          }
+        }
+        try {
+          await Native.closeAllConnections();
+        } catch {
+          // Closing connections is best effort; the chain config is already gone.
+        }
+        chainActive.set(false);
+        clearChainKeys();
+        last = "";
+        await load();
+        return;
+      }
+      if (items.length < 2) {
+        chainError.set(t("proxies.page.chain.minimumNodes"));
+        return;
+      }
+      if (items.some((item) => !item.resolved)) {
+        chainError.set(t("proxies.page.chain.connectFailed"));
+        return;
+      }
+      if (!target) {
+        chainError.set(t("proxies.page.chain.connectFailed"));
+        return;
+      }
+      await Native.updateProxyChain(items.map((item) => item.name));
+      const exit = items[items.length - 1].name;
+      try {
+        await Native.mihomoSelect(target, exit);
+      } catch (error) {
+        try {
+          await Native.updateProxyChain([]);
+        } catch {
+          // Report the selection failure rather than masking it with a rollback error.
+        }
+        throw error;
+      }
+      chainActive.set(true);
+      void Storage.setItem(CHAIN_GROUP_KEY, target).catch(() => {});
+      void Storage.setItem(CHAIN_EXIT_KEY, exit).catch(() => {});
+      last = "";
+      await load();
+    } catch (error) {
+      chainError.set(`${t("proxies.page.chain.connectFailed")}: ${errorMessage(error)}`);
+    } finally {
+      busy.set(false);
+    }
+  };
+
   const listItems = (): ListItem[] => {
     const drawn = view();
     if (!drawn || mode() === "direct") return [];
@@ -530,13 +1050,102 @@ export function ProxiesPage() {
   const headerIndices = () =>
     listItems().flatMap((item, index) => (item.kind === "header" ? [index] : []));
 
+  const providerShown = () => {
+    const drawn = view();
+    if (!drawn) return false;
+    return drawn.providers.length > 0 || drawn.providerState === "unavailable";
+  };
+
+  const chainConnectDisabled = () => {
+    const items = resolvedChain();
+    return (
+      !chainActive() &&
+      (items.length < 2 || items.some((item) => !item.resolved) || chainTargetGroup() === "")
+    );
+  };
+
   return (
     <View class="flex-1">
       <PageHeader title={t("layout.components.navigation.tabs.proxies")}>
+        <ProviderButton
+          shown={providerShown()}
+          unavailable={view()?.providerState === "unavailable"}
+          onUpdated={async () => {
+            last = "";
+            await load();
+          }}
+        />
         <ModeSwitch mode={mode()} busy={busy()} onSwitch={(next) => void switchMode(next)} />
+        <Button
+          testID="proxies-chain-toggle"
+          accessibilityLabel={t("proxies.page.actions.toggleChain")}
+          selected={chainMode()}
+          disabled={busy()}
+          onPress={() => void toggleChainMode()}
+          class="h-8 flex-row items-center gap-1.5 rounded-lg border px-2.5 active:opacity-80 disabled:opacity-50"
+          classList={{
+            "border-primary bg-primary text-primary-foreground hover:bg-primary/90": chainMode(),
+            "border-foreground/23 bg-card text-card-foreground hover:bg-foreground/6": !chainMode(),
+          }}
+        >
+          <Icon
+            src={link}
+            size={16}
+            class={chainMode() ? "tint-primary-foreground" : "tint-foreground"}
+          />
+          <Text
+            class="text-[13px] font-medium"
+            classList={{
+              "text-primary-foreground": chainMode(),
+              "text-card-foreground": !chainMode(),
+            }}
+          >
+            {t("proxies.page.actions.toggleChain")}
+          </Text>
+        </Button>
       </PageHeader>
 
-      <If when={failure() === "" && mode() !== "direct"}>
+      <Dialog
+        testID="proxies-chain-confirm"
+        open={chainConfirm()}
+        animation="fade"
+        accessibilityLabel={t("proxies.page.actions.toggleChain")}
+        onOpenChange={(event) => {
+          if (!event.open) chainConfirm.set(false);
+        }}
+        backdropClass="bg-black/40"
+        class="m-auto w-[470px] gap-3 rounded-2xl bg-card p-5"
+      >
+        <Text class="text-lg font-bold text-card-foreground">
+          {t("proxies.page.chain.header")}
+        </Text>
+        <Text class="text-sm text-muted-foreground">
+          {t("proxies.page.chain.instruction")}
+        </Text>
+        <View class="flex-row justify-end gap-2">
+          <Button
+            testID="proxies-chain-confirm-cancel"
+            onPress={() => chainConfirm.set(false)}
+            class="h-8 flex-row items-center rounded-lg border border-border px-3 hover:bg-foreground/4 active:bg-foreground/8"
+          >
+            <Text class="text-sm text-card-foreground">{t("shared.actions.cancel")}</Text>
+          </Button>
+          <Button
+            testID="proxies-chain-confirm-ok"
+            onPress={() => {
+              chainConfirm.set(false);
+              applyChainMode(true);
+            }}
+            class="h-8 flex-row items-center rounded-lg bg-primary px-3 hover:bg-primary/90 active:bg-primary/80"
+          >
+            <Text class="text-sm font-medium text-primary-foreground">
+              {t("shared.actions.confirm")}
+            </Text>
+          </Button>
+        </View>
+      </Dialog>
+
+      <If when={failure() === "" && mode() !== "direct" && !chainMode()}>
         <View class="flex-row flex-wrap items-center gap-2 px-2.5 pb-2 pt-2.5">
           <Input
             testID="proxies-search"
@@ -577,7 +1186,66 @@ export function ProxiesPage() {
         </View>
       </If>
 
-      <If when={failure() === "" && mode() !== "direct"}>
+      <If when={failure() === "" && mode() !== "direct" && chainMode()}>
+        <View class="flex-1 flex-row gap-2.5 px-2.5 pb-2.5 pt-2.5">
+          <View class="min-w-0 flex-1 gap-2">
+            <If when={mode() === "rule" && chainGroups().length > 0}>
+              <View class="flex-row items-center justify-between gap-2 rounded-xl bg-card px-3 py-2">
+                <Text class="text-sm font-medium text-card-foreground">
+                  {t("proxies.page.rules.title")}
+                </Text>
+                <ChainGroupSelect
+                  value={activeChainGroup()}
+                  groups={chainGroups()}
+                  onChange={(name) => {
+                    chainGroup.set(name);
+                    void Storage.setItem(CHAIN_GROUP_KEY, name).catch(() => {});
+                  }}
+                />
+              </View>
+            </If>
+            <View class="min-h-0 flex-1">
+              <List
+                each={chainListItems()}
+                keyExtractor={(item) => item.key}
+                estimatedItemSize={48}
+                style={{ flex: 1 }}
+                empty={
+                  <Empty
+                    text={t("proxies.page.chain.empty")}
+                  />
+                }
+              >
+                {(item) => (
+                  <NodeRow
+                    item={item}
+                    busy={busy()}
+                    onSelect={(group, node) => void choose(group, node)}
+                    onMeasure={(row) => void measureNode(row)}
+                    chainMode
+                    chainIndex={chainIndexOf((item() as NodeItem).row)}
+                    chainLength={resolvedChain().length}
+                    onToggleChain={toggleChainNode}
+                  />
+                )}
+              </List>
+            </View>
+          </View>
+          <ChainPanel
+            items={resolvedChain()}
+            connected={chainActive()}
+            busy={busy()}
+            connectDisabled={chainConnectDisabled()}
+            error={chainError()}
+            onRemove={removeChainItem}
+            onClear={() => void clearChain()}
+            onConnect={() => void connectChain()}
+            onExit={() => void toggleChainMode()}
+          />
+        </View>
+      </If>
+
+      <If when={failure() === "" && mode() !== "direct" && !chainMode()}>
         <View class="flex-1 px-2.5 pb-2.5">
           <List
             each={listItems()}

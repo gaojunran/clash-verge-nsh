@@ -152,6 +152,25 @@ pub struct SiteTestResult {
     pub error: String,
 }
 
+/// One entry of the providers dialog: what `/providers/proxies` answers about a
+/// proxy provider, without its node list. `Compatible` pseudo-providers (the
+/// core's own groups) are left out as upstream's dialog does.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, JsObject)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyProviderInfo {
+    pub name: String,
+    /// `"Proxy"` (rule providers are a different endpoint).
+    #[serde(rename = "type")]
+    #[prop(rename = "type")]
+    pub provider_type: String,
+    /// `"HTTP"`, `"File"` or `"Inline"`.
+    pub vehicle_type: String,
+    /// The core's RFC 3339 timestamp, empty when it has none.
+    pub updated_at: String,
+    /// How many nodes the provider holds.
+    pub proxy_count: u32,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod endpoints;
 #[cfg(not(target_arch = "wasm32"))]
@@ -167,8 +186,8 @@ mod web;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use endpoints::{
-    close_all_connections, close_connection, configs, delay, patch_config, proxy_view, rules,
-    select, version,
+    close_all_connections, close_connection, configs, delay, patch_config, proxy_providers,
+    proxy_view, rules, select, update_proxy_provider, version,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use ip::ip_info;
@@ -179,6 +198,6 @@ pub use test::{delay_nodes, test_delay};
 #[cfg(target_arch = "wasm32")]
 pub use web::{
     close_all_connections, close_connection, configs, connections, connections_count, delay,
-    delay_nodes, ip_info, memory, patch_config, proxy_view, rules, select, test_delay, traffic,
-    version,
+    delay_nodes, ip_info, memory, patch_config, proxy_providers, proxy_view, rules, select,
+    test_delay, traffic, update_proxy_provider, version,
 };

@@ -360,6 +360,25 @@ impl Native {
         api::proxy_view().await
     }
 
+    /// `GET /providers/proxies`: the proxies page's provider dialog list
+    /// (name, type, vehicle type, updatedAt and node count), sorted by name.
+    pub async fn proxy_providers() -> Result<Vec<api::ProxyProviderInfo>, String> {
+        api::proxy_providers().await
+    }
+
+    /// `PUT /providers/proxies/{name}`: asks the core to refresh one provider.
+    /// A fresh `proxyProviders()` then carries its new `updatedAt`.
+    pub async fn update_proxy_provider(name: String) -> Result<(), String> {
+        api::update_proxy_provider(name).await
+    }
+
+    /// Rewrites the runtime config's `dialer-proxy` links for `chain` (an ordered
+    /// list of config proxy names), writes `clash-verge.yaml`, and hot-reloads a
+    /// running core. An empty list clears the links.
+    pub async fn update_proxy_chain(chain: Vec<String>) -> Result<(), String> {
+        store::update_proxy_chain(chain).await
+    }
+
     /// `GET /rules`: the rule list as JSON, for the rules page (P3).
     pub async fn mihomo_rules() -> Result<String, String> {
         api::rules().await

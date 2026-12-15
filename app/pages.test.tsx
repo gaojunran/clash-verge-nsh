@@ -7,6 +7,7 @@ import { expect, open, test } from "nsh/test";
 import type { OpenOptions } from "nsh/test";
 import type { MenuItem } from "nsh/desktop";
 import { buildTrayMenu, createTrayModel, type TrayEnvironment } from "./src/tray";
+import { formatProviderTime } from "./src/proxy-chain";
 
 /** One group with two nodes, the shape `ProxyViewV1` serializes to. */
 const VIEW = {
@@ -2555,4 +2556,104 @@ test("the home test card tests one website and all websites through testDelay", 
     "https://www.youtube.com",
   ]);
   await app.waitUntil(() => app.texts().includes("200 · 240 ms"));
+});
+
+test("the proxies provider dialog lists providers and updates one through the core", async () => {
+  let updatedAt = "2026-12-14T12:00:00Z";
+  const updated: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () =>
+        JSON.stringify({
+          ...VIEW,
+          providers: [
+            {
+              name: "Corp",
+              type: "proxy",
+              vehicleType: "HTTP",
+              updatedAt,
+              proxyCount: 3,
+            },
+          ],
+        }),
+      "Native.proxyProviders": async () => [
+        { name: "Corp", type: "Proxy", vehicleType: "HTTP", updatedAt, proxyCount: 3 },
+      ],
+      "Native.updateProxyProvider": async (name: string) => {
+        updated.push(name);
+        updatedAt = "2026-12-15T12:34:56Z";
+      },
+    }),
+  });
+
+  await app.press("id:route-proxies");
+  await app.waitFor("id:proxies-providers-button");
+  await app.press("id:proxies-providers-button");
+  await app.waitFor("id:proxies-providers-dialog");
+  await app.waitFor("text:Corp");
+  expect(app.texts()).toContain("Proxy");
+  expect(app.texts()).toContain("HTTP");
+  expect(app.texts()).toContain("3 nodes");
+  expect(
+    app.shows("text:Update At: " + formatProviderTime("2026-12-14T12:00:00Z")),
+  ).toBe(true);
+
+  await app.press("id:provider-update-Corp");
+  await app.waitUntil(() =>
+    app.shows("text:Update At: " + formatProviderTime("2026-12-15T12:34:56Z")),
+  );
+  expect(updated).toEqual(["Corp"]);
+  await app.press("id:proxies-providers-close");
+  await app.waitUntil(() => !app.shows("id:proxies-providers-dialog"));
+});
+
+test("chain mode adds nodes in order, connects them through dialer-proxy, and clears", async () => {
+  const applied: string[][] = [];
+  const selections: [string, string][] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.mihomoVersion": async () => ({ version: "v1.19.35", meta: true }),
+      "Native.mihomoConfigs": async () => ({ mode: "rule", mixedPort: 7890, logLevel: "info" }),
+      "Native.proxyView": async () => JSON.stringify(VIEW),
+      "Native.updateProxyChain": async (chain: string[]) => {
+        applied.push(chain);
+      },
+      "Native.mihomoSelect": async (group: string, node: string) => {
+        selections.push([group, node]);
+      },
+      "Native.closeAllConnections": async () => {},
+    }),
+  });
+
+  await app.press("id:route-proxies");
+  await app.waitFor("id:proxies-chain-toggle");
+  await app.press("id:proxies-chain-toggle");
+  await app.waitFor("id:proxies-chain-confirm");
+  await app.press("id:proxies-chain-confirm-ok");
+  await app.waitFor("id:proxies-chain-panel");
+  await app.waitFor("id:member-Select-node-a");
+
+  await app.press("id:member-Select-node-a");
+  await app.waitFor("id:chain-item-node-a");
+  await app.press("id:member-Select-node-b");
+  await app.waitFor("id:chain-item-node-b");
+  await app.press("id:proxies-chain-connect");
+  await app.waitUntil(() => applied.length === 1);
+  expect(applied[0]).toEqual(["node-a", "node-b"]);
+  expect(selections).toEqual([["Select", "node-b"]]);
+  await app.waitFor("text:Disconnect");
+
+  await app.press("id:proxies-chain-connect");
+  await app.waitUntil(() => applied.length === 2);
+  expect(applied[1]).toEqual([]);
+  expect(selections[1]).toEqual(["Select", "DIRECT"]);
+  await app.waitFor("text:Connect");
+
+  await app.press("id:proxies-chain-clear");
+  await app.waitUntil(() => !app.shows("id:chain-item-node-a"));
+  expect(applied[2]).toEqual([]);
 });

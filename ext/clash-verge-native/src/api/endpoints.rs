@@ -5,9 +5,12 @@
 //! The numbers that change on their own are not here but in `streams`: a page
 //! that asked for them would show what the request found, not what is happening.
 
-use super::{ApiConfigs, ApiVersion};
+use super::{ApiConfigs, ApiVersion, ProxyProviderInfo};
 use crate::{
-    mihomo::{self, models::ProxyDelay},
+    mihomo::{
+        self,
+        models::{ProxyDelay, ProxyProviders, VehicleType},
+    },
     store,
 };
 
@@ -72,6 +75,45 @@ pub(super) async fn load_view() -> Result<clash_verge_proxy_view::ProxyViewV1, S
     )
     .await
     .map_err(|error| error.to_string())
+}
+
+/// `GET /providers/proxies`: the provider list for the proxies page's dialog,
+/// sorted by name. The core lists its own groups as `Compatible` pseudo-providers;
+/// those are dropped here exactly as the proxy view drops them (upstream's
+/// `provider-button.tsx` only shows real providers).
+pub async fn proxy_providers() -> Result<Vec<ProxyProviderInfo>, String> {
+    let providers = core()?
+        .get_proxy_providers()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(provider_infos(providers))
+}
+
+fn provider_infos(providers: ProxyProviders) -> Vec<ProxyProviderInfo> {
+    let mut infos: Vec<ProxyProviderInfo> = providers
+        .providers
+        .into_values()
+        .filter(|provider| !matches!(provider.vehicle_type, VehicleType::Compatible))
+        .map(|provider| ProxyProviderInfo {
+            name: provider.name,
+            provider_type: provider.provider_type.as_str().to_owned(),
+            vehicle_type: provider.vehicle_type.as_str().to_owned(),
+            updated_at: provider.updated_at.unwrap_or_default(),
+            proxy_count: provider.proxies.len() as u32,
+        })
+        .collect();
+    infos.sort_by(|left, right| left.name.cmp(&right.name));
+    infos
+}
+
+/// `PUT /providers/proxies/{name}`: asks the core to fetch the provider again.
+/// The core answers only once the fetch finished, so a fresh `proxyProviders()`
+/// carries its new `updatedAt`.
+pub async fn update_proxy_provider(name: String) -> Result<(), String> {
+    core()?
+        .update_proxy_provider(&name)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// `GET /rules`: the rule list, for the rules page (P3). Its JSON is mihomo's
@@ -181,7 +223,26 @@ pub async fn close_all_connections() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::patch_config;
+    use super::{patch_config, provider_infos};
+    use crate::mihomo::models::ProxyProviders;
+
+    /// The providers the dialog lists come from a real core's `/providers/proxies`
+    /// snapshot: the File provider keeps its name, type, vehicle, timestamp and
+    /// count, and the core's `Compatible` pseudo-providers stay out.
+    #[test]
+    fn providers_parse_from_the_core_snapshot() {
+        let providers: ProxyProviders =
+            serde_json::from_str(include_str!("../../tests/fixtures/providers.json"))
+                .expect("a real core's provider list");
+        let infos = provider_infos(providers);
+        assert_eq!(infos.len(), 1, "{infos:?}");
+        let file = &infos[0];
+        assert_eq!(file.name, "fixture-provider");
+        assert_eq!(file.provider_type, "Proxy");
+        assert_eq!(file.vehicle_type, "File");
+        assert_eq!(file.proxy_count, 1);
+        assert_eq!(file.updated_at, "2026-12-14T17:56:23.406688635+08:00");
+    }
 
     /// A patch that is not JSON never reaches the core: the page's own mistake is
     /// answered where it was made.
@@ -310,8 +371,22 @@ mod live {
             format!("default_latency_test: \"http://127.0.0.1:{page}/\"\n"),
         )
         .expect("verge.yaml");
+        let provider_file = home.join("provider.yaml");
+        std::fs::write(
+            &provider_file,
+            "proxies:\n  - {name: provider-node, type: http, server: 127.0.0.1, port: 18080}\n",
+        )
+        .expect("a provider file");
         let socket = paths.core_ipc();
-        std::fs::write(paths.clash(), core_config(&socket, mixed, page)).expect("config.yaml");
+        std::fs::write(
+            paths.clash(),
+            format!(
+                "{}\nproxy-providers:\n  local:\n    type: file\n    path: {}\n",
+                core_config(&socket, mixed, page),
+                provider_file.display()
+            ),
+        )
+        .expect("config.yaml");
         // The store the client and the delay test read: this home, not the app's.
         // Installed after the files so its first read sees this test's mixed port
         // and latency URL rather than the templates.
@@ -367,6 +442,34 @@ mod live {
                 .expect("the group")
         };
         assert_eq!(select_group()["now"], "node-a");
+
+        // `GET /providers/proxies` and `PUT /providers/proxies/{name}`: the
+        // provider dialog's list and its update action. The local file provider
+        // starts with an empty `updatedAt` and the core stamps it on update.
+        let providers = proxy_providers().await.expect("providers");
+        assert!(
+            providers.iter().any(|provider| provider.name == "local"
+                && provider.vehicle_type == "File"
+                && provider.proxy_count == 1),
+            "{providers:?}"
+        );
+        let before = providers
+            .iter()
+            .find(|provider| provider.name == "local")
+            .map(|provider| provider.updated_at.clone())
+            .unwrap_or_default();
+        update_proxy_provider("local".into())
+            .await
+            .expect("the provider update");
+        let after = proxy_providers()
+            .await
+            .expect("providers")
+            .into_iter()
+            .find(|provider| provider.name == "local")
+            .map(|provider| provider.updated_at)
+            .unwrap_or_default();
+        assert!(!after.is_empty(), "the core stamped updatedAt");
+        assert_ne!(before, after, "updatedAt changed after the refresh");
 
         // `PUT /proxies/{group}`: the press on a node, and the core's own answer that it
         // took it — a second read, not the value `select` was given.

@@ -14,6 +14,8 @@
 pub mod apply;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod backup;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod chain;
 pub mod clash;
 pub mod dirs;
 pub mod io;
@@ -189,6 +191,10 @@ mod web {
     ) -> Result<crate::render::ProfileFileSaved, String> {
         Err(NO_FILES.into())
     }
+
+    pub async fn update_proxy_chain(_chain: Vec<String>) -> Result<(), String> {
+        Err(NO_FILES.into())
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -197,7 +203,7 @@ pub use native::{
     import_backup, import_local_profile, import_profile, lock_write, patch_clash, patch_verge,
     paths, pick_backup_file, pick_backup_save_path, pick_profile_file, read_profile_file,
     reconcile_tun_unavailable, reload, reorder_profile, save_profile_file, select_profile,
-    update_all_profiles, update_profile, verge_json,
+    update_all_profiles, update_profile, update_proxy_chain, verge_json,
 };
 /// The other layers' tests build a home with it; the store's own call it directly.
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -210,7 +216,8 @@ pub use web::{
     app_info, clash_json, core_name, delete_profile, export_backup, import_backup,
     import_local_profile, import_profile, patch_clash, patch_verge, paths, pick_backup_file,
     pick_backup_save_path, pick_profile_file, read_profile_file, reload, reorder_profile,
-    save_profile_file, select_profile, update_all_profiles, update_profile, verge_json,
+    save_profile_file, select_profile, update_all_profiles, update_profile, update_proxy_chain,
+    verge_json,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -243,6 +250,9 @@ mod native {
         pub exists_keys: HashSet<String>,
         /// Per-chain-item messages, for the profiles page.
         pub chain_logs: HashMap<String, Vec<(String, String)>>,
+        /// The active proxy chain: ordered config proxy names whose
+        /// `dialer-proxy` links every render reapplies.
+        pub proxy_chain: Vec<String>,
     }
 
     /// The four layers, loaded once (upstream's `Config::global`).
@@ -640,6 +650,10 @@ mod native {
         content: String,
     ) -> Result<crate::render::ProfileFileSaved, String> {
         profiles::save_file(config(), uid, content).await
+    }
+
+    pub async fn update_proxy_chain(chain: Vec<String>) -> Result<(), String> {
+        apply::update_proxy_chain(config(), chain).await
     }
 
     fn text(path: &std::path::Path) -> String {
