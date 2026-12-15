@@ -1,16 +1,24 @@
 # Logo assets
 
-`icon.png` is a 512×512 RGBA PNG copied without changes from upstream
-[clash-verge-rev](https://github.com/clash-verge-rev/clash-verge-rev)
-`src-tauri/icons/icon.png` at commit `56cae8e98621e87ea6c37953521162d9b1414790`
-(the same upstream revision pinned by the workspace dependencies). The upstream
-project is licensed under GPL-3.0-only, matching this repository.
+The application icon is an original accent-colored mark: a rounded blue square
+with a white V (`icon-source.svg`). It replaces the upstream clash-verge-rev cat
+icon so the two apps are visually distinct. The wordmark (`wordmark.svg`) is
+still the upstream text mark, listed in the repository `NOTICE`.
 
-`nsh.json` names this same PNG for `icon.linux`, `icon.macos` and
-`icon.windows` because NSH only accepts PNG sources and derives the platform
-formats itself: Linux 256×256 PNG, macOS `AppIcon.icns` via `sips`/`iconutil`
-(all icon sizes up to 1024×1024, upscaled from the 512 source), and Windows
-`.ico` plus the embedded executable icon on Windows builds. Upstream's
-`src-tauri/icons/` also has `128x128@2x.png` (256×256), `icon.ico` and
-`icon.icns`, but NSH rejects non-PNG icons and resizes the PNG itself, so no
-separate platform files are needed.
+`scripts/icons/build.mjs` generates everything from `icon-source.svg` and the
+accent colors in `theme.json` (`cssVars.light.primary` / `dark.primary`, or
+`--accent` / `--accent-dark`):
+
+- `icon.png` — 1024×1024 RGBA PNG, named by `nsh.json` for Linux, macOS and
+  Windows. NSH 0.9 only accepts a square PNG source and derives the platform
+  formats itself: Linux 256×256 PNG, macOS `AppIcon.icns` via
+  `sips`/`iconutil`, and Windows `.ico` (16/20/24/32/40/48/64/256) plus the
+  embedded executable icon.
+- `icon.icns` — 16–1024 macOS ICNS derived from the same source.
+- `icon.ico` — 16–256 Windows ICO derived from the same source.
+- `icon-light.svg` / `icon-dark.svg` — the sidebar logo in the light (`#0A66D8`)
+  and dark (`#4C9AFF`) accent.
+
+Run `mise exec -- node scripts/icons/build.mjs` after changing the accent or
+source art. The script finds a local Chromium/`chrome-headless-shell` (or `$CHROME`)
+to rasterize the SVG with transparency.

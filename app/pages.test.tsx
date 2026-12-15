@@ -259,10 +259,33 @@ test("the sidebar's appearance switch shows the scheme at once and keeps it in v
   const light = app.viewStyle("id:current-proxy")?.backgroundColor;
   await app.press("id:theme-dark");
   expect(patches).toEqual(['{"theme_mode":"dark"}']);
-  // The card is `bg-card`: white in the light theme, #282A36 once dark is shown.
+  // The card is `bg-card`: white in the light theme, #1B1C20 once dark is shown.
   expect(light).toBe("#ffffffff");
-  expect(app.viewStyle("id:current-proxy")?.backgroundColor).toBe("#282a36ff");
+  expect(app.viewStyle("id:current-proxy")?.backgroundColor).toBe("#1b1c20ff");
   expect(app.accessibility("id:theme-dark")?.selected).toBe(true);
+});
+
+test("the shell uses each platform's tokens on the first frame", async () => {
+  const expected: ["macos" | "windows" | "linux", number, number][] = [
+    ["macos", 208, 40],
+    ["windows", 212, 40],
+    ["linux", 208, 46],
+  ];
+  for (const [os, width, titleHeight] of expected) {
+    const app = await open("./App.tsx", {
+      ...DESKTOP,
+      platform: os,
+      colorScheme: "light",
+      modules: modules({
+        "Native.verge": JSON.stringify({ start_page: "/", theme_mode: "light" }),
+      }),
+    });
+    await app.waitFor("id:sidebar-titlebar");
+    expect(app.layout("id:sidebar")?.width).toBe(width);
+    expect(app.layout("id:sidebar")?.height).toBe(DESKTOP.height);
+    expect(app.layout("id:sidebar-titlebar")?.height).toBe(titleHeight);
+    expect(app.layout("id:titlebar")?.height).toBe(titleHeight);
+  }
 });
 
 test("every page shares the route panel background, header metrics and unspaced title", async () => {
@@ -296,9 +319,9 @@ test("every page shares the route panel background, header metrics and unspaced 
     }
   };
 
-  await verify("#ecececff");
+  await verify("#f4f4f6ff");
   await app.press("id:theme-dark");
-  await verify("#1e1f27ff");
+  await verify("#111214ff");
 });
 
 test("the proxies page lists a group's members and a press chooses one", async () => {
@@ -1720,15 +1743,15 @@ test("the proxies group header tests all nodes through delayNodes and recolors t
   await app.waitFor("id:group-Select");
   await app.press("id:group-Select");
   await app.waitFor("id:node-delay-Select-node-a");
-  expect(app.spanStyle("text:300").color).toBe("#007affff");
+  expect(app.spanStyle("text:300").color).toBe("#0a66d8ff");
 
   await app.press("id:delay-Select");
   await app.waitUntil(() => groupCalls.length === 1);
   expect(groupCalls).toEqual(["Select"]);
   await app.waitFor("text:80");
-  expect(app.spanStyle("text:80").color).toBe("#06943dff");
-  expect(app.spanStyle("text:450").color).toBe("#ff9500ff");
-  expect(app.spanStyle("text:Timeout").color).toBe("#ff3b30ff");
+  expect(app.spanStyle("text:80").color).toBe("#1e8e3eff");
+  expect(app.spanStyle("text:450").color).toBe("#b26a00ff");
+  expect(app.spanStyle("text:Timeout").color).toBe("#c5221fff");
   expect(app.texts()).toContain("Timeout");
 });
 

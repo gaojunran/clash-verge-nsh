@@ -1,7 +1,7 @@
 // The app shell: a window of the app's own title bar, the sidebar of the eight
 // pages, and the page the sidebar selects.
 import { perfEnabled, perfMark } from "./src/perf";
-import { cleanup, effect, mount, setColorScheme, signal, Clipboard, UrlScheme } from "nsh";
+import { cleanup, effect, mount, signal, Clipboard, UrlScheme } from "nsh";
 import { Application, Tray, Window } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
@@ -12,7 +12,8 @@ import { clearHotkeys, hotkeysVersion, syncHotkeys } from "./src/hotkeys";
 import { Shell } from "./src/Shell";
 import { bumpCoreStart } from "./src/core-start";
 import { notifyEvent, startCoreExitWatcher } from "./src/notify";
-import { themeMode } from "./src/theme";
+import { applyTheme } from "./src/theme";
+import { shellChrome } from "./src/platform";
 import { pollProfileAutoUpdate } from "./src/profile-auto-update";
 import { afterFirstFrame } from "./src/first-frame";
 import { startStreams, traffic } from "./src/streams";
@@ -25,11 +26,12 @@ import {
 } from "./src/tray";
 import { mainWindowOpen, showMainWindow } from "./src/window";
 
+const chrome = shellChrome();
 perfMark("app-body-start");
 // The user's language and appearance, or the system's, before the first frame.
 applyLanguage(startupLanguage());
 perfMark("app-language-done");
-setColorScheme(themeMode());
+applyTheme();
 perfMark("app-theme-done");
 perfMark("app-ready");
 
@@ -139,6 +141,8 @@ function AppRoot() {
       id="main"
       open={mainWindowOpen()}
       closeOnPress={false}
+      titleBar={chrome.titleBar}
+      backdrop={chrome.backdrop}
       onOpenChange={(event) => {
         if (!event.open) mainWindowOpen.set(false);
       }}

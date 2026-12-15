@@ -4,6 +4,7 @@
 // owns the page background for every route so pages never paint their own.
 import { View } from "nsh";
 import { t } from "nsh/i18n";
+import { shellChrome } from "../platform";
 import { PageScroll } from "../components/PageContent";
 import { PageHeader } from "../components/PageHeader";
 import type { Route, RouteId } from "../routes";
@@ -66,7 +67,7 @@ export function RoutePage(props: { route: () => Route; onNavigate: (id: RouteId)
     id() === "connections" ||
     id() === "unlock";
   return (
-    <View testID="page-panel" class="flex-1 min-h-0 bg-background">
+    <View testID="page-panel" class={`flex-1 min-h-0 ${shellChrome().pageClass}`}>
       <If
         when={id() === "proxies"}
         else={

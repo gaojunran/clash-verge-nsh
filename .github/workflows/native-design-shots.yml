@@ -1,0 +1,153 @@
+name: Native design screenshots
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+
+jobs:
+  macos:
+    name: Screenshot the macOS app (light/dark)
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      NSH_BUNDLED_CORE: "1"
+      MISE_AUTO_INSTALL: "false"
+      MISE_EXEC_AUTO_INSTALL: "false"
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@v4
+
+      - name: Cache Cargo and mihomo downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            ext/clash-verge-native/target
+            ${{ runner.temp }}/clash-verge-nsh-mihomo
+          key: ${{ runner.os }}-${{ runner.arch }}-native-shots-${{ hashFiles('ext/clash-verge-native/Cargo.lock', 'nsh.json', 'ext/clash-verge-native/build.rs') }}
+          save-always: true
+
+      - name: Set up mise
+        uses: jdx/mise-action@v2
+        with:
+          install: false
+          cache: true
+
+      - name: Install the project toolchain
+        run: |
+          mise install rust@1.100.1 node@26.15.0 "github:longbridge/nsh@0.9.0"
+          mise exec -- rustc --version
+          mise exec -- nsh --version
+
+      - name: Ensure the arm64 Rust target
+        run: mise exec -- rustup target add aarch64-apple-darwin
+
+      - name: Package the macOS app
+        env:
+          NSH_MIHOMO_CACHE: ${{ runner.temp }}/clash-verge-nsh-mihomo
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/package-macos"
+          rm -rf "$out"
+          mkdir -p "$out"
+          mise exec -- nsh package --target macos --arch arm64 --out "$out"
+          test -d "$out/Clash Verge.app"
+          test -f "$out/Clash Verge.app/Contents/MacOS/ClashVerge"
+          codesign --force --deep --sign - "$out/Clash Verge.app" || true
+
+      - name: Build the window helper
+        run: swiftc scripts/benchmark/macos/benchctl.swift -o "$RUNNER_TEMP/benchctl"
+
+      - name: Capture the light and dark screenshots
+        run: |
+          set -euo pipefail
+          mise exec -- node scripts/native-design-shots/macos.mjs \
+            --app "$RUNNER_TEMP/package-macos/Clash Verge.app" \
+            --out .tmp/shots/ci-macos \
+            --benchctl "$RUNNER_TEMP/benchctl"
+          ls -l .tmp/shots/ci-macos
+
+      - name: Upload the macOS screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-design-macos
+          path: .tmp/shots/ci-macos/*.png
+          if-no-files-found: warn
+
+  windows:
+    name: Screenshot the Windows app (light/dark)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      NSH_BUNDLED_CORE: "1"
+      MISE_AUTO_INSTALL: "false"
+      MISE_EXEC_AUTO_INSTALL: "false"
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@v4
+
+      - name: Cache Cargo and mihomo downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            ext/clash-verge-native/target
+            ${{ runner.temp }}/clash-verge-nsh-mihomo
+          key: ${{ runner.os }}-${{ runner.arch }}-native-shots-${{ hashFiles('ext/clash-verge-native/Cargo.lock', 'nsh.json', 'ext/clash-verge-native/build.rs') }}
+          save-always: true
+
+      - name: Install mise
+        shell: pwsh
+        run: |
+          $version = (Invoke-RestMethod https://mise.jdx.dev/VERSION).Trim()
+          $zip = Join-Path $env:RUNNER_TEMP 'mise.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'mise'
+          Invoke-WebRequest "https://github.com/jdx/mise/releases/download/v$version/mise-v$version-windows-x64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $exe = Get-ChildItem $dir -Recurse -Filter mise.exe | Select-Object -First 1
+          if (-not $exe) { throw 'mise.exe not found' }
+          $exe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & $exe.FullName --version
+
+      - name: Install the project toolchain
+        run: |
+          mise install rust@1.100.1 node@26.15.0 "github:longbridge/nsh@0.9.0"
+          mise exec -- rustc --version
+          mise exec -- nsh --version
+
+      - name: Package the Windows app
+        env:
+          NSH_MIHOMO_CACHE: ${{ runner.temp }}/clash-verge-nsh-mihomo
+        run: |
+          $out = ".tmp/package-windows"
+          if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+          New-Item -ItemType Directory -Path $out | Out-Null
+          mise exec -- nsh package --target windows --out $out
+          if (-not (Test-Path "$out/Clash Verge/Clash Verge.exe")) {
+            throw "missing $out/Clash Verge/Clash Verge.exe"
+          }
+
+      - name: Capture the light and dark screenshots
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path ".tmp/package-windows/Clash Verge/Clash Verge.exe").Path
+          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/native-design-shots/windows.ps1 -AppExe $exe -OutDir .tmp/shots/ci-windows
+          Get-ChildItem .tmp/shots/ci-windows
+
+      - name: Upload the Windows screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-design-windows
+          path: .tmp/shots/ci-windows/*.png
+          if-no-files-found: warn

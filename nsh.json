@@ -18,7 +18,7 @@
     "title": "Clash Verge",
     "defaultSize": { "width": 1100, "height": 720 },
     "minSize": { "width": 880, "height": 560 },
-    "titleBar": { "style": "hidden", "height": 36 }
+    "titleBar": { "style": "hidden", "height": 46 }
   },
   "application": { "quitMode": "explicit" },
   "update": {

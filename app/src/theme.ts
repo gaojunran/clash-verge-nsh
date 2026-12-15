@@ -1,8 +1,10 @@
 // The app's appearance, as upstream keeps it: `verge.yaml`'s `theme_mode`, read at
 // launch and written back when the sidebar switches it. `nsh.json`'s `appearance`
-// ("system") is only what a window shows before this runs.
-import { setColorScheme, signal } from "nsh";
+// ("system") is only what a window shows before this runs. The platform tokens are
+// merged into the theme before the first render (`docs/native-design-plan.md` §5.1).
+import { setColorScheme, setTheme, signal } from "nsh";
 import { Native } from "clash-verge-native";
+import { themeForPlatform } from "./platform";
 
 export type ThemeMode = "light" | "dark" | "system";
 
@@ -14,6 +16,12 @@ const stored = (): ThemeMode => {
 };
 
 export const themeMode = signal<ThemeMode>(stored());
+
+/** Sets the app's theme (platform tokens merged) and the initial color scheme. */
+export function applyTheme() {
+  setTheme(themeForPlatform());
+  setColorScheme(themeMode());
+}
 
 /** Shows `mode` at once and keeps it in `verge.yaml` for the next launch. */
 export function setThemeMode(mode: ThemeMode) {

@@ -157,8 +157,9 @@ pick_display() {
   return 1
 }
 
-XVFB_PID= RUN_PID=
+XVFB_PID= RUN_PID= BURST_PID=
 cleanup() {
+  [ -n "$BURST_PID" ] && kill "$BURST_PID" 2>/dev/null || true
   [ -n "$RUN_PID" ] && kill -- -"$RUN_PID" 2>/dev/null || true
   [ -n "$XVFB_PID" ] && kill "$XVFB_PID" 2>/dev/null || true
   wait 2>/dev/null || true
@@ -216,6 +217,26 @@ setsid bash -c 'exec unshare -r --mount --fork "$0" --enter-prefix /bin/sh -c "$
   "$0" "cd '$PWD' && exec nsh run --target linux" >"$LOG" 2>&1 &
 RUN_PID=$!
 
+# Optional cold-start burst: capture the whole X screen while the app starts so
+# the first painted frame can be compared with the settled one.
+if [ -n "${NSH_SHOT_BURST:-}" ]; then
+  mkdir -p "$NSH_SHOT_BURST"
+  rm -f "$NSH_SHOT_BURST"/frame-*.png
+  screen=${SCREEN%x*}
+  burst_width=${screen%x*}
+  burst_height=${screen#*x}
+  (
+    frame=0
+    while :; do
+      file=$(printf '%s/frame-%04d.png' "$NSH_SHOT_BURST" "$frame")
+      scrot -z -a "0,0,${burst_width},${burst_height}" "$file" >/dev/null 2>&1 || rm -f "$file"
+      frame=$((frame + 1))
+      sleep 0.05
+    done
+  ) &
+  BURST_PID=$!
+fi
+
 # The first run compiles the host (about ten minutes on a cold cache), so wait
 # for the window rather than for a fixed delay. The window titled after the app
 # is what the host maps once the app has painted its first frame.
@@ -227,6 +248,14 @@ while :; do
   [ "$SECONDS" -lt "$deadline" ] || { echo "nsh: no window after ${READY_TIMEOUT}s" >&2; exit 1; }
   sleep 1
 done
+
+# A plan file drives the window instead of the default single screenshot:
+# clicks, resizes and named screenshots (scripts/native-plan.py).
+if [ -n "${NSH_SHOT_PLAN:-}" ]; then
+  python3 scripts/native-plan.py "$NSH_SHOT_PLAN"
+  echo "✓ plan done"
+  exit 0
+fi
 
 # Two identical frames mean the window has finished painting; a frame that is
 # still animating or half-drawn would differ from the next one.
