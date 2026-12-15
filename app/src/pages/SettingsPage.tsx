@@ -154,6 +154,8 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
   const proxyGuard = signal(props.verge.enable_proxy_guard === true);
   const guardDuration = signal(String(props.verge.proxy_guard_duration ?? 30));
   const savedGuardDuration = signal(Number(props.verge.proxy_guard_duration ?? 30));
+  const autoUpdateInterval = signal(String(props.verge.profile_auto_update_interval ?? 0));
+  const savedAutoUpdateInterval = signal(Number(props.verge.profile_auto_update_interval ?? 0));
   const tunEnabled = signal(props.verge.enable_tun_mode === true);
   const systemError = signal("");
   const systemBusy = signal(false);
@@ -374,6 +376,28 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
     });
   };
 
+  const commitAutoUpdateInterval = async () => {
+    if (systemBusy()) return;
+    const text = autoUpdateInterval().trim();
+    const value = Number(text);
+    if (!/^\d+$/.test(text) || !Number.isInteger(value) || value < 0 || value > 10080) {
+      systemError.set(t("shell.settings.autoUpdate.invalidInterval"));
+      return;
+    }
+    if (value === savedAutoUpdateInterval()) {
+      autoUpdateInterval.set(String(value));
+      return;
+    }
+    await saveVergePatch({ profile_auto_update_interval: value }, (saved) => {
+      const stored =
+        typeof saved.profile_auto_update_interval === "number"
+          ? saved.profile_auto_update_interval
+          : value;
+      savedAutoUpdateInterval.set(stored);
+      autoUpdateInterval.set(String(stored));
+    });
+  };
+
   const startDisplay = () => {
     const route = routes.find((entry) => startValue(entry) === startPage()) ?? routes[0];
     return t(route.label);
@@ -450,6 +474,27 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
             checked={silentStart()}
             disabled={systemBusy()}
             onChange={toggleSilentStart}
+          />
+        </SettingItem>
+        <SettingItem
+          label={t("shell.settings.autoUpdate.label")}
+          hint={t("shell.settings.autoUpdate.hint")}
+          testID="setting-auto-update-row"
+        >
+          <Input
+            testID="setting-profile-auto-update-interval"
+            accessibilityLabel={t("shell.settings.autoUpdate.label")}
+            value={autoUpdateInterval()}
+            onChange={({ value }) => {
+              autoUpdateInterval.set(value);
+              if (systemError()) systemError.set("");
+            }}
+            onBlur={() => void commitAutoUpdateInterval()}
+            onSubmit={() => void commitAutoUpdateInterval()}
+            keyboardType="number-pad"
+            autoCorrect={false}
+            disabled={systemBusy()}
+            class={CLASH_INPUT}
           />
         </SettingItem>
       </SettingList>
@@ -715,6 +760,23 @@ function ClashConfigCard(props: { verge: Record<string, unknown> }) {
   const controllerSecret = signal(String(initial["secret"] ?? ""));
   const error = signal("");
   const busy = signal(false);
+  const geoBusy = signal(false);
+  const geoMessage = signal("");
+  const geoError = signal("");
+
+  const updateGeo = async () => {
+    if (busy() || geoBusy()) return;
+    geoBusy.set(true);
+    geoMessage.set("");
+    geoError.set("");
+    try {
+      await Native.updateGeoData();
+      geoMessage.set(t("settings.feedback.notifications.clash.geoDataUpdated"));
+    } catch (failure) {
+      geoError.set(errorMessage(failure));
+    }
+    geoBusy.set(false);
+  };
 
   const portValue = () => Number(portText().trim());
   const logLevel = () => String(config()["log-level"] ?? "info");
@@ -960,8 +1022,31 @@ function ClashConfigCard(props: { verge: Record<string, unknown> }) {
               class={CLASH_INPUT}
             />
           </SettingItem>
+          <SettingItem
+            label={t("settings.sections.clash.form.fields.updateGeoData")}
+            hint={t("shell.settings.geoData.hint")}
+            testID="clash-geo-row"
+          >
+            <CoreButton
+              testID="clash-update-geo"
+              label={geoBusy() ? t("shell.settings.geoData.updating") : t("settings.sections.clash.form.fields.updateGeoData")}
+              primary
+              disabled={busy() || geoBusy()}
+              onPress={() => void updateGeo()}
+            />
+          </SettingItem>
         </SettingList>
 
+        <If when={geoMessage() !== ""}>
+          <Text testID="clash-geo-success" class="text-xs text-success" style={{ numberOfLines: 2 }}>
+            {geoMessage()}
+          </Text>
+        </If>
+        <If when={geoError() !== ""}>
+          <Text testID="clash-geo-error" class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
+            {geoError()}
+          </Text>
+        </If>
         <If when={error() !== ""}>
           <Text testID="clash-config-error" class="text-xs text-destructive" style={{ numberOfLines: 3 }}>
             {error()}

@@ -289,6 +289,7 @@ LICENSE                      GPL-3.0
 | [docs/connections.md](docs/connections.md) | 连接页实时数据、排序、列设置、暂停、行详情与关闭连接 |
 | [docs/tests.md](docs/tests.md) | 测试页：节点延迟测速与网站连通性测试 |
 | [docs/settings.md](docs/settings.md) | 静默启动、代理守卫、DNS 覆写、热键、本地备份与 WebDAV 备份 |
+| [docs/profiles-geo.md](docs/profiles-geo.md) | 订阅定时自动更新（间隔、每订阅开关、通知与状态）与 GeoData 下载校验更新 |
 | [docs/tray.md](docs/tray.md) | 托盘菜单顺序、状态同步、画勾与动作、原生总线验收 |
 | [docs/deep-link.md](docs/deep-link.md) | `clash://` / `clash-verge://` 深链解析、确认导入与原生验收 |
 | [docs/service.md](docs/service.md) | 特权服务协议、路径隔离、安全边界、安装提权与清理命令 |

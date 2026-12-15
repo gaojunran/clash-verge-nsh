@@ -9,6 +9,7 @@ import { receiveDeepLink } from "./src/deep-link";
 import { clearHotkeys, hotkeysVersion, syncHotkeys } from "./src/hotkeys";
 import { Shell } from "./src/Shell";
 import { themeMode } from "./src/theme";
+import { pollProfileAutoUpdate } from "./src/profile-auto-update";
 import { buildTrayMenu, createTrayModel, type TrayEnvironment } from "./src/tray";
 import { mainWindowOpen, showMainWindow } from "./src/window";
 
@@ -43,6 +44,7 @@ function AppRoot() {
   // the mounted tree so the spawned task has a reactive owner.
   effect(() => {
     Native.startProxyGuard();
+    Native.startProfileAutoUpdate();
     void Native.resumeTunCore().catch((error) =>
       console.warn(`resuming the TUN core failed: ${error}`),
     );
@@ -58,6 +60,9 @@ function AppRoot() {
   cleanup(trayModel.subscribe((state) => trayState.set(state)));
   const trayTick = setInterval(() => void trayModel.refresh(), 1000);
   cleanup(() => clearInterval(trayTick));
+  void pollProfileAutoUpdate();
+  const autoUpdateTick = setInterval(() => void pollProfileAutoUpdate(), 1000);
+  cleanup(() => clearInterval(autoUpdateTick));
   void trayModel.refresh();
 
   effect(() => {

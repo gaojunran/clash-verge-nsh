@@ -122,6 +122,10 @@ pub struct IVerge {
     pub auto_switch_selector_group: Option<bool>,
 
     pub auto_check_update: Option<bool>,
+
+    /// Minutes between automatic subscription updates; 0 turns the timer off.
+    pub profile_auto_update_interval: Option<u64>,
+
     pub default_latency_test: Option<String>,
 
     pub default_latency_timeout: Option<i16>,
@@ -305,6 +309,7 @@ impl IVerge {
             auto_close_connection: Some(true),
             auto_switch_selector_group: Some(true),
             auto_check_update: Some(true),
+            profile_auto_update_interval: Some(0),
             enable_builtin_enhanced: Some(true),
             auto_log_clean: Some(2), // 1: 1天, 2: 7天, 3: 30天, 4: 90天
             enable_auto_backup_schedule: Some(false),
@@ -396,6 +401,7 @@ impl IVerge {
         patch_opt_field!(auto_close_connection);
         patch_opt_field!(auto_switch_selector_group);
         patch_opt_field!(auto_check_update);
+        patch_opt_field!(profile_auto_update_interval);
         patch_opt_field!(default_latency_test);
         patch_opt_field!(default_latency_timeout);
         patch_opt_field!(enable_auto_delay_detection);

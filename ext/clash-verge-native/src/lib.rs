@@ -7,6 +7,7 @@ use nsh_core::prelude::*;
 pub use core::{CoreStatus, LogEntry};
 pub use api::RuleProviderInfo;
 pub use store::{AppInfo, WebdavFile};
+pub use geo::{GeoFileUpdated, GeoUpdateResult};
 pub use update::{DownloadProgress, DownloadedUpdate, InstallResult, UpdateInfo};
 
 // The web target builds the store's types but none of its I/O
@@ -21,6 +22,9 @@ mod system;
 
 // Update check against the configured release manifest (P5).
 mod update;
+
+// GeoData downloads and core reload (P9).
+mod geo;
 
 // P4 privileged service client and (with `server`) the service daemon.
 pub mod service;
@@ -324,6 +328,33 @@ impl Native {
     /// name and selection. When it is current, renders and reloads a running core.
     pub async fn update_profile(uid: String) -> Result<render::ProfileSummary, String> {
         store::update_profile(uid).await
+    }
+
+    /// Turns the scheduled auto update on or off for one remote subscription
+    /// (`option.allow_auto_update` in `profiles.yaml`).
+    pub async fn set_profile_auto_update(
+        uid: String,
+        enabled: bool,
+    ) -> Result<render::ProfileSummary, String> {
+        store::set_profile_auto_update(uid, enabled).await
+    }
+
+    /// Starts the scheduled subscription update timer once per process. It wakes
+    /// when `patchVerge` changes `profile_auto_update_interval`.
+    pub fn start_profile_auto_update() {
+        store::start_profile_auto_update();
+    }
+
+    /// The latest auto-update run as JSON (`lastRunAt`, `results`), `{}` before
+    /// the first tick.
+    pub fn profile_auto_update_status() -> String {
+        store::profile_auto_update_status()
+    }
+
+    /// Downloads mihomo's GeoData files into the app home, validates them, swaps
+    /// them in and reloads a running core.
+    pub async fn update_geo_data() -> Result<GeoUpdateResult, String> {
+        geo::update().await
     }
 
     /// Makes `uid` the current profile, renders `clash-verge.yaml` and reloads a
