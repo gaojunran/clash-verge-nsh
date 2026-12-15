@@ -63,16 +63,21 @@ jobs:
 
       - name: Generate and sign latest.json
         env:
-          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          NSH_UPDATE_SIGNING_KEY: ${{ secrets.NSH_UPDATE_SIGNING_KEY }}
         run: |
-          if [ -z "${UPDATE_SIGNING_KEY:-}" ]; then
-            echo "missing repository secret UPDATE_SIGNING_KEY (contents of \`nsh keygen\`'s .secret)" >&2
+          if [ -z "${NSH_UPDATE_SIGNING_KEY:-}" ]; then
+            echo "missing repository secret NSH_UPDATE_SIGNING_KEY (contents of ~/.config/clash-verge-nsh/update-signing.secret)" >&2
             exit 1
           fi
-          scripts/make-latest-json.sh \
-            --dist dist \
+          version=$(node -p "require('./nsh.json').version")
+          node scripts/update-manifest.mjs \
+            --version "$version" \
             --notes CHANGES.md \
-            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" \
+            --out dist \
+            "dist/Clash-Verge-$version-linux-x86_64.tar.gz" \
+            "dist/Clash-Verge-$version-x86_64.AppImage" \
+            "dist/clash-verge_${version}_amd64.deb"
 
       - name: Publish the GitHub Release
         env:
