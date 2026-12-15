@@ -2,6 +2,9 @@ name: Benchmark
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - openchamber/p10-benchmark
 
 jobs:
   probe:
