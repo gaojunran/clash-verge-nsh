@@ -68,10 +68,11 @@ jobs:
           $securePass = ConvertTo-SecureString $pass -AsPlainText -Force
           New-LocalUser -Name $user -Password $securePass -PasswordNeverExpires -AccountNeverExpires | Out-Null
           Add-LocalGroupMember -Group Users -Member $user
+          $sid = (Get-LocalUser $user).Sid.Value
+          icacls $bin /grant "*${sid}:(OI)(CI)RX" /T /Q | Out-Null
+          icacls $out /grant "*${sid}:(OI)(CI)F" /T /Q | Out-Null
+          icacls $tmp /grant "*${sid}:(OI)(CI)F" /T /Q | Out-Null
           $qual = ".\$user"
-          icacls $bin /grant "$($qual):(OI)(CI)RX" /T /Q | Out-Null
-          icacls $out /grant "$($qual):(OI)(CI)F" /T /Q | Out-Null
-          icacls $tmp /grant "$($qual):(OI)(CI)F" /T /Q | Out-Null
           $cred = New-Object System.Management.Automation.PSCredential($qual, $securePass)
           $cmd = Start-Process cmd.exe -ArgumentList '/c', "whoami /groups > $out\whoami.txt" -Credential $cred -Wait -PassThru
           if ($cmd.ExitCode -ne 0) { throw "could not run as ${user}: exit $($cmd.ExitCode)" }
@@ -90,3 +91,4 @@ jobs:
           Get-Content "$out\stdout.txt"
           Get-Content "$out\stderr.txt"
           if ($proc.ExitCode -ne 0) { throw "non-admin launch test failed: exit $($proc.ExitCode)" }
+          exit 0
