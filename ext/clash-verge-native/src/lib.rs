@@ -277,6 +277,16 @@ impl Native {
         core::resume_tun().await
     }
 
+    /// The launch path: renders the current profile into the runtime config the core
+    /// reads and then starts it, the same order upstream uses at startup.
+    pub async fn start_core_on_launch() -> Result<(), String> {
+        if let Err(error) = render::generate().await {
+            eprintln!("startup: rendering the current profile failed: {error}");
+        }
+        core::resume_tun().await?;
+        core::start().await
+    }
+
     /// Stops the core and resolves once its process is gone.
     pub async fn core_stop() -> Result<(), String> {
         core::stop().await

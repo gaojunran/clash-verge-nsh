@@ -64,6 +64,42 @@
 |---|---|
 | ![WebDAV 备份](docs/images/webdav-light.png) | ![更新](docs/images/update-available.png) |
 
+## 性能实测（对比上游 clash-verge-rev v2.6.0）
+
+同一台 GitHub Actions `macos-latest`（Apple M1 Virtual / arm64 / 8 GB，macOS 26.7.3）runner、同一份
+3000 节点本地订阅、两边内核都运行、窗口统一 940×677；外部 ScreenCaptureKit 帧捕获、`ps`/`footprint`
+观测，5 samples 交替顺序取中位数（最小值–最大值）。原始数据见 `docs/benchmark/`，
+完整方法、逐进程拆分与原因分析见 [docs/benchmark.md](docs/benchmark.md)。
+
+| 指标 | 上游 v2.6.0 | 本应用 v0.2.0 baseline | 本应用 current | 上游 / ours（current） |
+|---|---:|---:|---:|---:|
+| 发布包体积 | 81.2 MB | 40.1 MB | 40.1 MB | 2.03× |
+| 安装后 `.app` `du` | 207,732 KB | 63,208 KB | 63,208 KB | 3.29× |
+| 常驻内存：首页 footprint（加载完成态） | 261.3 [237.5–291.0] MB | 135.1 [132.5–135.6] MB | 87.2 MB※ | 1.93×（baseline） |
+| 常驻内存：代理页 footprint | 238.1 [225.7–272.5] MB | 133.9 [132.4–138.3] MB | 140.4 [137.2–145.8] MB | 1.62× |
+| 常驻内存：连接页 footprint | 310.1 [300.8–350.2] MB | 135.3 [126.6–142.6] MB | 139.9 [131.5–146.6] MB | 2.19× |
+| 首页空闲 CPU（60s，% 单核） | 7.04 [6.73–9.52]% | 10.17 [9.26–10.94]% | 2.73 [2.15–3.11]% | 2.47× |
+| 冷启动到首帧 | 1003 [750–1802] ms | 868 [636–884] ms | 858 [515–1056] ms | 1.30× |
+| 点击代理页到列表稳定 | 1241 [1052–1688] ms | 458 [401–1262] ms | 476 [450–892] ms | 2.67× |
+| 滚动 CPU（8s，% 单核） | 56.12 [51.78–64.06]% | 22.49 [21.76–25.74]% | 19.47 [17.71–21.60]% | 3.22× |
+| 滚动画面变化帧率（外部捕获） | 40.88 fps | 41.72 fps | 40.45 [36.24–44.52] fps | 1.06×（本应用略慢，不占优） |
+| 滚动 >20ms 长帧数（外部捕获） | 66 | 95 | 102 [83–107] | 0.62×（本应用更多，不占优） |
+
+- **我们占优（>2×）**：安装体积、首页空闲 CPU、代理页切换速度、滚动 CPU；连接页 footprint。
+- **没到 2× 或更差的项与原因**：
+  - 内存：两边都跑同一个 `verge-mihomo` 内核（footprint 55–62 MB），占我们总量约 40%；本应用主进程
+    footprint 比上游 Tauri 主进程大 ~25–30 MB。上游的 WebKit 辅助进程在连接页涨到 ~201 MB，所以连接页
+    total 才过 2×，代理页 1.62×、首页 1.93×。
+  - 冷启动首帧 1.30×：`open`/LaunchServices 与进程装载是公共开销，本应用单二进制 55 MB + QuickJS 初始化
+    抵消了无 WebKit 助手的优势；current 启动时渲染并启动内核发生在首帧之后，不阻塞首帧。
+  - 滚动流畅度基本持平、长帧略差：50ms p95 两边相同（ScreenCaptureKit 在 runner 上本身只有 44–47 fps），
+    两边都做虚拟列表；长帧 >20ms 本应用更多，原因尚未定位到具体渲染/滚动节拍代码，按未占优如实记录。
+  - v0.2.0 baseline 空闲 CPU 反而比上游差（10.17% vs 7.04%）：首页/代理页每 2 秒完整拉取并解析一次
+    3000 节点 `proxyView()`，内核 CPU 占 7.8%；current 对齐上游 15 秒 cadence 后降到 2.73%。
+- ※ current 全量的首页快照在首轮 `proxyView()` 成功前采集（截图显示 `No active proxy node`），核心视图
+  未计入而偏低；后续提交 `7957fe5` 已修复启动后重新加载首页/代理页并让基准等待 `/proxies` 就绪，按本批
+  收敛要求未重跑全量，首页内存以浏览器外的 baseline 加载完成态数据为准。
+
 ## 安装
 
 ### Linux（GitHub Releases）
@@ -305,6 +341,7 @@ LICENSE                      GPL-3.0
 | [docs/service.md](docs/service.md) | 特权服务协议、路径隔离、安全边界、安装提权与清理命令 |
 | [docs/tun.md](docs/tun.md) | TUN 配置事务、默认模板、服务模式内核生命周期、UI 与真机验收 |
 | [docs/performance.md](docs/performance.md) | 3000 节点大订阅的性能测量与优化结果 |
+| [docs/benchmark.md](docs/benchmark.md) | 与上游 clash-verge-rev v2.6.0 的 macOS 同机实测：体积、三态内存、CPU、首帧、交互、滚动，原始数据与原因分析 |
 | [docs/upstream-deps.md](docs/upstream-deps.md) | 上游 crate rev 在 NSH 生成工程中的沿用方式与 CI 缓存注意点 |
 | [docs/screenshots.md](docs/screenshots.md) | web target 无头截图方法（`mise run screenshot`） |
 | [docs/linux-screenshots.md](docs/linux-screenshots.md) | 无桌面 Linux 上用 GTK 原生宿主截图的方法（chroot / Xvfb） |

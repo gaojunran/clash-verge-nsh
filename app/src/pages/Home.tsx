@@ -15,6 +15,7 @@ import { HomeCardsDialog } from "../components/HomeCardsDialog";
 import { IconButton } from "../components/IconButton";
 import { PageHeader } from "../components/PageHeader";
 import { type HomeCardKey, parseHomeCards } from "../home-cards";
+import { coreStartVersion } from "../core-start";
 import { profileSummaryVersion } from "../profile-summary";
 import { type ProxyGroup, type ProxyView } from "../proxy-view";
 import { enterLightweightMode } from "../window";
@@ -74,11 +75,46 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
   };
 
   // The core is another process: it starts, restarts and stops under the app, and this
-  // page is the one that says what it is doing, so the read follows it.
-  const tick = setInterval(() => void load(), 2000);
-  cleanup(() => clearInterval(tick));
+  // page is the one that says what it is doing, so the read follows it. The whole
+  // proxy view is a much larger read than the status fields, so it follows on
+  // upstream's 15-second cadence while the small fields keep their faster tick.
+  const settingsTick = setInterval(() => {
+    void (async () => {
+      try {
+        const [reported, settings] = await Promise.all([
+          Native.mihomoVersion(),
+          Native.mihomoConfigs(),
+        ]);
+        version.set(reported);
+        configs.set(settings);
+      } catch (error) {
+        failure.set(errorMessage(error));
+      }
+      status.set(Native.coreStatus());
+    })();
+  }, 5000);
+  const viewTick = setInterval(() => {
+    void (async () => {
+      try {
+        const raw = await Native.proxyView();
+        if (raw !== lastRaw) {
+          lastRaw = raw;
+          view.set(JSON.parse(raw) as ProxyView);
+        }
+        failure.set("");
+      } catch (error) {
+        failure.set(errorMessage(error));
+      }
+      status.set(Native.coreStatus());
+    })();
+  }, 15000);
+  cleanup(() => {
+    clearInterval(settingsTick);
+    clearInterval(viewTick);
+  });
   effect(() => {
     profileSummaryVersion();
+    coreStartVersion();
     void load();
   });
 

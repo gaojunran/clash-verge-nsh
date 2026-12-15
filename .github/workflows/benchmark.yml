@@ -1,0 +1,130 @@
+name: Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Which clash-verge-nsh build to measure: baseline (v0.2.0 release) or current (this commit)"
+        type: choice
+        default: current
+        options:
+          - current
+          - baseline
+      smoke:
+        description: "One short sample for validating the harness"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+
+jobs:
+  measure:
+    name: Measure on macOS arm64
+    runs-on: macos-latest
+    timeout-minutes: 180
+    env:
+      NSH_BUNDLED_CORE: "1"
+      MISE_AUTO_INSTALL: "false"
+      MISE_EXEC_AUTO_INSTALL: "false"
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Cache Cargo and mihomo downloads
+        if: inputs.target == 'current'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            ext/clash-verge-native/target
+            ${{ runner.temp }}/clash-verge-nsh-mihomo
+          key: ${{ runner.os }}-${{ runner.arch }}-release-${{ hashFiles('ext/clash-verge-native/Cargo.lock', 'nsh.json', 'ext/clash-verge-native/build.rs') }}
+
+      - name: Set up mise
+        if: inputs.target == 'current'
+        uses: jdx/mise-action@v2
+        with:
+          install: false
+          cache: true
+
+      - name: Install the project toolchain
+        if: inputs.target == 'current'
+        run: |
+          mise install rust@1.100.1 node@26.15.0 "github:longbridge/nsh@0.9.0"
+          mise exec -- rustc --version
+          mise exec -- nsh --version
+
+      - name: Ensure the arm64 Rust target
+        if: inputs.target == 'current'
+        run: mise exec -- rustup target add aarch64-apple-darwin
+
+      - name: Build the bundled privileged service binary
+        if: inputs.target == 'current'
+        env:
+          NSH_BUNDLED_CORE: "0"
+        run: |
+          set -euo pipefail
+          mise exec -- cargo build --manifest-path ext/clash-verge-native/Cargo.toml \
+            --target aarch64-apple-darwin --release --features server \
+            --bin clash-verge-nsh-service
+          test -x ext/clash-verge-native/target/aarch64-apple-darwin/release/clash-verge-nsh-service
+
+      - name: Package the current macOS app
+        if: inputs.target == 'current'
+        env:
+          NSH_MIHOMO_CACHE: ${{ runner.temp }}/clash-verge-nsh-mihomo
+        run: |
+          set -euo pipefail
+          version=$(mise exec -- node -p "require('./nsh.json').version")
+          out="$RUNNER_TEMP/package-macos"
+          rm -rf "$out" dist
+          mkdir -p "$out" dist
+          mise exec -- nsh package --target macos --arch arm64 --out "$out"
+          test -d "$out/Clash Verge.app"
+          test -f "$out/Clash Verge.app/Contents/MacOS/ClashVerge"
+          cp ext/clash-verge-native/target/aarch64-apple-darwin/release/clash-verge-nsh-service \
+            "$out/Clash Verge.app/Contents/MacOS/clash-verge-nsh-service"
+          chmod 0755 "$out/Clash Verge.app/Contents/MacOS/clash-verge-nsh-service"
+          codesign --force --deep --sign - "$out/Clash Verge.app" || true
+          COPYFILE_DISABLE=1 tar -czf "dist/Clash-Verge-$version-darwin-arm64.tar.gz" \
+            -C "$out" "Clash Verge.app"
+          tar -tzf "dist/Clash-Verge-$version-darwin-arm64.tar.gz" | grep -q 'Contents/MacOS/clash-verge-nsh-service'
+          ls -l dist
+
+      - name: Run the macOS benchmark
+        env:
+          TARGET: ${{ inputs.target }}
+          SMOKE: ${{ inputs.smoke }}
+        run: |
+          set -euo pipefail
+          args=(--target "$TARGET" --out /tmp/clash-bench/result.json)
+          if [ "$TARGET" = "current" ]; then
+            tar_path=$(ls dist/Clash-Verge-*-darwin-arm64.tar.gz | head -1)
+            args+=(--ours-tar "$tar_path")
+          fi
+          if [ "$SMOKE" = "true" ]; then
+            args+=(--smoke)
+          fi
+          if [ "$TARGET" = "current" ]; then
+            mise exec -- node scripts/benchmark/macos.mjs "${args[@]}"
+          else
+            node scripts/benchmark/macos.mjs "${args[@]}"
+          fi
+
+      - name: Upload benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-${{ inputs.target }}${{ inputs.smoke && '-smoke' || '' }}
+          path: |
+            /tmp/clash-bench/result.json
+            /tmp/clash-bench/shots/*.png
+          if-no-files-found: ignore

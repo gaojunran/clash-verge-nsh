@@ -98,6 +98,7 @@ function modules(overrides: Record<string, unknown>): OpenOptions["modules"] {
         detail: "",
       }),
       "Native.resumeTunCore": async () => {},
+      "Native.startCoreOnLaunch": async () => {},
       "Native.enableTunMode": async () => {},
       "Native.systemInfo": {
         os: "Ubuntu 24.04 LTS",
@@ -2731,20 +2732,20 @@ test("a failed webdav connection test shows the error and an empty remote list s
   expect(app.accessibility("id:webdav-restore-confirm")?.disabled).toBe(true);
 });
 
-test("startup asks the service to resume a TUN core when the kernel is not running", async () => {
+test("startup renders the profile and starts the core on launch", async () => {
   const calls: string[] = [];
   const app = await open("./App.tsx", {
     ...DESKTOP,
     modules: modules({
-      "Native.resumeTunCore": async () => {
-        calls.push("resume");
+      "Native.startCoreOnLaunch": async () => {
+        calls.push("startup");
       },
     }),
   });
 
   await app.waitFor("id:home-network");
-  await app.waitUntil(() => calls.includes("resume"));
-  expect(calls).toEqual(["resume"]);
+  await app.waitUntil(() => calls.includes("startup"));
+  expect(calls).toEqual(["startup"]);
 });
 
 test("TUN advanced settings load defaults and saved fields, validate, and patch only whitelisted keys", async () => {

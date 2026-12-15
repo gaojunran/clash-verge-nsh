@@ -9,6 +9,7 @@ import { applyLanguage, language, startupLanguage } from "./src/i18n";
 import { receiveDeepLink } from "./src/deep-link";
 import { clearHotkeys, hotkeysVersion, syncHotkeys } from "./src/hotkeys";
 import { Shell } from "./src/Shell";
+import { bumpCoreStart } from "./src/core-start";
 import { notifyEvent, startCoreExitWatcher } from "./src/notify";
 import { themeMode } from "./src/theme";
 import { pollProfileAutoUpdate } from "./src/profile-auto-update";
@@ -52,9 +53,9 @@ function AppRoot() {
   effect(() => {
     Native.startProxyGuard();
     Native.startProfileAutoUpdate();
-    void Native.resumeTunCore().catch((error) =>
-      console.warn(`resuming the TUN core failed: ${error}`),
-    );
+    void Native.startCoreOnLaunch()
+      .then(() => bumpCoreStart())
+      .catch((error) => console.warn(`starting the core on launch failed: ${error}`));
     void Native.replayProxyChain().catch((error) =>
       console.warn(`replaying the persisted proxy chain failed: ${error}`),
     );
