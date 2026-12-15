@@ -55,7 +55,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $user = 'cvtest'
-          $pass = 'CvTest!Passw0rd2026'
+          $pass = 'Xk9!mQp2&Lr7zW4v'
           $bin = 'C:\cvtestbin'
           $out = 'C:\cvtestout'
           New-Item -ItemType Directory -Force -Path $bin, $out | Out-Null
