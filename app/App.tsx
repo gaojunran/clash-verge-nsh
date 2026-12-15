@@ -58,6 +58,7 @@ function AppRoot() {
   // The tray lives above the window: it must exist when the window is hidden by
   // a silent start, so it is set here rather than in the Shell.
   const trayModel = createTrayModel(trayEnvironment(), () => showMainWindow());
+  perfMark("tray-model-built");
   const trayState = signal(trayModel.state());
   cleanup(trayModel.subscribe((state) => trayState.set(state)));
   const experiments = new Set(perfMode.split(/[,+]/).map((entry) => entry.trim()));
@@ -120,6 +121,7 @@ function AppRoot() {
   }
 
   effect(() => {
+    perfMark("tray-effect-start");
     language();
     Tray.set({
       icon: trayIcon,
@@ -127,6 +129,7 @@ function AppRoot() {
       onClick: () => showMainWindow(),
       menu: buildTrayMenu(trayState(), trayModel.actions),
     });
+    perfMark("tray-effect-done");
   });
   cleanup(() => Tray.set(null));
 
@@ -138,8 +141,10 @@ function AppRoot() {
   cleanup(stopLinks);
 
   effect(() => {
+    perfMark("hotkeys-effect-start");
     hotkeysVersion();
     syncHotkeys();
+    perfMark("hotkeys-effect-done");
   });
   cleanup(() => clearHotkeys());
 
