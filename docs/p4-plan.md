@@ -777,6 +777,19 @@ sudo rm -rf /run/clash-verge-nsh-service
 并以负向测试证明，不能因为“本地先跑通”就简化。其次是 TUN auto-route 在共享机器上的全局
 路由影响与清理（#5.1-2）。
 
+> **P9 完成（macOS / Windows 服务扩展）**：服务二进制在 macOS 装为 LaunchDaemon
+> （`/Library/LaunchDaemons/io.github.clash-verge-rev.clash-verge-nsh-service.plist`，
+> `/Library/Application Support/clash-verge-nsh-service` + `/var/run/...` Unix socket，
+> `osascript` 提权），在 Windows 装为 SCM 服务 `clash_verge_nsh_service`
+> （`C:\ProgramData\clash-verge-nsh-service` + 命名管道 + `runas` UAC 提权）；应用侧
+> `serviceStatus`/`installService`/`uninstallService`/`coreStartViaService`/TUN 事务已按平台
+> 分派，发布流水线把服务二进制随 `.app`/Windows zip/Inno 安装包分发，真实端到端验收由
+> `.github/workflows/service-e2e.yml` 在 `macos-latest`/`windows-latest` 上运行，详见
+> `docs/service.md` §8 与 `docs/tun.md` §9。
+
+**状态更新（P9）**：macOS/Windows 服务实现、打包与 CI E2E 已完成；Linux 历史验收保留
+`scripts/service-e2e.sh`/`scripts/tun-e2e.sh`。
+
 **第一批范围（建议立即开工）**：实现 `server` feature 的最小服务二进制与
 `install`/`uninstall` CLI（唯一命名路径与 systemd unit）、协议子集（魔数/版本/installation/
 status/start/stop/stage-runtime/logs）、peer 凭据 + app_data_dir 属主 + runtime 资产/approved

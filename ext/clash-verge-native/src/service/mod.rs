@@ -13,6 +13,8 @@ use nsh_core::prelude::JsObject;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod paths;
+#[cfg(windows)]
+pub mod windows;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod protocol;
 
@@ -65,15 +67,15 @@ pub use web::{
     service_status, uninstall_service,
 };
 
-#[cfg(all(feature = "server", unix))]
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 pub mod auth;
-#[cfg(all(feature = "server", unix))]
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 pub mod core;
-#[cfg(all(feature = "server", unix))]
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 pub mod desired;
-#[cfg(all(feature = "server", unix))]
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 pub mod install;
-#[cfg(all(feature = "server", unix))]
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 pub mod runtime;
-#[cfg(all(feature = "server", unix))]
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 pub mod server;

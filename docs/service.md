@@ -3,6 +3,10 @@
 本文记录 `ext/clash-verge-native` 中 `server` feature、`clash-verge-nsh-service` 守护进程、
 应用侧 service 客户端与设置页「系统服务」行的实现、安全边界、验收脚本和清理命令。
 第 1 批**不启用 TUN**，只覆盖最小特权的内核启停与运行时暂存（`docs/p4-plan.md` 方案 B）。
+**P9 已完成（macOS / Windows）**：同一 `clash-verge-nsh-service` 在 macOS 编译为 launchd
+LaunchDaemon（Unix socket + `osascript` 提权），在 Windows 编译为 SCM 服务（命名管道 +
+`runas`/UAC 提权），应用侧 `serviceStatus`/`installService`/`uninstallService`/内核启停与
+TUN 事务按平台分派，真实验收见 `.github/workflows/service-e2e.yml`（§8）。
 
 ## 1. 唯一命名与路径（绝不触碰上游）
 
@@ -20,6 +24,14 @@
 | 每用户运行时配置 | `/var/lib/clash-verge-nsh-service/users/<uid>/runtime/` | — |
 | 每用户核心 socket | `/run/clash-verge-nsh-service/users/<uid>/verge-mihomo.sock` | — |
 | 全局内核执行锁 | `/run/clash-verge-nsh-service/clash-verge-nsh-service.owner.lock` | — |
+| macOS 持久状态根 | `/Library/Application Support/clash-verge-nsh-service` | `/Library/Application Support/clash-verge-service` |
+| macOS 运行时目录 | `/var/run/clash-verge-nsh-service`（socket `service.sock`） | `/var/run/clash-verge-service` |
+| macOS LaunchDaemon | `/Library/LaunchDaemons/io.github.clash-verge-rev.clash-verge-nsh-service.plist`（Label 同名） | `...clash-verge-service.plist` |
+| macOS 每用户核心 socket | `/var/run/clash-verge-nsh-service/users/<uid>/verge-mihomo.sock` | — |
+| Windows 持久状态根 | `C:\ProgramData\clash-verge-nsh-service` | `clash-verge-service` 同名路径 |
+| Windows SCM 服务名 | `clash_verge_nsh_service` | `clash-verge-service` |
+| Windows IPC 传输 | 命名管道 `\\.\pipe\clash-verge-nsh-service` | 上游同名命名管道 |
+| Windows 每用户核心 API | 命名管道 `\\.\pipe\clash-verge-nsh-service-mihomo-<owner_key>` | — |
 
 `clash_verge_service_ipc` crate 的 `execution::CoreExecutionGuard` 使用共享的
 `/tmp/clash-verge-service.core-execution.lock`，这是与上游/Sidecar 的互斥协议本身（只含 flock，
@@ -33,11 +45,14 @@
 | `ext/clash-verge-native/Cargo.toml` | `server` feature（启用 `kode-bridge/server`、`tokio/{fs,signal,rt-multi-thread}`）与 `[[bin]] clash-verge-nsh-service` |
 | `src/service/paths.rs` | 唯一路径常量、`ServicePaths`（可注入测试根） |
 | `src/service/protocol.rs` | `Response<T>` 信封、magic/header 常量、协议 `2.6`（最低客户端 rev 5）与 session token 格式 |
-| `src/service/auth.rs` | peer 凭据（`SO_PEERCRED` uid/gid）、`app_data_dir` 规范路径+属主、token SHA-256 常量时间比较 |
-| `src/service/runtime.rs` | 运行时 bundle 校验、符号链接/穿越拒绝、approved core 所有权链+SHA-256、原子落盘 |
-| `src/service/core.rs` | 执行守卫、独立 session/进程组、私有 umask、就绪探测、日志环+日志文件、SIGTERM→SIGKILL |
-| `src/service/server.rs` | `kode-bridge` Unix HTTP 路由、session/generation 状态、启动/停止/暂存/日志/安装检查 |
-| `src/service/install.rs` | `install` / `uninstall` CLI（仅 root）：二进制与内核原子发布、manifest、unit 文件、systemctl |
+| `src/service/auth.rs` | Unix peer 凭据（`SO_PEERCRED` uid/gid）+ `app_data_dir` 规范路径/属主；Windows 分派到 `windows.rs` 的 SID + 受保护 token 文件校验 |
+| `src/service/windows.rs` | Windows 当前用户 SID、`app_data_dir` 属主/token 文件 DACL 审计、命名管道/核心管道 SDDL、UAC 与控制管 SDDL |
+| `src/service/runtime.rs` | 运行时 bundle 校验、符号链接/穿越拒绝、approved core 所有权链+SHA-256、原子落盘（Windows 逻辑核心名 `verge-mihomo` 对应文件 `verge-mihomo.exe`） |
+| `src/service/core.rs` | 执行守卫、Unix 独立 session/进程组 + SIGTERM→SIGKILL；Windows `LISTEN_NAMEDPIPE_SDDL` 核心管道与 `TerminateProcess`；就绪探测、日志环+日志文件 |
+| `src/service/server.rs` | `kode-bridge` Unix socket / Windows 命名管道 HTTP 路由（控制管 SDDL）、session/generation 状态、启动/停止/暂存/日志/安装检查 |
+| `src/service/install.rs` | `install` / `uninstall` CLI（root/管理员）：公共参数/摘要校验/原子发布/manifest/就绪轮询；Linux systemd unit |
+| `src/service/install/macos.rs` | macOS LaunchDaemon plist 渲染（纯函数）、`launchctl bootstrap/bootout`、`/Library/LaunchDaemons` 与 `/var/run` 管理 |
+| `src/service/install/windows.rs` | Windows `CreateServiceW`/`ChangeServiceConfigW`（`SERVICE_AUTO_START`）/`StartServiceW`/`DeleteService`、ProgramData 布局与注册标记 |
 | `src/service/native.rs` | 应用侧客户端（kode-bridge client，走我们的 socket 与 wire 类型）、`serviceStatus`/`installService`/`uninstallService`/`coreStartViaService`/`coreStopViaService` |
 | `src/service/web.rs` | wasm32 同签名替身：`serviceStatus` 返回未安装，其余明确拒绝 |
 | `src/bin/nsh_service.rs` | `clash-verge-nsh-service <install\|uninstall\|run>` 入口 |
@@ -124,16 +139,18 @@ revision ≥ 5）；`/magic` 与 `/version` 要求 `X-IPC-Magic` 等于上游 `I
    desired-state 文件被隔离并按未运行处理。`/clash/stop` 会把 `core_should_be_running` 置 false，
    `/clash/start` 与 `/clash/stage-runtime` 更新 TUN 开关与运行配置路径；详见 `docs/tun.md` §8.1。
    TUN 高级字段已在 P8 开放（七个白名单键，见 `docs/tun.md` §8.2）。
-8. **安装提权**（D3）：应用侧 `installService()`/`uninstallService()` 先尝试 `pkexec`，
-   pkexec 无法完成（不存在、无 polkit agent、对话框被取消、无 tty 时 EOF）时回退 `sudo -n`，
-   失败时给出可在终端执行的 `sudo ...` 命令；UI 不收集密码。`install` 只接受 `--core <path> --sha256 <hex> [--gid <gid>]`，
-   源内核先校验普通文件+名称+摘要，再经 `.next-<pid>` 临时文件 fsync/校验/0550/rename 发布；
-   manifest 0600、unit 0644、unit 内容 `User=root`、`Group=<解析出的组>`（`--gid` 或
-   `SUDO_UID`/`PKEXEC_UID` 对应用户组，无法确定时失败而非静默用 root 组）、`RuntimeDirectory=clash-verge-nsh-service`、
-   `Restart=always`、`RestartSec=5`。安装后轮询 `/magic` 直到服务就绪。
-9. **卸载**：`uninstall` 仅 root；`systemctl stop/disable`（best effort）→删除 unit 文件→
-   `daemon-reload`→删除 `/var/lib/clash-verge-nsh-service` 与 `/run/clash-verge-nsh-service`。
-   任何时候都不触碰上游三个路径。
+8. **安装提权**（D3 / P9）：Linux 应用侧先尝试 `pkexec`，失败回退 `sudo -n`；macOS 用
+   `osascript -e 'do shell script ... with administrator privileges'` 弹系统授权框；Windows 用
+   `ShellExecuteExW` 的 `runas` 动词弹 UAC（子进程执行服务二进制 `--install`/`uninstall`）；UI 均不收集密码。
+   `install` 只接受 `--core <path> --sha256 <hex> [--gid <gid>]`，源内核先校验普通文件+平台文件名+摘要，
+   再经 `.next-<pid>` 临时文件 fsync/校验/rename 发布；manifest 0600、unit 0644（macOS plist 0644）；
+   Linux unit 含 `User=root`、`Group=<解析出的组>`、`RuntimeDirectory`、`Restart=always`；
+   macOS plist 含唯一 Label `io.github.clash-verge-rev.clash-verge-nsh-service`、`ProgramArguments=[<二进制>, run]`、
+   `RunAtLoad=true`、`KeepAlive=true`；Windows 服务名 `clash_verge_nsh_service`、`SERVICE_AUTO_START`、
+   二进制放在 `ProgramData\clash-verge-nsh-service\bin\`。安装后轮询 `/magic` 直到服务就绪。
+9. **卸载**：`uninstall` 仅 root/管理员；Linux `systemctl stop/disable`→删除 unit→`daemon-reload`；
+   macOS `launchctl bootout system/<label>` + `disable`→删除 plist；Windows 停止并 `DeleteService`；
+   随后删除对应状态根与运行时目录。任何时候都不触碰上游 `clash-verge-service` 的任何路径/服务/管道。
 
 ## 5. 应用侧模块函数与设置页
 
@@ -255,3 +272,71 @@ ls -ld /etc/systemd/system/clash-verge-nsh-service.service /var/lib/clash-verge-
 第 2+3 批已接入 TUN 配置事务、服务模式内核生命周期（启动/停止/热载/日志/状态）、设置页 TUN 开关
 与安装引导，见 `docs/tun.md`；服务模式热载通过 `/clash/stage-runtime` + `PUT /configs?force=true`
 在应用侧接线完成。
+
+## 8. P9：macOS LaunchDaemon 与 Windows SCM（已完成）
+
+### 8.1 平台传输与认证
+
+- **macOS**：复用 Unix socket（`/var/run/clash-verge-nsh-service/service.sock`，模式 `0666`）与
+  `SO_PEERCRED`/uid 认证；`clash-verge-nsh-service` 由 LaunchDaemon 以 root 启动
+  （`/Library/LaunchDaemons/io.github.clash-verge-rev.clash-verge-nsh-service.plist`，Label 唯一）。
+  `install` 把服务二进制与已批准内核复制到 `/Library/Application Support/clash-verge-nsh-service/{bin,cores}`，
+  写 plist 并 `launchctl enable system/<label>` + `launchctl bootstrap system <plist>`；卸载对称
+  （`bootout` + 删除 plist、状态与运行时目录）。不触碰上游 `clash-verge-service` bundle/plist。
+- **Windows**：传输改为命名管道 `\\.\pipe\clash-verge-nsh-service`（服务端 SDDL 允许已认证用户连接，
+  每个操作仍需 SID + owner token 认证；管道与上游命名管道隔离）；核心 API 也为每用户命名管道
+  `\\.\pipe\clash-verge-nsh-service-mihomo-<owner_key>`，启动核心时通过 `LISTEN_NAMEDPIPE_SDDL`
+  与 `SetSecurityInfo` 限制为 owner SID/SYSTEM/Administrators。
+- **Windows 认证**（`service/windows.rs`）：`OwnerIdentity::Windows { sid }` 必须等于当前进程 token
+  的 `TokenUser` SID；`app_data_dir` canonical 后其目录属主必须是该 SID；应用在 app data 根创建
+  32 字节随机 token 文件 `.clash-verge-service-owner-token`（`O:{sid}D:P(...)` 受保护 DACL：当前 SID、
+  SYSTEM、Administrators 全权），服务校验文件无重解析点、大小、属主、受保护 DACL 的 ACE 集合及
+  常量时间 token 比较；Elevated 管理员创建的目录由应用侧 `ensure_app_root_owned` 接管属主。
+- **跨平台路径/核心名**：macOS 状态根 `/Library/Application Support/clash-verge-nsh-service`、运行时
+  `/var/run/clash-verge-nsh-service`；Windows 状态根 `C:\ProgramData\clash-verge-nsh-service`；逻辑核心名
+  仍为 `verge-mihomo`/`verge-mihomo-alpha`，Windows 文件名为 `verge-mihomo.exe`/`verge-mihomo-alpha.exe`
+  （`service/runtime.rs::core_file_name`，manifest/`/installation` 用逻辑名）；应用侧 `Paths::core_binary`
+  与 `Paths::core_ipc` 同步使用 `.exe` 与命名管道。
+- **服务二进制分发**：NSH 0.9 的 `nsh.json` 没有 `externalBin`/`resources` 字段，无法在 `nsh package`
+  里声明额外二进制，因此发布流水线在打包前独立构建 `--features server --bin clash-verge-nsh-service`，
+  再放进平台产物：macOS 复制到 `Clash Verge.app/Contents/MacOS/clash-verge-nsh-service`（并在之后
+  ad-hoc `codesign --deep`），Windows 复制到 `Clash Verge\clash-verge-nsh-service.exe` 并同步写入
+  portable zip 与重编译 Inno Setup 安装器；应用 `local_service_binary()` 优先查找当前可执行文件同目录，
+  其次 `Contents/Resources`（macOS）与开发 target 目录，仍可用 `CLASH_VERGE_NSH_SERVICE_BIN` 覆盖。
+  不把服务二进制嵌入 Rust 扩展（会增大每个应用二进制且每次更新需重编译嵌入），同目录 sidecar
+  是 NSH 打包产物下最小可行方案。
+
+### 8.2 CI 真实验收 `.github/workflows/service-e2e.yml`
+
+`workflow_dispatch` 触发，`macos-latest` 与 `windows-latest` 两个有管理员权限的 runner：
+
+- 构建服务二进制与库测试，下载真实 mihomo v1.19.35（与内嵌版本一致）；
+- macOS（`scripts/service-e2e-macos.sh`）：`sudo` 安装 LaunchDaemon → 断言 plist/二进制/内核/`install.json`/
+  socket 与 `launchctl print` `state = running` → 通过 Unix socket `/version` → ignored 测试
+  `service::native::platform_live_tests::app_service_round_trip_cross_platform`（`serviceStatus`、
+  `/clash/start` 启动真实内核、服务 socket 上内核 `/version`、`/status`/日志、`/clash/stop`）→
+  以带 TUN 的 runtime 再次启动尝试，打印 `ifconfig` 的 utun/接口证据与 `TUN_RESULT`（失败记录原因，不阻断
+  安装/内核主链路结果）→ `uninstall` → 断言 launchd job/plist/状态目录/运行时目录/服务与内核进程均无残留
+  → 比对上游路径指纹不变；
+- Windows（`scripts/service-e2e-windows.ps1`）：安装 SCM 服务 → 断言 `Get-Service` Running、`sc qc`
+  `AUTO_START`、`ProgramData` 下二进制/内核/manifest → 同一 ignored 测试经命名管道检查 `serviceStatus`、
+  服务启动真实内核与内核 `/version`、状态/日志/停止 → `uninstall` → 断言服务、ProgramData 状态目录、
+  服务进程与内核进程全部清除 → 比对上游服务状态不变；
+- 本机（Linux）只能做平台无关单测（plist 内容、路径、参数、SDDL/核心名纯函数）与 `cargo check` +
+  `cargo xwin check` 交叉编译检查；macOS/Windows 运行时行为以上述 GitHub Actions 真实日志为准。
+
+### 8.3 清理命令（macOS / Windows）
+
+```bash
+# macOS
+sudo launchctl bootout system/io.github.clash-verge-rev.clash-verge-nsh-service 2>/dev/null || true
+sudo rm -f /Library/LaunchDaemons/io.github.clash-verge-rev.clash-verge-nsh-service.plist
+sudo rm -rf "/Library/Application Support/clash-verge-nsh-service" /var/run/clash-verge-nsh-service
+```
+
+```powershell
+# Windows（管理员 PowerShell）
+sc.exe stop clash_verge_nsh_service
+sc.exe delete clash_verge_nsh_service
+Remove-Item -Recurse -Force "$env:ProgramData\clash-verge-nsh-service"
+```

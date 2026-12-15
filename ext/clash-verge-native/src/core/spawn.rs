@@ -31,6 +31,13 @@ pub async fn spawn(binary: &Path, paths: &Paths, config: &Path) -> Result<(Child
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(windows)]
+    if let Ok(sid) = crate::service::windows::current_sid() {
+        command.env(
+            "LISTEN_NAMEDPIPE_SDDL",
+            crate::service::windows::owner_pipe_sddl(&sid),
+        );
+    }
 
     // The core's own files — `cache.db` above all — are the user's alone, so it starts
     // with a mask that keeps everything it creates private (`state.rs:224`).

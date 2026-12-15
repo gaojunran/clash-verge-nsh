@@ -94,15 +94,23 @@ tar -xzf "Clash-Verge-$VERSION-linux-x86_64.tar.gz"
 
 ### macOS / Windows
 
-当前仓库的发布工作流只发布 Linux x86_64 产物；macOS/Windows 安装包由 NSH 打包命令在对应平台的 CI 或
-开发机上生成：
+当前仓库的发布工作流（`.github/workflows/release.yml`）在 tag 上为 Linux、macOS arm64 与 Windows
+x86_64 打包产物；macOS/Windows 的安装包里会把特权服务二进制 `clash-verge-nsh-service` 作为应用的
+同目录 sidecar 一并分发（NSH 0.9 没有 `externalBin`/`resources` 字段，所以由打包步骤独立构建后复制）：
 
-- **macOS**：在 Mac 上运行 `nsh package --target macos`（需要 Xcode Command Line Tools），产出
-  `Clash Verge.app` 与供自更新使用的 `tar.gz`；默认 ad-hoc 签名，可用 `--sign` 指定签名，公证 / staple
-  需在 NSH 之外完成。NSH 0.9.0 不生成 dmg。
-- **Windows**：在 Windows 上运行 `nsh package --target windows`（需要 VS Build Tools、Windows SDK 与
-  LLVM/libclang），或在 Linux 上运行 `mise run windows:package` 交叉构建；产出 `Clash Verge/` 目录、
-  `.zip`、`.iss` 脚本，装有 Inno Setup 6 时生成 `Clash Verge-setup.exe`；`--format msix` 产出 `.msix`。
+- **macOS**：发布为 `Clash-Verge-<version>-darwin-arm64.tar.gz`（内含 `Clash Verge.app`，服务二进制位于
+  `Contents/MacOS/clash-verge-nsh-service`）；默认 ad-hoc 签名，可用 `--sign` 指定签名，公证 / staple
+  需在 NSH 之外完成。在 Mac 上运行 `nsh package --target macos` 可本地打包，NSH 0.9.0 不生成 dmg。
+- **Windows**：发布为 `.zip` 与 `Clash Verge-setup.exe`（服务二进制为 `Clash Verge/clash-verge-nsh-service.exe`）；
+  在 Windows 上运行 `nsh package --target windows`（需要 VS Build Tools、Windows SDK 与 LLVM/libclang），
+  或在 Linux 上运行 `mise run windows:package` 交叉构建；`--format msix` 产出 `.msix`。
+- **特权服务安装**：macOS 点「安装服务」会通过系统授权框（`osascript ... with administrator privileges`）
+  安装 launchd LaunchDaemon（`io.github.clash-verge-rev.clash-verge-nsh-service`，二进制/内核在
+  `/Library/Application Support/clash-verge-nsh-service`，IPC 在 `/var/run/clash-verge-nsh-service/service.sock`）；
+  Windows 通过 UAC（`runas`）安装 SCM 自动启动服务 `clash_verge_nsh_service`（状态在
+  `C:\ProgramData\clash-verge-nsh-service`，IPC 为命名管道 `\\.\pipe\clash-verge-nsh-service`）。
+  UI 不收集密码；卸载对称删除对应服务、状态与运行时目录，不触碰上游 `clash-verge-service` 的任何路径。
+  真实安装/启动内核/卸载验收由 `.github/workflows/service-e2e.yml` 在 GitHub 托管的 macOS/Windows runner 上运行。
 
 ### 首次运行
 
@@ -117,10 +125,12 @@ tar -xzf "Clash-Verge-$VERSION-linux-x86_64.tar.gz"
 3. **开机自启**：设置页打开「开机自启」，在 Linux 写入
    `$XDG_CONFIG_HOME/autostart/io.github.clash-verge-rev.clash-verge-nsh.desktop`（未设时
    `~/.config/autostart/...`）；目前仅 Linux 实现，其他平台会明确报错。
-4. **TUN 模式**：设置页「系统服务」先点「安装服务」（会走 pkexec，失败回退 `sudo -n`，不收集密码），
-   安装成功后再打开「TUN 模式」。开启时使用默认模板（`stack: mips`、`auto-route: true`、
-   `auto-detect-interface: true`、`dns-hijack: [any:53]`）并强制 DNS fake-ip；以 root 服务模式运行内核。
-   关闭 TUN 会移除 `config.yaml` 的 `tun` 段并回退到 sidecar 内核。
+4. **TUN 模式**：设置页「系统服务」先点「安装服务」（Linux 走 `pkexec` → `sudo -n` 回退，macOS 走系统授权框，
+   Windows 走 UAC 弹窗，均不收集密码），安装成功后再打开「TUN 模式」。开启时使用默认模板
+   （`stack: mips`、`auto-route: true`、`auto-detect-interface: true`、`dns-hijack: [any:53]`）并强制 DNS
+   fake-ip；由特权服务以 root/管理员启动内核（Linux systemd、macOS launchd + utun、Windows SCM +
+   命名管道）。关闭 TUN 会移除 `config.yaml` 的 `tun` 段并回退到 sidecar 内核。Windows 上 TUN 设备
+   由 mihomo/sing-tun 创建，需 wintun 驱动可用（与上游 Windows 发行包相同前提）。
 5. **托盘与热键**：关闭窗口只隐藏到托盘（`nsh.json` 的 `application.quitMode: explicit`，退出请用
    托盘「退出」）；设置页可配置静默启动与 8 个全局热键。
 
