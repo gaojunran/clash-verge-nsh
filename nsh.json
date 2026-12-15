@@ -1,7 +1,7 @@
 {
   "name": "Clash Verge",
   "id": "io.github.clash-verge-rev.clash-verge-nsh",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "build": 1,
   "nsh": ">=0.9, <0.10",
   "entry": "app/App.tsx",
