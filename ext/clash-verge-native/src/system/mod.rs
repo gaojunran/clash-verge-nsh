@@ -37,7 +37,10 @@ mod proxy;
 #[cfg(not(target_arch = "wasm32"))]
 pub use info::system_info;
 #[cfg(not(target_arch = "wasm32"))]
-pub use proxy::{enable_system_proxy, start_proxy_guard, sync_system_proxy, wake_proxy_guard};
+pub use proxy::{
+    enable_system_proxy, set_system_proxy_bypass, set_system_proxy_mode, start_proxy_guard,
+    sync_system_proxy, system_proxy_default_bypass, wake_proxy_guard,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn enable_auto_launch(enabled: bool) -> Result<(), String> {
@@ -62,6 +65,7 @@ pub async fn enable_tun_mode(enabled: bool) -> Result<(), String> {
 mod web;
 #[cfg(target_arch = "wasm32")]
 pub use web::{
-    enable_auto_launch, enable_system_proxy, enable_tun_mode, start_proxy_guard, system_info,
+    enable_auto_launch, enable_system_proxy, enable_tun_mode, set_system_proxy_bypass,
+    set_system_proxy_mode, start_proxy_guard, system_info, system_proxy_default_bypass,
     wake_proxy_guard,
 };

@@ -7,7 +7,15 @@ import { expect, open, test } from "nsh/test";
 import type { OpenOptions } from "nsh/test";
 import type { MenuItem } from "nsh/desktop";
 import { decodeSubscriptionLink } from "./src/deep-link";
-import { buildTrayMenu, createTrayModel, type TrayEnvironment } from "./src/tray";
+import {
+  buildTrayMenu,
+  createTrayModel,
+  formatTrayTooltip,
+  startTrayTooltip,
+  type TrayEnvironment,
+} from "./src/tray";
+import { invalidBypassEntries, normalizeBypass } from "./src/bypass";
+import { startCoreExitWatcher } from "./src/notify";
 import { formatProviderTime } from "./src/provider";
 
 /** One group with two nodes, the shape `ProxyViewV1` serializes to. */
@@ -3419,4 +3427,287 @@ test("a persisted proxy chain reopens connected after a restart", async () => {
   await app.waitFor("id:chain-item-node-a");
   await app.waitFor("id:chain-item-node-b");
   await app.waitFor("text:Disconnect");
+});
+
+test("bypass helpers split comma and newline entries and reject invalid hosts", () => {
+  expect(normalizeBypass(" corp.local, example.org\n*.internal ;  ")).toBe(
+    "corp.local,example.org,*.internal",
+  );
+  expect(normalizeBypass("a.local\nb.local", ";")).toBe("a.local;b.local");
+  expect(
+    invalidBypassEntries(
+      [
+        "corp.local",
+        "*.example.com",
+        "127.0.0.1",
+        "10.0.0.0/8",
+        "::1",
+        "2001:db8::/32",
+        "<local>",
+        "localhost",
+        "http://bad.local",
+        "bad host",
+        "999.1.1.1",
+        "10.0.0.0/99",
+        "*.example.",
+        "corp.local/24",
+      ].join("\n"),
+    ),
+  ).toEqual([
+    "http://bad.local",
+    "bad host",
+    "999.1.1.1",
+    "10.0.0.0/99",
+    "*.example.",
+    "corp.local/24",
+  ]);
+});
+
+test("the settings page switches proxy mode and edits the bypass list", async () => {
+  const modes: string[] = [];
+  const bypasses: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({
+        start_page: "/",
+        enable_system_proxy: true,
+        proxy_auto_config: false,
+        use_default_bypass: true,
+        system_proxy_bypass: "",
+      }),
+      "Native.setSystemProxyMode": async (mode: string) => {
+        modes.push(mode);
+      },
+      "Native.setSystemProxyBypass": async (useDefault: boolean, bypass: string) => {
+        bypasses.push(`${useDefault}:${bypass}`);
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:setting-system-proxy");
+  await app.press("id:setting-proxy-mode");
+  await app.press("text:PAC");
+  await app.waitUntil(() => modes.length === 1);
+  expect(modes).toEqual(["pac"]);
+
+  await app.press("id:setting-bypass-open");
+  await app.waitFor("id:bypass-dialog");
+  expect(app.texts()).toContain(
+    "Default list: localhost,127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,::1",
+  );
+  await app.type("id:bypass-input", "corp.local, example.org");
+  await app.press("id:bypass-use-default");
+  await app.press("id:bypass-save");
+  await app.waitUntil(() => bypasses.length === 1);
+  expect(bypasses).toEqual(["false:corp.local,example.org"]);
+  await app.waitUntil(() => !app.shows("id:bypass-dialog"));
+
+  await app.press("id:setting-bypass-open");
+  await app.waitFor("id:bypass-dialog");
+  expect(app.value("id:bypass-input")).toBe("corp.local,example.org");
+  expect(app.accessibility("id:bypass-use-default")?.checked).toBe("false");
+  await app.press("id:bypass-restore-default");
+  expect(app.value("id:bypass-input")).toBe("");
+  expect(app.accessibility("id:bypass-use-default")?.checked).toBe("true");
+  await app.press("id:bypass-save");
+  await app.waitUntil(() => bypasses.length === 2);
+  expect(bypasses[1]).toBe("true:");
+});
+
+test("the bypass dialog rejects invalid entries and keeps the old list on failure", async () => {
+  const bypasses: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({
+        start_page: "/",
+        enable_system_proxy: true,
+        use_default_bypass: true,
+        system_proxy_bypass: "",
+      }),
+      "Native.setSystemProxyBypass": async (useDefault: boolean, bypass: string) => {
+        bypasses.push(`${useDefault}:${bypass}`);
+        throw new Error("the system proxy did not change: read back bypass=localhost");
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:setting-bypass-open");
+  await app.press("id:setting-bypass-open");
+  await app.waitFor("id:bypass-dialog");
+  await app.type("id:bypass-input", "bad host");
+  await app.press("id:bypass-save");
+  await app.waitFor("id:bypass-error");
+  expect(app.texts()).toContain("Invalid bypass entry: bad host");
+  expect(bypasses).toEqual([]);
+
+  await app.clear("id:bypass-input");
+  await app.type("id:bypass-input", "corp.local");
+  await app.press("id:bypass-save");
+  await app.waitUntil(() => bypasses.length === 1);
+  await app.waitFor("text:the system proxy did not change: read back bypass=localhost");
+  expect(bypasses).toEqual(["true:corp.local"]);
+  expect(app.shows("id:bypass-dialog")).toBe(true);
+});
+
+test("a failed proxy mode change shows the error in the system card", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({
+        start_page: "/",
+        enable_system_proxy: true,
+        proxy_auto_config: false,
+      }),
+      "Native.setSystemProxyMode": async () => {
+        throw new Error("the PAC proxy did not change: read back pac=false");
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:setting-proxy-mode");
+  await app.press("id:setting-proxy-mode");
+  await app.press("text:PAC");
+  await app.waitFor("id:setting-system-error");
+  expect(app.texts()).toContain("the PAC proxy did not change: read back pac=false");
+});
+
+test("the tray tooltip formats live rates and publishes only changes each second", () => {
+  const rate = { up: 0, down: 0 };
+  const published: string[] = [];
+  const scheduled: { tick?: () => void; interval?: number } = {};
+  const stop = startTrayTooltip(
+    () => ({ up: rate.up, down: rate.down }),
+    (tooltip) => published.push(tooltip),
+    (next, ms) => {
+      scheduled.tick = next;
+      scheduled.interval = ms;
+      return () => {};
+    },
+  );
+  expect(scheduled.interval).toBe(1000);
+  expect(published).toEqual([formatTrayTooltip(0, 0)]);
+  expect(published[0]).toBe("Clash Verge\n↑ 0 B/s · ↓ 0 B/s");
+
+  scheduled.tick?.();
+  expect(published).toHaveLength(1);
+  rate.up = 1024;
+  rate.down = 2 * 1024 * 1024;
+  scheduled.tick?.();
+  expect(published[published.length - 1]).toBe("Clash Verge\n↑ 1.0 KB/s · ↓ 2.0 MB/s");
+  stop();
+});
+
+test("the core exit watcher notifies once on an abnormal exit and ignores explicit stops", () => {
+  let status = { mode: "sidecar", lastError: "" };
+  const reported: string[] = [];
+  const scheduled: { tick?: () => void; interval?: number } = {};
+  const stop = startCoreExitWatcher(
+    () => ({ ...status }),
+    (error) => reported.push(error),
+    (next, ms) => {
+      scheduled.tick = next;
+      scheduled.interval = ms;
+      return () => {};
+    },
+  );
+  expect(scheduled.interval).toBe(1000);
+  expect(reported).toEqual([]);
+
+  status = { mode: "notRunning", lastError: "the core exited (signal: 9)" };
+  scheduled.tick?.();
+  scheduled.tick?.();
+  expect(reported).toEqual(["the core exited (signal: 9)"]);
+
+  status = { mode: "sidecar", lastError: "" };
+  scheduled.tick?.();
+  status = { mode: "notRunning", lastError: "" };
+  scheduled.tick?.();
+  expect(reported).toEqual(["the core exited (signal: 9)"]);
+  stop();
+
+  const initial: string[] = [];
+  const initialSchedule: { tick?: () => void } = {};
+  startCoreExitWatcher(
+    () => ({ mode: "notRunning", lastError: "failed to start" }),
+    (error) => initial.push(error),
+    (next) => {
+      initialSchedule.tick = next;
+      return () => {};
+    },
+  );
+  initialSchedule.tick?.();
+  expect(initial).toEqual([]);
+});
+
+test("subscription updates and service installation show system notifications", async () => {
+  const notices: { id?: string; title?: string; body?: string }[] = [];
+  let serviceState = { state: "notInstalled", version: "", protocol: "", detail: "" };
+  const summary = {
+    current: "demo",
+    items: [
+      { uid: "Merge", name: "", type: "merge", updated: null },
+      { uid: "Script", name: "", type: "script", updated: null },
+      { uid: "demo", name: "Demo Subscription", type: "remote", updated: 1797244232 },
+      { uid: "other", name: "Other Subscription", type: "remote", updated: 1797244000 },
+    ],
+    chain: { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" },
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: {
+      ...modules({
+        "Native.profileSummary": summary,
+        "Native.generateConfig": async () => ({
+          path: "/home/demo/clash-verge.yaml",
+          keys: ["proxies"],
+          logs: {},
+        }),
+        "Native.updateProfile": async (uid: string) => {
+          if (uid === "other") throw new Error("status 500");
+          return summary;
+        },
+        "Native.serviceStatus": async () => serviceState,
+        "Native.installService": async () => {
+          serviceState = { state: "installed", version: "0.1.0", protocol: "2.6", detail: "" };
+        },
+      }),
+      nsh: {
+        "Notifications.show": (options: { id?: string; title?: string; body?: string }) => {
+          notices.push(options);
+          return true;
+        },
+      },
+    },
+  });
+
+  await app.press("id:route-profiles");
+  await app.waitFor("id:profile-demo");
+  await app.press("id:profile-refresh-demo");
+  await app.waitUntil(() =>
+    notices.some((notice) => notice.body === "Updated subscription: Demo Subscription"),
+  );
+  await app.press("id:profile-refresh-other");
+  await app.waitUntil(() =>
+    notices.some(
+      (notice) =>
+        notice.body === "Subscription Other Subscription failed to update: status 500",
+    ),
+  );
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:setting-service-install");
+  await app.press("id:setting-service-install");
+  await app.waitUntil(() =>
+    notices.some((notice) => notice.body === "The privileged service was installed"),
+  );
+  expect(notices.map((notice) => notice.body)).toEqual([
+    "Updated subscription: Demo Subscription",
+    "Subscription Other Subscription failed to update: status 500",
+    "The privileged service was installed",
+  ]);
 });

@@ -4,6 +4,7 @@
 // be tested without a desktop tray.
 import type { MenuItem } from "nsh/desktop";
 import { t } from "nsh/i18n";
+import { byteRate } from "./proxy-view";
 
 export type TrayMode = "rule" | "global" | "direct";
 
@@ -45,6 +46,37 @@ export interface TrayModel {
   subscribe: (listener: (state: TrayState) => void) => () => void;
   refresh: () => Promise<TrayState>;
   actions: TrayActions;
+}
+
+export interface TrafficRate {
+  up: number;
+  down: number;
+}
+
+/** The tray tooltip: the app name and the live upload/download rates. */
+export function formatTrayTooltip(up: number, down: number): string {
+  return `Clash Verge\n↑ ${byteRate(up)} · ↓ ${byteRate(down)}`;
+}
+
+/** Publishes the tooltip on a 1-second cadence, only when its text changed. */
+export function startTrayTooltip(
+  read: () => TrafficRate,
+  publish: (tooltip: string) => void,
+  schedule: (tick: () => void, ms: number) => () => void = (tick, ms) => {
+    const id = setInterval(tick, ms);
+    return () => clearInterval(id);
+  },
+): () => void {
+  let last = "";
+  const tick = () => {
+    const { up, down } = read();
+    const next = formatTrayTooltip(up, down);
+    if (next === last) return;
+    last = next;
+    publish(next);
+  };
+  tick();
+  return schedule(tick, 1000);
 }
 
 function parseObject(raw: unknown): Record<string, unknown> {

@@ -32,6 +32,14 @@ P5 把 P1 的托盘雏形补成与上游 `src-tauri/src/tray.rs` 对齐的完整
   - 动作：模式调 `Native.mihomoPatchConfig`，系统代理调 `Native.enableSystemProxy`，TUN 调
     `Native.patchVerge({ enable_tun_mode })`，重启调 `Native.coreRestart()`，复制用
     `Clipboard.writeText`，失败或复制结果通过通知反馈。
+  - **P9 实时速率 tooltip**：`formatTrayTooltip(up, down)` 输出两行 `Clash Verge` 与
+    `↑ <upload>/s · ↓ <download>/s`（复用 `byteRate` 格式）；`startTrayTooltip` 每 1 秒读取一次
+    `Native.traffic()`，只有文本变化才调用 `publish`，避免每秒无谓重建 `Tray.set`。
+- `app/src/notify.ts`：`notifyEvent(id, body)` 统一走 `Notifications.show({ id, title, body })`；
+  `startCoreExitWatcher` 每秒读取同步的 `Native.coreStatus()`，只在 `running → notRunning` 且
+  `last_error` 非空时上报（显式 stop 会清空 `last_error`，启动失败从 notRunning 开始也不误报）。
+  接入点：托盘动作结果（原有）、`ProfilesPage` 的单个/全部订阅更新成功与失败、设置页与首页
+  `NetworkCard` 的服务安装成功、`App.tsx` 的核心异常退出监听。
 - `app/src/Shell.tsx`：把模型绑定到 `Tray.set`，窗口关闭仍隐藏到托盘；连接真实原生函数
   （`Native`、`Clipboard`、`Notifications`、`Tray`）。
 - `locales/shell.yml`：新增 11 个 `shell.tray.*` 键，15 种语言齐全；删除被替代的
@@ -63,3 +71,15 @@ P5 把 P1 的托盘雏形补成与上游 `src-tauri/src/tray.rs` 对齐的完整
     读回 `18797` / `127.0.0.1:9097`，通知分别为 `Copy Mixed Port: 18797` 与
     `Copy External Controller Address: 127.0.0.1:9097`。
   - 点击 Quit（id 15）后宿主进程自行退出，验证显式退出语义。
+
+## P9：tooltip 与事件通知
+
+- `Tray.set` 每次更新仍重建菜单并发送新的 `tooltip`（Linux 映射 StatusNotifierItem 的 `ToolTip`
+  属性），tooltip 的 1 秒节流在 TSX 侧完成；核心异常退出、订阅更新结果、服务安装成功通过
+  `Notifications.show` 进入系统通知。
+- 验收证据：`.tmp/shots/p9/tray-tooltip.png` 与实际会话总线读回
+  `.tmp/shots/p9/tray-tooltip.txt`：原生 GTK 宿主在隔离 session bus 上发布的
+  `org.kde.StatusNotifierItem.StatusNotifierItem.ToolTip` 为
+  `('', @a(iiay) [], 'Clash Verge\n↑ 0 B/s · ↓ 0 B/s', '')`；本机 headless Xvfb 没有
+  StatusNotifierWatcher 面板，因此截图是实际宿主画面上叠加的真实 D-Bus 读回值，并非面板原生
+  气泡。TSX 单测覆盖 tooltip 文本格式化、1 秒调度、仅变化时发布与核心异常退出的去重/忽略显式 stop。

@@ -25,6 +25,7 @@ import { IconButton } from "../components/IconButton";
 import { ImportDialog } from "../components/ImportDialog";
 import { Loading } from "../components/Loading";
 import { PageHeader } from "../components/PageHeader";
+import { notifyEvent } from "../notify";
 import { profileSummaryVersion } from "../profile-summary";
 
 type Summary = ReturnType<typeof Native.profileSummary>;
@@ -535,15 +536,25 @@ export function ProfilesPage() {
       const result = await Native.updateAllProfiles();
       summary.set(result.summary);
       if (result.failures.length > 0) {
-        actionFailure.set({
-          title: t("shell.profiles.actionFailed"),
-          message: result.failures
-            .map((failure) => `${failure.name || failure.uid}: ${failure.message}`)
-            .join("; "),
-        });
+        const message = result.failures
+          .map((failure) => `${failure.name || failure.uid}: ${failure.message}`)
+          .join("; ");
+        actionFailure.set({ title: t("shell.profiles.actionFailed"), message });
+        notifyEvent(
+          "clash-verge-profiles",
+          t("shell.notify.profilesUpdateFailed", { message }),
+        );
+      } else {
+        const count = result.summary.items.filter((item) => item.type === "remote").length;
+        notifyEvent("clash-verge-profiles", t("shell.notify.profilesUpdated", { count }));
       }
     } catch (error) {
-      actionFailure.set({ title: t("shell.profiles.actionFailed"), message: errorMessage(error) });
+      const message = errorMessage(error);
+      actionFailure.set({ title: t("shell.profiles.actionFailed"), message });
+      notifyEvent(
+        "clash-verge-profiles",
+        t("shell.notify.profilesUpdateFailed", { message }),
+      );
     } finally {
       actionBusy.set(null);
     }
@@ -670,12 +681,19 @@ export function ProfilesPage() {
 
   const update = async (uid: string) => {
     if (anyBusy()) return;
+    const name = summary().items.find((item) => item.uid === uid)?.name || uid;
     actionBusy.set(uid);
     actionFailure.set(null);
     try {
       summary.set(await Native.updateProfile(uid));
+      notifyEvent("clash-verge-profiles", t("shell.notify.profileUpdated", { name }));
     } catch (error) {
-      actionFailure.set({ title: t("shell.profiles.actionFailed"), message: errorMessage(error) });
+      const message = errorMessage(error);
+      actionFailure.set({ title: t("shell.profiles.actionFailed"), message });
+      notifyEvent(
+        "clash-verge-profiles",
+        t("shell.notify.profileUpdateFailed", { name, message }),
+      );
     } finally {
       actionBusy.set(null);
     }

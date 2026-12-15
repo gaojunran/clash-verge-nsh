@@ -11,6 +11,7 @@ import dropdown from "../../assets/icons/ui/dropdown.svg";
 import infoIcon from "../../assets/icons/ui/info.svg";
 import router from "../../assets/icons/ui/router.svg";
 import themeSystem from "../../assets/icons/ui/theme-system.svg";
+import { BypassDialog } from "../components/BypassDialog";
 import { Card } from "../components/Card";
 import { Chip } from "../components/Chip";
 import { Icon } from "../components/Icon";
@@ -19,7 +20,13 @@ import { SettingList } from "../components/SettingList";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { TunAdvancedDialog } from "../components/TunAdvancedDialog";
 import { TunInstallDialog } from "../components/TunInstallDialog";
+import {
+  bypassSeparator,
+  invalidBypassEntries,
+  normalizeBypass,
+} from "../bypass";
 import { HOTKEY_FUNCTIONS, formatHotkeys, hotkeysVersion, parseHotkeys } from "../hotkeys";
+import { notifyEvent } from "../notify";
 import { language, languages, setLanguage } from "../i18n";
 import { memoryUsage, setMemoryUsage, setTrafficGraph, trafficGraph } from "../preferences";
 import { routes, type Route } from "../routes";
@@ -149,6 +156,18 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
   const storedStart = typeof props.verge.start_page === "string" ? props.verge.start_page : "/";
   const startPage = signal(routes.some((route) => startValue(route) === storedStart) ? storedStart : "/");
   const systemProxy = signal(props.verge.enable_system_proxy === true);
+  const proxyMode = signal(props.verge.proxy_auto_config === true ? "pac" : "global");
+  const bypassUseDefault = signal(props.verge.use_default_bypass !== false);
+  const customBypass = signal(
+    typeof props.verge.system_proxy_bypass === "string" ? props.verge.system_proxy_bypass : "",
+  );
+  const defaultBypass = Native.systemProxyDefaultBypass();
+  const bypassSeparatorValue = bypassSeparator(defaultBypass);
+  const bypassOpen = signal(false);
+  const bypassBusy = signal(false);
+  const bypassError = signal("");
+  const bypassDraftUseDefault = signal(true);
+  const bypassDraft = signal("");
   const autoLaunch = signal(props.verge.enable_auto_launch === true);
   const silentStart = signal(props.verge.enable_silent_start === true);
   const proxyGuard = signal(props.verge.enable_proxy_guard === true);
@@ -203,12 +222,15 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
     }
   };
 
-  const runService = async (action: () => Promise<unknown>) => {
+  const runService = async (action: () => Promise<unknown>, installed = false) => {
     if (serviceBusy()) return;
     serviceBusy.set(true);
     serviceError.set("");
     try {
       await action();
+      if (installed) {
+        notifyEvent("clash-verge-service", t("shell.notify.serviceInstalled"));
+      }
     } catch (failure) {
       serviceError.set(errorMessage(failure));
     }
@@ -350,6 +372,56 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
       ),
     );
 
+  const changeProxyMode = async (value: string) => {
+    if (systemBusy()) return;
+    const mode = value === "pac" ? "pac" : "global";
+    if (mode === proxyMode()) return;
+    systemBusy.set(true);
+    systemError.set("");
+    try {
+      await Native.setSystemProxyMode(mode);
+      proxyMode.set(mode);
+    } catch (failure) {
+      systemError.set(errorMessage(failure));
+    }
+    systemBusy.set(false);
+  };
+
+  const openBypass = () => {
+    bypassDraftUseDefault.set(bypassUseDefault());
+    bypassDraft.set(customBypass());
+    bypassError.set("");
+    bypassOpen.set(true);
+  };
+
+  const restoreDefaultBypass = () => {
+    bypassDraftUseDefault.set(true);
+    bypassDraft.set("");
+    if (bypassError()) bypassError.set("");
+  };
+
+  const saveBypass = async () => {
+    if (bypassBusy()) return;
+    const invalid = invalidBypassEntries(bypassDraft());
+    if (invalid.length > 0) {
+      bypassError.set(t("shell.settings.bypass.invalidEntry", { entry: invalid[0] }));
+      return;
+    }
+    const normalized = normalizeBypass(bypassDraft(), bypassSeparatorValue);
+    const useDefault = bypassDraftUseDefault();
+    bypassBusy.set(true);
+    bypassError.set("");
+    try {
+      await Native.setSystemProxyBypass(useDefault, normalized);
+      bypassUseDefault.set(useDefault);
+      customBypass.set(normalized);
+      bypassOpen.set(false);
+    } catch (failure) {
+      bypassError.set(errorMessage(failure));
+    }
+    bypassBusy.set(false);
+  };
+
   const toggleProxyGuard = (checked: boolean) =>
     void saveVergePatch({ enable_proxy_guard: checked }, (saved) =>
       proxyGuard.set("enable_proxy_guard" in saved ? saved.enable_proxy_guard === true : checked),
@@ -470,6 +542,39 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
           />
         </SettingItem>
         <SettingItem
+          label={t("shell.settings.proxy.mode")}
+          hint={t("shell.settings.proxy.modeHint")}
+          testID="setting-proxy-mode-row"
+        >
+          <SettingSelect
+            testID="setting-proxy-mode"
+            label={t("shell.settings.proxy.mode")}
+            items={[
+              { value: "global", title: t("shell.settings.proxy.modeGlobal") },
+              { value: "pac", title: t("shell.settings.proxy.modePac") },
+            ]}
+            value={proxyMode()}
+            display={
+              proxyMode() === "pac"
+                ? t("shell.settings.proxy.modePac")
+                : t("shell.settings.proxy.modeGlobal")
+            }
+            disabled={systemBusy()}
+            onChange={(value) => void changeProxyMode(value)}
+          />
+        </SettingItem>
+        <SettingItem
+          label={t("shell.settings.bypass.label")}
+          hint={t("shell.settings.bypass.labelHint")}
+          testID="setting-bypass-row"
+        >
+          <CoreButton
+            testID="setting-bypass-open"
+            label={t("shell.settings.edit")}
+            onPress={openBypass}
+          />
+        </SettingItem>
+        <SettingItem
           label={t("settings.modals.sysproxy.fields.proxyGuard")}
           hint={t("settings.modals.sysproxy.tooltips.proxyGuard")}
         >
@@ -548,7 +653,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
               label={t("shell.settings.service.install")}
               primary
               disabled={serviceBusy()}
-              onPress={() => { void runService(() => Native.installService()); }}
+              onPress={() => { void runService(() => Native.installService(), true); }}
             />
             <CoreButton
               testID="setting-service-uninstall"
@@ -575,7 +680,7 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
         onClose={() => tunDialog.set(false)}
         onConfirm={() => {
           tunDialog.set(false);
-          void runService(() => Native.installService());
+          void runService(() => Native.installService(), true);
         }}
       />
       <TunAdvancedDialog
@@ -591,6 +696,24 @@ function SystemCard(props: { verge: Record<string, unknown> }) {
           if (!tunAdvancedBusy()) tunAdvancedOpen.set(false);
         }}
         onSave={() => void saveTunAdvanced()}
+      />
+      <BypassDialog
+        open={() => bypassOpen()}
+        busy={() => bypassBusy()}
+        error={() => bypassError()}
+        useDefault={() => bypassDraftUseDefault()}
+        bypass={() => bypassDraft()}
+        defaultBypass={() => defaultBypass}
+        updateUseDefault={(checked) => bypassDraftUseDefault.set(checked)}
+        updateBypass={(value) => {
+          bypassDraft.set(value);
+          if (bypassError()) bypassError.set("");
+        }}
+        onRestoreDefault={restoreDefaultBypass}
+        onClose={() => {
+          if (!bypassBusy()) bypassOpen.set(false);
+        }}
+        onSave={() => void saveBypass()}
       />
     </Card>
   );

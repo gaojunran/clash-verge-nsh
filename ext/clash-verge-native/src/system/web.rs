@@ -17,6 +17,18 @@ pub async fn enable_system_proxy(_enabled: bool) -> Result<(), String> {
     Err(NO_SYSTEM.into())
 }
 
+pub async fn set_system_proxy_mode(_mode: String) -> Result<(), String> {
+    Err(NO_SYSTEM.into())
+}
+
+pub async fn set_system_proxy_bypass(_use_default: bool, _bypass: String) -> Result<(), String> {
+    Err(NO_SYSTEM.into())
+}
+
+pub fn system_proxy_default_bypass() -> String {
+    "localhost,127.0.0.1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,::1".into()
+}
+
 pub async fn enable_auto_launch(_enabled: bool) -> Result<(), String> {
     Err(NO_SYSTEM.into())
 }

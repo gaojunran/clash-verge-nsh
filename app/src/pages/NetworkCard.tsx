@@ -7,6 +7,7 @@ import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import dns from "../../assets/icons/ui/dns.svg";
 import { Card } from "../components/Card";
+import { notifyEvent } from "../notify";
 import { SettingItem } from "../components/SettingItem";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { TunInstallDialog } from "../components/TunInstallDialog";
@@ -109,6 +110,7 @@ export function NetworkCard() {
     error.set("");
     try {
       await Native.installService();
+      notifyEvent("clash-verge-service", t("shell.notify.serviceInstalled"));
     } catch (failure) {
       error.set(errorMessage(failure));
     }

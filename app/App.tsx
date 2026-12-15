@@ -1,20 +1,29 @@
 // The app shell: a window of the app's own title bar, the sidebar of the eight
 // pages, and the page the sidebar selects.
-import { cleanup, effect, mount, setColorScheme, signal, Clipboard, Notifications, UrlScheme } from "nsh";
+import { cleanup, effect, mount, setColorScheme, signal, Clipboard, UrlScheme } from "nsh";
 import { Application, Tray, Window } from "nsh/desktop";
+import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import trayIcon from "./assets/icons/tray.svg";
 import { applyLanguage, language, startupLanguage } from "./src/i18n";
 import { receiveDeepLink } from "./src/deep-link";
 import { clearHotkeys, hotkeysVersion, syncHotkeys } from "./src/hotkeys";
 import { Shell } from "./src/Shell";
+import { notifyEvent, startCoreExitWatcher } from "./src/notify";
 import { themeMode } from "./src/theme";
-import { buildTrayMenu, createTrayModel, type TrayEnvironment } from "./src/tray";
+import {
+  buildTrayMenu,
+  createTrayModel,
+  formatTrayTooltip,
+  startTrayTooltip,
+  type TrayEnvironment,
+} from "./src/tray";
 import { mainWindowOpen, showMainWindow } from "./src/window";
 
 // The user's language and appearance, or the system's, before the first frame.
 applyLanguage(startupLanguage());
 setColorScheme(themeMode());
+const traffic = await Native.traffic();
 
 // What the tray reads and calls: the live core and the stored switches, so the
 // menu's check marks follow what the pages show.
@@ -32,9 +41,7 @@ function trayEnvironment(): TrayEnvironment {
     patchVerge: (patch) => Native.patchVerge(patch),
     restartCore: () => Native.coreRestart(),
     copyText: (text) => Clipboard.writeText(text),
-    notify: (message) => {
-      Notifications.show({ id: "clash-verge-tray", title: "Clash Verge", body: message }).catch(() => {});
-    },
+    notify: (message) => notifyEvent("clash-verge-tray", message),
   };
 }
 
@@ -60,11 +67,27 @@ function AppRoot() {
   cleanup(() => clearInterval(trayTick));
   void trayModel.refresh();
 
+  const trayTooltip = signal(formatTrayTooltip(0, 0));
+  cleanup(
+    startTrayTooltip(
+      () => ({ up: traffic().up, down: traffic().down }),
+      (tooltip) => trayTooltip.set(tooltip),
+    ),
+  );
+
+  cleanup(
+    startCoreExitWatcher(
+      () => Native.coreStatus(),
+      (message) =>
+        notifyEvent("clash-verge-core", t("shell.notify.coreExited", { message })),
+    ),
+  );
+
   effect(() => {
     language();
     Tray.set({
       icon: trayIcon,
-      tooltip: "Clash Verge",
+      tooltip: trayTooltip(),
       onClick: () => showMainWindow(),
       menu: buildTrayMenu(trayState(), trayModel.actions),
     });

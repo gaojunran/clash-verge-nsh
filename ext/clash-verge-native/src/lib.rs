@@ -110,6 +110,23 @@ impl Native {
         system::enable_system_proxy(enabled).await
     }
 
+    /// Switches the OS proxy between `global` and `pac`, re-applies the system
+    /// proxy when it is on, and records `proxy_auto_config` in `verge.yaml`.
+    pub async fn set_system_proxy_mode(mode: String) -> Result<(), String> {
+        system::set_system_proxy_mode(mode).await
+    }
+
+    /// Saves `use_default_bypass` / `system_proxy_bypass` and re-applies an
+    /// enabled system proxy with the normalized list.
+    pub async fn set_system_proxy_bypass(use_default: bool, bypass: String) -> Result<(), String> {
+        system::set_system_proxy_bypass(use_default, bypass).await
+    }
+
+    /// The platform's upstream default bypass list.
+    pub fn system_proxy_default_bypass() -> String {
+        system::system_proxy_default_bypass()
+    }
+
     /// Writes or removes the Linux autostart desktop entry and records
     /// `enable_auto_launch` in `verge.yaml`.
     pub async fn enable_auto_launch(enabled: bool) -> Result<(), String> {

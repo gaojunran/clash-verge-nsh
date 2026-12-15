@@ -16,10 +16,7 @@ use serde::{Deserialize, Serialize};
 
 /// Upstream's `DEFAULT_PAC` (`src-tauri/src/config/mod.rs:31`): the proxy
 /// auto-config script, with `%mixed-port%` filled in by the renderer.
-pub const DEFAULT_PAC: &str = r#"function FindProxyForURL(url, host) {
-  return "PROXY 127.0.0.1:%mixed-port%; SOCKS5 127.0.0.1:%mixed-port%; DIRECT;";
-}
-"#;
+pub const DEFAULT_PAC: &str = include_str!("../../../../assets/pac.js");
 
 /// ### `verge.yaml` schema
 #[derive(Default, Debug, Clone, Deserialize, Serialize)]
