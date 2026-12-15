@@ -3711,3 +3711,176 @@ test("subscription updates and service installation show system notifications", 
     "The privileged service was installed",
   ]);
 });
+
+test("the subscription auto update interval validates its range and persists through patchVerge", async () => {
+  const patches: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.verge": JSON.stringify({
+        start_page: "/",
+        profile_auto_update_interval: 0,
+      }),
+      "Native.patchVerge": async (patch: string) => {
+        patches.push(patch);
+        return JSON.stringify({ ...JSON.parse(patch), start_page: "/" });
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:setting-profile-auto-update-interval");
+
+  await app.clear("id:setting-profile-auto-update-interval");
+  await app.type("id:setting-profile-auto-update-interval", "10081");
+  await app.submit("id:setting-profile-auto-update-interval");
+  await app.waitFor("id:setting-system-error");
+  expect(app.texts()).toContain(
+    "Auto update interval must be a whole number of minutes from 0 to 10080",
+  );
+  expect(patches).toEqual([]);
+
+  await app.clear("id:setting-profile-auto-update-interval");
+  await app.type("id:setting-profile-auto-update-interval", "1.5");
+  await app.submit("id:setting-profile-auto-update-interval");
+  await app.waitFor("id:setting-system-error");
+  expect(patches).toEqual([]);
+
+  await app.clear("id:setting-profile-auto-update-interval");
+  await app.type("id:setting-profile-auto-update-interval", "60");
+  await app.submit("id:setting-profile-auto-update-interval");
+  await app.waitUntil(() => patches.includes('{"profile_auto_update_interval":60}'));
+  expect(app.shows("id:setting-system-error")).toBe(false);
+
+  await app.clear("id:setting-profile-auto-update-interval");
+  await app.type("id:setting-profile-auto-update-interval", "0");
+  await app.submit("id:setting-profile-auto-update-interval");
+  await app.waitUntil(() => patches.includes('{"profile_auto_update_interval":0}'));
+});
+
+test("a remote subscription card switches its auto update option through the native module", async () => {
+  const calls: [string, boolean][] = [];
+  const chain = { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" };
+  const summary = {
+    current: "demo",
+    items: [
+      { uid: "Merge", name: "", type: "merge", updated: null },
+      { uid: "Script", name: "", type: "script", updated: null },
+      { uid: "demo", name: "Demo Subscription", type: "remote", updated: 1797244232, autoUpdate: true },
+    ],
+    chain,
+  };
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.profileSummary": summary,
+      "Native.generateConfig": async () => ({
+        path: "/home/demo/clash-verge.yaml",
+        keys: ["proxies"],
+        logs: {},
+      }),
+      "Native.setProfileAutoUpdate": async (uid: string, enabled: boolean) => {
+        calls.push([uid, enabled]);
+        return {
+          ...summary,
+          items: summary.items.map((item) =>
+            item.uid === uid ? { ...item, autoUpdate: enabled } : item,
+          ),
+        };
+      },
+    }),
+  });
+
+  await app.press("id:route-profiles");
+  await app.waitFor("id:profile-auto-update-demo");
+  expect(app.accessibility("id:profile-auto-update-demo")?.checked).toBe("true");
+
+  await app.press("id:profile-auto-update-demo");
+  await app.waitUntil(() => calls.length === 1);
+  expect(calls).toEqual([["demo", false]]);
+  await app.waitUntil(() => app.accessibility("id:profile-auto-update-demo")?.checked !== "true");
+});
+
+test("a scheduled update notifies for a new run and shows its result on the profile card", async () => {
+  const notifications: { title?: string; body?: string }[] = [];
+  const chain = { merge: "Merge", script: "Script", rules: "Rules", proxies: "Proxies", groups: "Groups" };
+  const summary = {
+    current: "demo",
+    items: [
+      { uid: "Merge", name: "", type: "merge", updated: null },
+      { uid: "Script", name: "", type: "script", updated: null },
+      { uid: "demo", name: "Demo Subscription", type: "remote", updated: 1797244232, autoUpdate: true },
+    ],
+    chain,
+  };
+  let current = JSON.stringify({ lastRunAt: 100, results: [] });
+  let statusCalls = 0;
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: {
+      ...modules({
+        "Native.profileSummary": summary,
+        "Native.generateConfig": async () => ({
+          path: "/home/demo/clash-verge.yaml",
+          keys: ["proxies"],
+          logs: {},
+        }),
+        "Native.startProfileAutoUpdate": () => {},
+        "Native.profileAutoUpdateStatus": () => {
+          statusCalls += 1;
+          return current;
+        },
+      }),
+      nsh: {
+        "Notifications.show": async (options: { title?: string; body?: string }) => {
+          notifications.push(options);
+          return "notification-id";
+        },
+      },
+    },
+  });
+
+  await app.press("id:route-profiles");
+  await app.waitFor("id:profile-auto-update-demo");
+  await app.waitUntil(() => statusCalls >= 4);
+
+  current = JSON.stringify({
+    lastRunAt: 200,
+    results: [{ uid: "demo", name: "Demo Subscription", success: false, message: "HTTP 404", at: 200 }],
+  });
+  await app.waitUntil(() => notifications.length === 1);
+  expect(notifications[0].title).toBe("Subscription auto update");
+  expect(notifications[0].body).toContain("0 of 1 updated");
+  expect(notifications[0].body).toContain("Demo Subscription: HTTP 404");
+  await app.waitFor("id:profile-auto-status-demo");
+  await app.waitFor("text:Failed: HTTP 404");
+});
+
+test("the Clash card updates GeoData and shows its success and failure messages", async () => {
+  let calls = 0;
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.clashConfig": JSON.stringify({ "log-level": "info", "mixed-port": 7890 }),
+      "Native.updateGeoData": async () => {
+        calls += 1;
+        if (calls === 1) {
+          return { files: [{ name: "geoip.metadb", bytes: 1024 }], reloaded: true };
+        }
+        throw new Error("the server returned HTTP 404");
+      },
+    }),
+  });
+
+  await app.press("id:route-settings");
+  await app.waitFor("id:clash-update-geo");
+  await app.press("id:clash-update-geo");
+  await app.waitFor("id:clash-geo-success");
+  expect(app.texts()).toContain("GeoData Updated");
+  expect(calls).toBe(1);
+
+  await app.press("id:clash-update-geo");
+  await app.waitFor("id:clash-geo-error");
+  expect(app.texts().some((text) => text.includes("the server returned HTTP 404"))).toBe(true);
+  expect(app.shows("id:clash-geo-success")).toBe(false);
+});

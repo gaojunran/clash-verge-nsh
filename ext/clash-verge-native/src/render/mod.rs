@@ -58,6 +58,8 @@ pub struct ProfileEntry {
     pub url: Option<String>,
     /// A remote entry's traffic usage, when the response sent `subscription-userinfo`.
     pub extra: Option<ProfileUsage>,
+    /// Whether the scheduled timer refreshes this remote subscription.
+    pub auto_update: bool,
 }
 
 /// Subscription traffic usage (`clash_verge_profile::PrfExtra`).
@@ -183,6 +185,12 @@ mod native {
                     total: extra.total,
                     expire: extra.expire,
                 }),
+                auto_update: item.itype.as_deref() == Some("remote")
+                    && item
+                        .option
+                        .as_ref()
+                        .and_then(|option| option.allow_auto_update)
+                        .unwrap_or(true),
             })
             .collect();
         let current = profiles.current.as_deref().map(str::to_owned);

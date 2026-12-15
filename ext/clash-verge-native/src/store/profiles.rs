@@ -445,6 +445,29 @@ pub async fn pick_local_file() -> Result<Option<String>, String> {
         .map(|path| path.to_string_lossy().into_owned()))
 }
 
+/// Turns the scheduled auto update on or off for one remote subscription,
+/// keeping its other options. Upstream stores this as `option.allow_auto_update`.
+pub async fn set_auto_update(
+    store: &Config,
+    uid: String,
+    enabled: bool,
+) -> Result<ProfileSummary, String> {
+    let mut snapshots = Vec::new();
+    apply::commit_profiles(store, &mut snapshots, false, |profiles, _| {
+        let item = profiles
+            .get_item_mut(&uid)
+            .map_err(|_| format!("profiles.yaml has no entry \"{uid}\""))?;
+        if item.itype.as_deref() != Some("remote") {
+            return Err(format!("profile \"{uid}\" is not a remote subscription"));
+        }
+        let option = item.option.get_or_insert_with(Default::default);
+        option.allow_auto_update = Some(enabled);
+        Ok(())
+    })
+    .await?;
+    Ok(crate::render::summary_at(store))
+}
+
 /// Re-downloads every remote profile in order, continuing past a failure so one
 /// broken subscription does not stop the rest. The refreshed summary and each
 /// failure come back together.

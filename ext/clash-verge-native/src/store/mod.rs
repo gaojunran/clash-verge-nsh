@@ -12,6 +12,9 @@
 // The shared save → render → hot-reload transaction (`docs/p3-plan.md` §0.1-1).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod apply;
+// Scheduled subscription auto update (`docs/profiles-geo.md`).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod auto_update;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod backup;
 #[cfg(not(target_arch = "wasm32"))]
@@ -69,6 +72,26 @@ const SCRIPT_UID: &str = "Script";
 /// Upstream's default `dns` patch as JSON, for the DNS overwrite switch.
 pub fn dns_template_json() -> String {
     IClashTemp::default_dns_json()
+}
+
+/// Starts the subscription auto-update timer once per process.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn start_profile_auto_update() {
+    auto_update::start();
+}
+
+/// The latest auto-update run as JSON (`lastRunAt`, `results`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn profile_auto_update_status() -> String {
+    auto_update::status_json()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn start_profile_auto_update() {}
+
+#[cfg(target_arch = "wasm32")]
+pub fn profile_auto_update_status() -> String {
+    "{\"lastRunAt\":0,\"results\":[]}".into()
 }
 
 /// One backup file reported by a WebDAV PROPFIND list.
@@ -170,6 +193,13 @@ mod web {
         Err(NO_FILES.into())
     }
 
+    pub async fn set_profile_auto_update(
+        _uid: String,
+        _enabled: bool,
+    ) -> Result<crate::render::ProfileSummary, String> {
+        Err(NO_FILES.into())
+    }
+
     pub async fn select_profile(_uid: String) -> Result<crate::render::Generated, String> {
         Err(NO_FILES.into())
     }
@@ -265,8 +295,8 @@ pub use native::{
     import_backup, import_local_profile, import_profile, lock_write, patch_clash, patch_verge,
     paths, pick_backup_file, pick_backup_save_path, pick_profile_file, proxy_chain,
     read_profile_file, reconcile_tun_unavailable, reload, reorder_profile, replay_proxy_chain,
-    save_profile_file, select_profile, update_all_profiles, update_profile, update_proxy_chain,
-    verge_json, webdav_backup, webdav_list, webdav_restore, webdav_test,
+    save_profile_file, select_profile, set_profile_auto_update, update_all_profiles, update_profile,
+    update_proxy_chain, verge_json, webdav_backup, webdav_list, webdav_restore, webdav_test,
 };
 /// The other layers' tests build a home with it; the store's own call it directly.
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -279,9 +309,9 @@ pub use web::{
     app_info, clash_json, core_name, delete_profile, export_backup, import_backup,
     import_local_profile, import_profile, patch_clash, patch_verge, paths, pick_backup_file,
     pick_backup_save_path, pick_profile_file, proxy_chain, read_profile_file, reload,
-    reorder_profile, replay_proxy_chain, save_profile_file, select_profile, update_all_profiles,
-    update_profile, update_proxy_chain, verge_json, webdav_backup, webdav_list, webdav_restore,
-    webdav_test,
+    reorder_profile, replay_proxy_chain, save_profile_file, select_profile, set_profile_auto_update,
+    update_all_profiles, update_profile, update_proxy_chain, verge_json, webdav_backup, webdav_list,
+    webdav_restore, webdav_test,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -297,7 +327,7 @@ mod native {
 
     use super::{
         AppInfo, CLASH_HEADER, IClashTemp, IVerge, MERGE_UID, PROFILES_HEADER, Paths, SCRIPT_UID,
-        VERGE_HEADER, apply, backup, io, profiles, webdav,
+        VERGE_HEADER, apply, auto_update, backup, io, profiles, webdav,
     };
 
     /// What rendering a profile produced (`src-tauri/src/config/runtime.rs:6`).
@@ -624,6 +654,9 @@ mod native {
             serde_json::from_str(&patch).map_err(|error| format!("patchVerge: {error}"))?;
         let patched = apply::patch_verge(config(), &patch).await?;
         crate::system::wake_proxy_guard();
+        if patch.profile_auto_update_interval.is_some() {
+            auto_update::wake();
+        }
         serde_json::to_string(&patched).map_err(|error| format!("patchVerge: {error}"))
     }
 
@@ -667,6 +700,13 @@ mod native {
 
     pub async fn update_profile(uid: String) -> Result<crate::render::ProfileSummary, String> {
         profiles::update_uid(config(), uid).await
+    }
+
+    pub async fn set_profile_auto_update(
+        uid: String,
+        enabled: bool,
+    ) -> Result<crate::render::ProfileSummary, String> {
+        profiles::set_auto_update(config(), uid, enabled).await
     }
 
     pub async fn select_profile(uid: String) -> Result<crate::render::Generated, String> {

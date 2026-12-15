@@ -2,7 +2,7 @@
 // subscription actions (`docs/p3-plan.md` §1): importing from a URL, updating a
 // remote subscription, selecting a profile and deleting one. The selected card
 // keeps the primary bar and the runtime-config actions and their result.
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { cleanup, effect, Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Button, Dialog, Input } from "nsh/base";
 import { t, type TranslationKey } from "nsh/i18n";
 import { Native } from "clash-verge-native";
@@ -25,7 +25,13 @@ import { IconButton } from "../components/IconButton";
 import { ImportDialog } from "../components/ImportDialog";
 import { Loading } from "../components/Loading";
 import { PageHeader } from "../components/PageHeader";
+import { ToggleSwitch } from "../components/ToggleSwitch";
 import { notifyEvent } from "../notify";
+import {
+  readProfileAutoUpdateStatus,
+  type AutoUpdateResult,
+  type AutoUpdateStatus,
+} from "../profile-auto-update";
 import { profileSummaryVersion } from "../profile-summary";
 
 type Summary = ReturnType<typeof Native.profileSummary>;
@@ -77,9 +83,11 @@ function ProfileCard(props: {
   updating: () => boolean;
   first: () => boolean;
   last: () => boolean;
+  lastAutoUpdate: () => AutoUpdateResult | null;
   onSelect: () => void;
   onGenerate: () => void;
   onUpdate: () => void;
+  onToggleAutoUpdate: (checked: boolean) => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
   onDelete: () => void;
@@ -98,6 +106,16 @@ function ProfileCard(props: {
   const expires = () => {
     const expire = props.entry().extra?.expire ?? 0;
     return expire > 0 ? `${t("shell.profiles.expires")} ${formatDate(expire)}` : "";
+  };
+  const autoUpdateStatus = () => {
+    const result = props.lastAutoUpdate();
+    if (!result) return null;
+    return {
+      failed: !result.success,
+      text: result.success
+        ? t("shell.profiles.autoUpdate.updated")
+        : `${t("shell.profiles.autoUpdate.failed")}: ${result.message}`,
+    };
   };
   return (
     <View
@@ -139,6 +157,19 @@ function ProfileCard(props: {
             </If>
           </View>
         </If>
+        <If when={autoUpdateStatus() !== null}>
+          <Text
+            testID={`profile-auto-status-${props.entry().uid}`}
+            class="text-xs"
+            classList={{
+              "text-destructive": autoUpdateStatus()?.failed === true,
+              "text-muted-foreground": autoUpdateStatus()?.failed !== true,
+            }}
+            style={{ numberOfLines: 2 }}
+          >
+            {autoUpdateStatus()?.text ?? ""}
+          </Text>
+        </If>
       </View>
       <IconButton
         testID={`profile-up-${props.entry().uid}`}
@@ -155,6 +186,18 @@ function ProfileCard(props: {
         onPress={props.onMoveDown}
       />
       <If when={props.entry().type === "remote"}>
+        <View class="flex-row items-center gap-1.5">
+          <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+            {t("profiles.modals.profileForm.fields.allowAutoUpdate")}
+          </Text>
+          <ToggleSwitch
+            testID={`profile-auto-update-${props.entry().uid}`}
+            label={t("profiles.modals.profileForm.fields.allowAutoUpdate")}
+            checked={props.entry().autoUpdate !== false}
+            disabled={props.busy()}
+            onChange={props.onToggleAutoUpdate}
+          />
+        </View>
         <IconButton
           testID={`profile-refresh-${props.entry().uid}`}
           icon={retry}
@@ -475,6 +518,21 @@ export function ProfilesPage() {
   const editorLoading = signal(false);
   const editorSaving = signal(false);
   const editorError = signal<string | null>(null);
+  const autoStatus = signal<AutoUpdateStatus | null>(null);
+  const refreshAutoStatus = async () => {
+    autoStatus.set(await readProfileAutoUpdateStatus());
+  };
+  void refreshAutoStatus();
+  const autoStatusTick = setInterval(() => void refreshAutoStatus(), 1000);
+  cleanup(() => clearInterval(autoStatusTick));
+
+  const lastAutoUpdate = (uid: string): AutoUpdateResult | null => {
+    const results = autoStatus()?.results ?? [];
+    for (let index = results.length - 1; index >= 0; index -= 1) {
+      if (results[index].uid === uid) return results[index];
+    }
+    return null;
+  };
 
   const profiles = () =>
     summary().items.filter((item) => item.type === "local" || item.type === "remote");
@@ -699,6 +757,19 @@ export function ProfilesPage() {
     }
   };
 
+  const setAutoUpdate = async (uid: string, enabled: boolean) => {
+    if (anyBusy()) return;
+    actionBusy.set(uid);
+    actionFailure.set(null);
+    try {
+      summary.set(await Native.setProfileAutoUpdate(uid, enabled));
+    } catch (error) {
+      actionFailure.set({ title: t("shell.profiles.actionFailed"), message: errorMessage(error) });
+    } finally {
+      actionBusy.set(null);
+    }
+  };
+
   const remove = async (uid: string) => {
     if (anyBusy()) return;
     const entry = summary().items.find((item) => item.uid === uid);
@@ -847,11 +918,13 @@ export function ProfilesPage() {
                     selected={() => entry().uid === summary().current}
                     busy={anyBusy}
                     updating={() => actionBusy() === entry().uid}
+                    lastAutoUpdate={() => lastAutoUpdate(entry().uid)}
                     first={() => index() === 0}
                     last={() => index() === profiles().length - 1}
                     onSelect={() => void select(entry().uid)}
                     onGenerate={() => void generate()}
                     onUpdate={() => void update(entry().uid)}
+                    onToggleAutoUpdate={(checked) => void setAutoUpdate(entry().uid, checked)}
                     onMoveUp={() => {
                       const list = profiles();
                       const at = list.findIndex((item) => item.uid === entry().uid);
