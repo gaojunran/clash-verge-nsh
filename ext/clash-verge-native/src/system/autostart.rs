@@ -1,10 +1,10 @@
 //! Login autostart (`docs/system.md`).
 //!
 //! On Linux a freedesktop autostart entry is the whole mechanism: GNOME, KDE and
-//! Xfce all read `$XDG_CONFIG_HOME/autostart/<id>.desktop`. Upstream's
-//! `tauri-plugin-autostart` (2.7.0) wraps the `auto-launch` crate for macOS and
-//! Windows; neither is declared by this crate, so those platforms report the
-//! limit instead of pretending the switch worked.
+//! Xfce all read `$XDG_CONFIG_HOME/autostart/<id>.desktop`. On macOS and Windows
+//! the `auto-launch` crate (the same crate upstream's `tauri-plugin-autostart`
+//! wraps) writes a LaunchAgent plist under `~/Library/LaunchAgents` or the
+//! current user's `Run` registry value.
 
 use std::path::{Path, PathBuf};
 
@@ -101,6 +101,111 @@ pub async fn set_enabled_at(
     Ok(())
 }
 
+/// `~/Library/LaunchAgents/<app>.plist`: where `auto-launch`'s LaunchAgent
+/// mode writes the login entry on macOS.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn macos_launch_agent_path(home: &Path) -> PathBuf {
+    home.join("Library")
+        .join("LaunchAgents")
+        .join(format!("{APP_ID}.plist"))
+}
+
+fn escape_plist_text(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// The LaunchAgent plist written by `auto-launch`'s LaunchAgent mode: one
+/// `ProgramArguments` entry naming the app executable directly (a `.app`
+/// bundle is not itself an executable), loaded at login.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn macos_launch_agent_plist(executable: &Path) -> String {
+    let app = escape_plist_text(APP_ID);
+    let program = escape_plist_text(&executable.to_string_lossy());
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n  <dict>\n  \
+    <key>Label</key>\n    <string>{app}</string>\n  \
+    <key>AssociatedBundleIdentifiers</key>\n    <array><string>{app}</string></array>\n  \
+    <key>ProgramArguments</key>\n    <array><string>{program}</string></array>\n  \
+    <key>RunAtLoad</key>\n    <true/>\n  \
+  </dict>\n</plist>\n"
+    )
+}
+
+/// The HKCU registry key `auto-launch` writes the Windows login entry under.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const WINDOWS_RUN_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+
+/// The `Run` value name; the same app id NSH's Windows uninstaller looks for.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn windows_run_value_name() -> &'static str {
+    APP_ID
+}
+
+/// The command stored in the Windows `Run` value: the executable path quoted,
+/// with no arguments.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn windows_run_command(executable: &Path) -> Result<String, String> {
+    let path = executable.to_string_lossy();
+    if path.is_empty() || path.contains(['\0', '"']) {
+        return Err(format!("invalid autostart executable path {path:?}"));
+    }
+    Ok(format!("\"{path}\""))
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn platform_autolaunch(executable: &Path) -> Result<auto_launch::AutoLaunch, String> {
+    let path = executable
+        .to_str()
+        .ok_or_else(|| format!("autostart path is not UTF-8: {}", executable.display()))?;
+    let mut builder = auto_launch::AutoLaunchBuilder::new();
+    builder.set_app_name(APP_ID).set_app_path(path);
+    #[cfg(target_os = "macos")]
+    {
+        builder
+            .set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent)
+            .set_bundle_identifiers(&[APP_ID]);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        builder.set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser);
+    }
+    builder
+        .build()
+        .map_err(|error| format!("autostart: {error}"))
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+async fn enable_platform(store: &Config, enabled: bool) -> Result<(), String> {
+    let _guard = AUTOSTART_LOCK.lock().await;
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("could not find this app's executable: {error}"))?;
+    #[cfg(target_os = "windows")]
+    windows_run_command(&executable)?;
+    let auto = platform_autolaunch(&executable)?;
+    let previous = auto
+        .is_enabled()
+        .map_err(|error| format!("autostart: {error}"))?;
+    let apply = |on: bool| -> Result<(), String> {
+        let result = if on { auto.enable() } else { auto.disable() };
+        result.map_err(|error| format!("autostart: {error}"))
+    };
+    apply(enabled)?;
+    let patch = IVerge {
+        enable_auto_launch: Some(enabled),
+        ..Default::default()
+    };
+    if let Err(error) = store.patch_verge(&patch).await {
+        let _ = apply(previous);
+        return Err(error);
+    }
+    Ok(())
+}
+
 pub async fn enable(store: &Config, enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
@@ -109,13 +214,14 @@ pub async fn enable(store: &Config, enabled: bool) -> Result<(), String> {
             .map_err(|error| format!("could not find this app's executable: {error}"))?;
         set_enabled_at(store, &path, &executable, enabled).await
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        enable_platform(store, enabled).await
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = (store, enabled);
-        Err(
-            "auto launch is only implemented on Linux in this build: macOS and Windows need the auto-launch crate upstream uses"
-                .into(),
-        )
+        Err("auto launch is not implemented on this platform".into())
     }
 }
 
@@ -123,7 +229,10 @@ pub async fn enable(store: &Config, enabled: bool) -> Result<(), String> {
 mod tests {
     use std::path::Path;
 
-    use super::{APP_ID, desktop_entry, desktop_path_in, set_enabled_at};
+    use super::{
+        APP_ID, WINDOWS_RUN_KEY, desktop_entry, desktop_path_in, macos_launch_agent_path,
+        macos_launch_agent_plist, set_enabled_at, windows_run_command, windows_run_value_name,
+    };
     use crate::store::{Config, Paths, ensure_defaults, io, verge::IVerge};
 
     fn store_at(tmp: &Path) -> Config {
@@ -166,6 +275,48 @@ mod tests {
                 .contains("Exec=/usr/bin/clash-verge\n"),
             "a path without spaces stays unquoted"
         );
+    }
+
+    #[test]
+    fn macos_launch_agent_path_and_plist_match_launch_agent_semantics() {
+        let home = Path::new("/Users/Clash User");
+        assert_eq!(
+            macos_launch_agent_path(home),
+            Path::new(&format!(
+                "/Users/Clash User/Library/LaunchAgents/{APP_ID}.plist"
+            ))
+        );
+        let executable = Path::new("/Applications/Clash Verge.app/Contents/MacOS/ClashVerge");
+        let plist = macos_launch_agent_plist(executable);
+        assert!(plist.contains(&format!("<key>Label</key>\n    <string>{APP_ID}</string>")), "{plist}");
+        assert!(
+            plist.contains(&format!(
+                "<key>AssociatedBundleIdentifiers</key>\n    <array><string>{APP_ID}</string></array>"
+            )),
+            "{plist}"
+        );
+        assert!(
+            plist.contains(
+                "<key>ProgramArguments</key>\n    <array><string>/Applications/Clash Verge.app/Contents/MacOS/ClashVerge</string></array>"
+            ),
+            "{plist}"
+        );
+        assert!(plist.contains("<key>RunAtLoad</key>\n    <true/>"), "{plist}");
+        let escaped = macos_launch_agent_plist(Path::new("/Apps/A&B <Test>.app/ClashVerge"));
+        assert!(escaped.contains("/Apps/A&amp;B &lt;Test&gt;.app/ClashVerge"), "{escaped}");
+    }
+
+    #[test]
+    fn windows_run_command_quotes_the_executable() {
+        assert_eq!(windows_run_value_name(), APP_ID);
+        assert!(WINDOWS_RUN_KEY.ends_with(r"\Run"), "{WINDOWS_RUN_KEY}");
+        assert_eq!(
+            windows_run_command(Path::new(r"C:\Users\John Doe\Clash Verge\ClashVerge.exe"))
+                .unwrap(),
+            r#""C:\Users\John Doe\Clash Verge\ClashVerge.exe""#
+        );
+        assert!(windows_run_command(Path::new("")).is_err());
+        assert!(windows_run_command(Path::new(r#"C:\bad"quote.exe"#)).is_err());
     }
 
     #[tokio::test]

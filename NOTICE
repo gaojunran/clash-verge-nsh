@@ -88,7 +88,8 @@ The native extension and packaged runtime include these major dependencies
   reqwest, tokio-rustls, flate2, libc, sha2, futures-util, http,
   percent-encoding, arc-swap, uuid, pin-project, thiserror, log,
   tempfile: MIT OR Apache-2.0 (or Apache-2.0 OR MIT)
-- serde_yaml_ng, tokio-tungstenite, tokio, zip, clashmap, ts-rs: MIT
+- serde_yaml_ng, tokio-tungstenite, tokio, zip, clashmap, ts-rs, auto-launch:
+  MIT
 - aes-gcm: Apache-2.0 OR MIT
 - rustls: Apache-2.0 OR ISC OR MIT
 - webpki-roots: CDLA-Permissive-2.0

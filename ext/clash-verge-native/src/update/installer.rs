@@ -65,6 +65,12 @@ pub(super) fn detect_target_from(
     appimage: Option<&Path>,
     expected_id: &str,
 ) -> Result<InstallTarget, String> {
+    if !cfg!(target_os = "linux") {
+        return Err(
+            "update install: in-place replacement is only implemented for Linux builds; download the new package from the release page"
+                .into(),
+        );
+    }
     let executable = strip_deleted(executable);
     if let Some(path) = appimage.filter(|path| !path.as_os_str().is_empty()) {
         if !path.is_file() {

@@ -511,7 +511,8 @@ GitHub Release 必须上传：各平台更新归档（`Clash-Verge-<ver>-linux-x
   在再下一版移除旧 key。`nsh.json` 中仍然只保留一个 `update.publicKey` 作为当前主公钥，不新增第二处配置。
 - **清单格式**：同时满足应用 `checkUpdate()` 解析与 `nsh update-manifest` 兼容（`update.rs` 的
   `Manifest` 单测以脚本生成的 `latest.json` 字节和签名作为夹具）。顶层含
-  `id`/`version`/`notes`/`platforms["linux-x86_64"]`（`url`/`sha256`/`size` 指向 tar.gz 更新归档），
+  `id`/`version`/`notes`/`platforms`（P8 起按脚本产物自动包含 `linux-x86_64`、`darwin-arm64`、
+  `darwin-x86_64`、`windows-x86_64`，见 §5.3；`url`/`sha256`/`size` 指向 tar.gz/zip 更新归档），
   另加签名保护的 `assets` 列出 AppImage/deb（按 URL 后缀 `.tar.gz` / `.AppImage` / `.deb` 匹配，
   不依赖键名；键名只是可读约定）：
   ```json
@@ -530,7 +531,7 @@ GitHub Release 必须上传：各平台更新归档（`Clash-Verge-<ver>-linux-x
   精确字节，`latest.json.sig` 是 base64 签名。唯一生成/验签脚本为 `scripts/update-manifest.mjs`
   （不读任何私钥文件）：
   ```sh
-  # 从 --dist 按版本自动发现三格式产物（tar.gz/AppImage/deb）并写 --out
+  # 从 --dist 按版本自动发现产物（Linux tar.gz/AppImage/deb、macOS/Windows 归档）并写 --out
   NSH_UPDATE_SIGNING_KEY="…" node scripts/update-manifest.mjs \
     --dist dist --out dist --notes CHANGES.md \
     --base-url https://github.com/gaojunran/clash-verge-nsh/releases/download/v0.2.0
@@ -549,8 +550,9 @@ GitHub Release 必须上传：各平台更新归档（`Clash-Verge-<ver>-linux-x
   对应资产；清单缺少该形态资产时 `canInstall=false`，卡片回退到「前往发布页」。
 - **发布流水线**：版本号唯一来源是 `nsh.json` 的 `version`；`scripts/package.sh`、
   `scripts/release-notes.sh`、`scripts/update-manifest.mjs` 和 `.github/workflows/release.yml`
-  都从这里读，workflow 校验 tag `v*` 必须等于 `v<version>`。workflow 由 push tag `v*` 触发，
-  `ubuntu-24.04` runner：
+  都从这里读，workflow 校验 tag `v*` 必须等于 `v<version>`。workflow 由 push tag `v*` 或
+  `workflow_dispatch` 触发；P8 起拆成 linux/macos/windows/release 四个 job（见 §5.3），
+  下面是 P7 的 Linux 流程记录（P8 的 release job 仍沿用其中第 6/7 步）：
   1. checkout（`fetch-depth: 0`，changelog 和上一篇 tag 需要完整历史）；
   2. `jdx/mise-action` 安装 `mise.toml` 里的 rust/node/nsh；
   3. `apt-get` 安装 GTK4/WebKitGTK 6.0 开发包、gcc、gzip、tar、file；
@@ -743,6 +745,112 @@ AppImage 是 static-pie ELF；deb `Installed-Size: 66211`、`Depends: libgtk-4-1
 - deb 的 `copyright` 文件：核对 NSH 0.9.0 `crates/nsh-cli/src/linux_pkg.rs`，`deb_bytes` 只写
   `DEBIAN/{control,md5sums}`，没有 copyright 字段/钩子，`nsh.json` 也没有对应配置项，因此当前
   `nsh package` 不支持填入；NOTICE 仍随二进制内嵌并可在应用内查看。
+
+## 5.3 P8 macOS/Windows 打包、发布矩阵与跨平台自启（2026-12-15）
+
+### NSH 0.9.0 在 macOS/Windows 上的产物与工具（核对 `~/Work/OSS/nsh`）
+
+- **macOS (`--target macos`)**：默认产出 `out/Clash Verge.app`（`Contents/Info.plist`、`Contents/MacOS/ClashVerge`、
+  `Contents/Resources/AppIcon.icns`；未传 `--sign` 时 ad-hoc `codesign` 签名），没有 `.dmg`；
+  `--format pkg` 仅用于 Mac App Store 且需要 `--sign`/`--profile`/`--installer-sign`。
+  依赖工具：`codesign`、`sips`、`iconutil`（`.icns` 由 `sips` 从图标 PNG 缩放全套尺寸再由 `iconutil` 打包）、
+  `tar`（runner 打包用；NSH 不生成 dmg）。
+- **Windows (`--target windows`)**：默认产出 `out/Clash Verge/`（含 `Clash Verge.exe` 与 `nsh/` 资源）、
+  `out/Clash Verge.zip` 和 Inno Setup 脚本 `out/Clash Verge.iss`；如果 `ISCC.exe`（Inno Setup 6）在
+  `Program Files (x86)\Inno Setup 6` 或 `Program Files\Inno Setup 6`，会编译出 `out/Clash Verge-setup.exe`。
+  没有 MSI/NSIS；`--format msix` 可选（Microsoft Store/证书签名）。CI 用 `choco install innosetup` 提供 ISCC。
+- **图标字段**：NSH 只接受 PNG（支持字符串或 `{linux, macos, windows}` 对象；`--icon` 可覆盖）。
+  `nsh.json` 的三平台图标都指向 `app/assets/logo/icon.png`（512×512 RGBA，原样取自上游
+  `src-tauri/icons/icon.png` @ `56cae8e9`，来源见 `app/assets/logo/README.md`）：Linux 由 NSH 缩放为 256×256 PNG，
+  macOS 由 `sips`/`iconutil` 生成 `AppIcon.icns`，Windows 由 NSH 生成 `.ico` 并嵌入 exe；上游的
+  `icon.icns`/`icon.ico`/`128x128@2x.png` 因格式或尺寸不需要单独使用。
+- **更新归档**：NSH 只在 `nsh.json` 配了内置 `updater` 时生成 updater `.tar.gz`；本应用清单由
+  `scripts/update-manifest.mjs` 生成，不启用 NSH updater，所以 macOS job 用 `tar -czf` 打包
+  `Clash-Verge-<ver>-darwin-arm64.tar.gz`（内含 `.app`，`COPYFILE_DISABLE=1` 避免 `._` 资源分叉文件），
+  Windows job 将 `Clash Verge.zip` 复制为 `Clash-Verge-<ver>-windows-x86_64.zip`。
+
+### 内嵌内核按目标平台选择
+
+- `ext/clash-verge-native/src/core/mihomo_asset.rs` 是唯一映射纯函数
+  `release_asset_name(os, arch, alpha, version)`，`build.rs` 与 `core/download.rs` 共用，单测覆盖：
+  Linux x86_64→`mihomo-linux-amd64-v2-v1.19.35.gz`、macOS arm64→
+  `mihomo-darwin-arm64-go122-v1.19.35.gz`、macOS x86_64→`mihomo-darwin-amd64-v2-go122-v1.19.35.gz`、
+  Windows x86_64→`mihomo-windows-amd64-v2-v1.19.35.zip`；alpha 的 darwin amd64 仍是上游 `v1` 资产。
+- `build.rs` 用 `CARGO_CFG_TARGET_OS`/`CARGO_CFG_TARGET_ARCH` 选资产；Windows 无 `HOME` 时缓存目录回退
+  `LOCALAPPDATA`；`NSH_BUNDLED_CORE=1` 时资产缺失/下载失败直接 panic（CI 的 macOS/Windows job 均设置），
+  不会静默产出无内核的包。Windows 运行时由已有的 `bundled::unpack` zip 分支解包，并验证 `-v` 版本。
+- 本机无法对 macOS/Windows 目标完成含 C 依赖的 `cargo check --target`（aws-lc-sys 需对应平台编译器/头文件），
+  因此以 CI 实际打包验证；本机额外用 `NSH_BUNDLED_CORE=1 mise run windows:package`（cargo-xwin 交叉编译）
+  构建成功：`Clash Verge.exe` 74,082,816 B、`Clash Verge.zip` 44,020,913 B，exe 中可检出 `v1.19.35`。
+
+### 开机自启（macOS/Windows）
+
+- 引入上游 `tauri-plugin-autostart` 2.7.0 内部同款 `auto-launch` 0.6.1（`ext/clash-verge-native/Cargo.toml`，
+  wasm32 不编译）。`Native.enableAutoLaunch` 在 Linux 仍走 `.desktop`；macOS 用 `MacOSLaunchMode::LaunchAgent`
+  写 `~/Library/LaunchAgents/<APP_ID>.plist`（`Label`/`AssociatedBundleIdentifiers` 为 `APP_ID`，
+  `ProgramArguments` 为当前可执行文件绝对路径，`RunAtLoad=true`），Windows 用 `WindowsEnableMode::CurrentUser`
+  写 `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run` 的值 `APP_ID` = `"<exe 路径>"`；关闭时反向删除。
+  写 `verge.yaml` 失败时按操作前 `is_enabled()` 回滚系统项。
+- 可单测纯函数：`macos_launch_agent_path`、`macos_launch_agent_plist`（XML 转义）、`WINDOWS_RUN_KEY`、
+  `windows_run_value_name`、`windows_run_command`（引号与非法字符校验）；单测均在 Linux `cargo test` 运行。
+- **限制**：本机是 Linux，无法真机验证登录自启；macOS/Windows 的 `auto-launch` 调用及其依赖**只经 CI
+  编译验证**，未在真机验证登录启动/注销行为。
+
+### 发布流水线（`.github/workflows/release.yml`）
+
+- 触发：push tag `v*`，以及 `workflow_dispatch`（不打 tag 也可手动出包；在非默认分支上
+  `gh workflow run release.yml --ref <branch>` 可直接触发，无需临时加分支 push 触发）。
+- Windows job 的 mise 由 PowerShell 下载官方 zip 并用 `Expand-Archive` 解压加入 PATH：
+  `jdx/mise-action@v2` 在 windows-latest 上因找不到 `unzip` 命令失败（实测 `Unable to locate executable file: unzip`）。
+- 四个 job：
+  1. `linux`（ubuntu-24.04）：`mise run package` → 上传 `linux` artifact（tar.gz/AppImage/deb）；
+  2. `macos`（macos-latest，arm64）：`nsh package --target macos --arch arm64` → 校验 `.app` → 打
+     `darwin-arm64.tar.gz` → 上传 `macos` artifact；
+  3. `windows`（windows-latest）：`choco install innosetup` → `nsh package --target windows` → 校验
+     zip/iss/setup.exe → 复制并上传 `windows` artifact；
+  4. `release`（needs 前三者）：下载全部 artifact，解包检查可执行文件 >20MB 且含内嵌版本串 `v1.19.35`，
+     生成并签名 `latest.json`（校验含 `linux-x86_64`/`darwin-arm64`/`windows-x86_64`），上传 manifest artifact；
+     仅 tag push 时创建/更新 GitHub Release（含 Linux/macOS/Windows 产物与 `latest.json.sig`）。
+- `scripts/update-manifest.mjs`：从文件名的 `-<platform>.tar.gz/.zip` 推断 `platforms` 键（也支持
+  `--platform` 兜底），支持 `linux-x86_64`/`darwin-arm64`/`darwin-x86_64`/`windows-x86_64`；`.AppImage`/`.deb`
+  仍放 `assets`；无平台归档或重复平台报错。本机临时 key 实测生成并 `--verify` 通过。
+- `ext/clash-verge-native/src/update.rs`：`platform_key_for` 将当前平台映射为 `linux-x86_64`/
+  `darwin-arm64`/`darwin-x86_64`/`windows-x86_64`（macOS 还兼容旧键 `macos-aarch64`/`macos-x86_64`），
+  `platform_archives_are_selected_by_current_platform` 单测覆盖四平台选择；非 Linux 的原地替换仍返回明确错误
+  （`checkUpdate` 的 `canInstall=false`，卡片回退 Release 页），macOS/Windows 暂无自更新安装。
+
+### CI 验证记录
+
+本机验收（2026-12-15）：`mise run check` 通过；`cargo test` 211 passed / 0 failed / 5 ignored；
+`mise run test`（`nsh test`）293 tests，288 passed / 0 failed / 5 skipped；`locales:check` 通过；
+`actionlint 1.7.12 -shellcheck=` 通过。
+
+最终 CI run（run [49506060654](https://github.com/gaojunran/clash-verge-nsh/actions/runs/49506060654)，
+commit `c7559bc`，`gh workflow run release.yml --ref openchamber/p8-packaging`）：
+
+- `Package Linux (tar.gz, AppImage, deb)`：success（10m46s）；
+- `Package macOS arm64 (.app and tar.gz)`：success（12m12s）；
+- `Package Windows (zip and Inno Setup)`：success（11m21s，含 `choco install innosetup` 编译 setup.exe）；
+- `Sign manifest and publish release`：success（45s）；`Verify packaged artifacts include the bundled mihomo`
+  与 `Generate and sign latest.json` 通过；因是分支 dispatch（非 tag）`Publish the GitHub Release` 步骤按设计
+  跳过，manifest 作为 `release-manifest` artifact 上传。
+- 下载的 macOS 产物（`.tmp/shots/p8/`，未提交）：
+  `Clash-Verge-0.1.0-darwin-arm64.tar.gz` 38,594,986 B，sha256
+  `6e5a401d13267bca4fff0d8469d4b6f867774de3a42d2a5c74bba95e03e2810f`；tar 77 个条目，解包后
+  `.app/Contents/MacOS/ClashVerge` 57,106,960 B（Mach-O 64-bit arm64，含 `v1.19.35` 字符串）、
+  `.app/Contents/Resources/AppIcon.icns` 566,395 B、`Info.plist` id `io.github.clash-verge-rev.clash-verge-nsh`
+  版本 `0.1.0`；app 内 `_CodeSignature` 存在（ad-hoc 签名）。
+- 同时下载核对 Windows 产物（`.tmp/shots/p8/windows/`）：
+  `Clash-Verge-0.1.0-windows-x86_64.zip` 43,760,904 B（sha256
+  `a9af14ad5f8386a2f154e9346683f45becd94df9a95106dba5ea01d705cab675`），内含 `Clash Verge/Clash Verge.exe`
+  73,425,408 B（PE32+ x86-64，含 `v1.19.35`）；`Clash-Verge-0.1.0-windows-x86_64-setup.exe` 38,384,276 B；
+  `.iss` 3,385 B。
+- `latest.json`（`.tmp/shots/p8/manifest/dist/latest.json`，5,441 B）`platforms` 包含
+  `linux-x86_64`/`darwin-arm64`/`windows-x86_64`，`assets` 包含 `appimage`/`deb`；
+  `node scripts/update-manifest.mjs --verify --out .tmp/shots/p8/manifest/dist` 用 `nsh.json update.publicKey`
+  验签通过。
+- 前一次 run（49500789405）三个打包 job 均成功，但 release 校验步骤把 Windows 可执行文件路径写成
+  `ClashVerge.exe`（实际是 `Clash Verge/Clash Verge.exe`）导致失败；修正为后者后上述最终 run 全绿。
 
 ## 6. 待确认决策（给主会话）
 

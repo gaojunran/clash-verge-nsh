@@ -38,38 +38,6 @@ pub async fn fetch(directory: &Path, name: &str) -> Result<String, String> {
     Ok(version)
 }
 
-/// The release file's name for this platform, as `scripts/prebuild.mjs` names the
-/// bundled sidecar.
-fn asset_base_name(alpha: bool) -> Result<&'static str, String> {
-    let arch = std::env::consts::ARCH;
-    let name = if cfg!(target_os = "windows") {
-        match arch {
-            "x86_64" => "mihomo-windows-amd64-v2",
-            "x86" => "mihomo-windows-386",
-            "aarch64" => "mihomo-windows-arm64",
-            _ => return Err(unsupported()),
-        }
-    } else if cfg!(target_os = "macos") {
-        match arch {
-            "x86_64" if alpha => "mihomo-darwin-amd64-v1-go122",
-            "x86_64" => "mihomo-darwin-amd64-v2-go122",
-            "aarch64" => "mihomo-darwin-arm64-go122",
-            _ => return Err(unsupported()),
-        }
-    } else {
-        match arch {
-            "x86_64" => "mihomo-linux-amd64-v2",
-            "x86" => "mihomo-linux-386",
-            "aarch64" => "mihomo-linux-arm64",
-            "arm" => "mihomo-linux-armv7",
-            "riscv64" => "mihomo-linux-riscv64",
-            "loongarch64" => "mihomo-linux-loong64",
-            _ => return Err(unsupported()),
-        }
-    };
-    Ok(name)
-}
-
 fn unsupported() -> String {
     format!(
         "no mihomo release for {}-{}",
@@ -80,12 +48,17 @@ fn unsupported() -> String {
 
 /// Pins the package to the resolved version, so a release moving on mid-upgrade cannot 404.
 fn package_url(alpha: bool, version: &str) -> Result<String, String> {
-    let asset = asset_base_name(alpha)?;
-    let extension = if cfg!(windows) { "zip" } else { "gz" };
+    let asset = super::mihomo_asset::release_asset_name(
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        alpha,
+        version,
+    )
+    .ok_or_else(unsupported)?;
     Ok(if alpha {
-        format!("{ALPHA_BASE_URL}/{asset}-{version}.{extension}")
+        format!("{ALPHA_BASE_URL}/{asset}")
     } else {
-        format!("{RELEASE_DOWNLOAD_URL}/{version}/{asset}-{version}.{extension}")
+        format!("{RELEASE_DOWNLOAD_URL}/{version}/{asset}")
     })
 }
 

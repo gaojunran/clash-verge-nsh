@@ -7,8 +7,9 @@
 //     --base-url https://github.com/gaojunran/clash-verge-nsh/releases/download/v0.2.0
 //   node scripts/update-manifest.mjs --verify [PUBLIC_KEY] [--out dist]
 //
-// Without positional artifact arguments the script picks the three packaged
-// files for the version from --dist. Explicit paths remain accepted:
+// Without positional artifact arguments the script picks every packaged file
+// for the version from --dist (Linux tar.gz/AppImage/deb, macOS darwin-*.tar.gz,
+// Windows windows-x86_64.zip). Explicit paths remain accepted:
 //   ... --out dist dist/Clash-Verge-0.2.0-linux-x86_64.tar.gz dist/...AppImage ...
 //
 // The Ed25519 signing seed is read only from NSH_UPDATE_SIGNING_KEY; no key
@@ -151,14 +152,34 @@ function asset(file) {
   };
 }
 
+const artifactDir = options.dist ?? "dist";
+const candidates = [
+  join(artifactDir, `Clash-Verge-${version}-linux-x86_64.tar.gz`),
+  join(artifactDir, `Clash-Verge-${version}-x86_64.AppImage`),
+  join(artifactDir, `clash-verge_${version}_amd64.deb`),
+  join(artifactDir, `Clash-Verge-${version}-darwin-arm64.tar.gz`),
+  join(artifactDir, `Clash-Verge-${version}-darwin-x86_64.tar.gz`),
+  join(artifactDir, `Clash-Verge-${version}-windows-x86_64.zip`),
+];
 const artifacts =
-  files.length > 0
-    ? files
-    : [
-        join(options.dist ?? "dist", `Clash-Verge-${version}-linux-x86_64.tar.gz`),
-        join(options.dist ?? "dist", `Clash-Verge-${version}-x86_64.AppImage`),
-        join(options.dist ?? "dist", `clash-verge_${version}_amd64.deb`),
-      ];
+  files.length > 0 ? files : candidates.filter((file) => existsSync(file));
+if (artifacts.length === 0) {
+  throw new Error(`no release artifacts found for ${version} in ${artifactDir}`);
+}
+const platformArchivePattern =
+  /-(linux-x86_64|darwin-arm64|darwin-x86_64|windows-x86_64)\.(tar\.gz|zip)$/i;
+
+function platformFromArtifact(file) {
+  const match = basename(file).match(platformArchivePattern);
+  if (!match) return null;
+  const platform = match[1].toLowerCase();
+  const extension = match[2].toLowerCase();
+  if (platform.startsWith("windows") !== (extension === "zip")) {
+    throw new Error(`platform ${platform} cannot use a .${extension} archive: ${file}`);
+  }
+  return platform;
+}
+
 const manifest = {
   id,
   version,
@@ -171,18 +192,29 @@ for (const file of artifacts) {
     throw new Error(`missing artifact ${file}`);
   }
   const lower = file.toLowerCase();
-  if (lower.endsWith(".tar.gz")) {
-    manifest.platforms[options.platform ?? "linux-x86_64"] = asset(file);
+  if (lower.endsWith(".tar.gz") || lower.endsWith(".zip")) {
+    const platform = platformFromArtifact(file) ?? options.platform;
+    if (!platform) {
+      throw new Error(
+        `cannot tell the platform of ${file}; name it *-<platform>.tar.gz/.zip or pass --platform`,
+      );
+    }
+    if (manifest.platforms[platform]) {
+      throw new Error(`duplicate platform ${platform}: ${file}`);
+    }
+    manifest.platforms[platform] = asset(file);
   } else if (lower.endsWith(".appimage")) {
+    if (manifest.assets.appimage) throw new Error(`duplicate appimage asset: ${file}`);
     manifest.assets.appimage = asset(file);
   } else if (lower.endsWith(".deb")) {
+    if (manifest.assets.deb) throw new Error(`duplicate deb asset: ${file}`);
     manifest.assets.deb = asset(file);
   } else {
     throw new Error(`unknown update asset type: ${file}`);
   }
 }
-if (!manifest.platforms["linux-x86_64"]) {
-  throw new Error("a .tar.gz update archive is required");
+if (Object.keys(manifest.platforms).length === 0) {
+  throw new Error("at least one platform archive (.tar.gz or .zip) is required");
 }
 
 mkdirSync(outDir, { recursive: true });

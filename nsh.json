@@ -6,7 +6,11 @@
   "nsh": ">=0.9, <0.10",
   "entry": "app/App.tsx",
   "theme": "theme.json",
-  "icon": "app/assets/logo/icon.png",
+  "icon": {
+    "linux": "app/assets/logo/icon.png",
+    "macos": "app/assets/logo/icon.png",
+    "windows": "app/assets/logo/icon.png"
+  },
   "appearance": "system",
   "schemes": ["clash", "clash-verge"],
   "singleInstance": true,
