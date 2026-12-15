@@ -235,9 +235,16 @@ pub fn install(args: InstallArgs) -> Result<(), String> {
         return Err(error);
     }
     if let Err(error) = wait_for_service_ready(&paths) {
+        let status = std::process::Command::new("sc.exe")
+            .args(["query", WINDOWS_SERVICE_NAME])
+            .output()
+            .ok()
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+            .unwrap_or_default();
+        let log = std::fs::read_to_string(paths.service_log_path()).unwrap_or_default();
         let _ = stop_and_delete_service();
         let _ = remove_tree(&paths.state_dir);
-        return Err(error);
+        return Err(format!("{error}\nsc query:\n{status}\nservice log:\n{log}"));
     }
     println!(
         "installed service {} ({} -> {}, core -> {})",

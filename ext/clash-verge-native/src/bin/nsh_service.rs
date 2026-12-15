@@ -41,7 +41,7 @@ mod service {
         time::Duration,
     };
 
-    use clash_verge_native::service::{ServicePaths, server};
+    use clash_verge_native::service::{ServicePaths, server, windows as windows_security};
     use windows_service::{
         define_windows_service,
         service::{
@@ -65,6 +65,10 @@ mod service {
     }
 
     fn service_main(_arguments: Vec<OsString>) {
+        windows_security::append_service_log(&format!(
+            "clash-verge-nsh-service {} service_main starting",
+            env!("CARGO_PKG_VERSION")
+        ));
         let (shutdown_tx, mut shutdown_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
         let event_handler = move |control_event| -> ServiceControlHandlerResult {
             match control_event {
@@ -117,8 +121,12 @@ mod service {
             .await
         });
         let fatal = match &result {
-            Ok(()) => false,
+            Ok(()) => {
+                windows_security::append_service_log("service_main stopped normally");
+                false
+            }
             Err(error) => {
+                windows_security::append_service_log(&format!("service_main failed: {error}"));
                 eprintln!("clash-verge-nsh-service: {error}");
                 true
             }

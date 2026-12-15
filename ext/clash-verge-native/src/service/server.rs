@@ -885,9 +885,11 @@ where
         return Err("clash-verge-nsh-service must run as root".into());
     }
     #[cfg(windows)]
-    if !super::windows::is_elevated() {
-        return Err("clash-verge-nsh-service must run elevated (LocalSystem)".into());
-    }
+    super::windows::append_service_log(&format!(
+        "run_server_until starting state={} runtime={}",
+        paths.state_dir.display(),
+        paths.runtime_dir.display()
+    ));
     ensure_root_dir(&paths.state_dir, 0o700)?;
     ensure_root_dir(&paths.state_dir.join("users"), 0o700)?;
     ensure_root_dir(&paths.state_dir.join("logs"), 0o700)?;
@@ -934,12 +936,18 @@ where
             ..ServerConfig::default()
         },
     )
-    .map_err(|error| format!("failed to create IPC server: {error}"))?;
+    .map_err(|error| {
+        #[cfg(windows)]
+        super::windows::append_service_log(&format!("failed to create IPC server: {error}"));
+        format!("failed to create IPC server: {error}")
+    })?;
     #[cfg(unix)]
     let server = server.with_listener_mode(0o666);
     #[cfg(windows)]
     let server = server.with_listener_security_descriptor(super::windows::CONTROL_PIPE_SDDL);
     let mut server = server.router(router);
+    #[cfg(windows)]
+    super::windows::append_service_log("IPC server configured; serving");
     let shutdown_handle = server.shutdown_handle();
     let mut serve = tokio::spawn(async move { server.serve().await });
 

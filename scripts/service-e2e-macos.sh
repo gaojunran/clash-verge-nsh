@@ -108,7 +108,7 @@ YAML
 section "install LaunchDaemon"
 sudo "$SERVICE_BIN" install --core "$CORE_SOURCE" --sha256 "$CORE_SHA" --gid "$(id -g)"
 [[ -f $PLIST ]] || fail "plist missing at $PLIST"
-[[ -x "$STATE/bin/clash-verge-nsh-service" ]] || fail "service binary missing in $STATE"
+sudo test -x "$STATE/bin/clash-verge-nsh-service" || fail "service binary missing in $STATE"
 [[ -f "$STATE/cores/verge-mihomo" ]] || fail "approved core missing in $STATE"
 [[ -f "$STATE/install.json" ]] || fail "install manifest missing"
 [[ -S $SOCKET ]] || fail "service socket missing at $SOCKET"

@@ -160,6 +160,20 @@ fn local_wide_to_string(value: *const u16) -> String {
     String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(value, length) })
 }
 
+/// Appends a line to the service log under ProgramData (the Windows SCM has no
+/// stdout/stderr stream for the service process).
+pub fn append_service_log(message: &str) {
+    let dir = Path::new(super::paths::STATE_DIR).join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("service.log"))
+    {
+        let _ = writeln!(file, "{message}");
+    }
+}
+
 /// Ensures the canonical app data root is owned by the declared user SID (an
 /// elevated process can otherwise leave a directory owned by Administrators).
 pub fn ensure_app_root_owned(app_data_root: &Path, sid: &str) -> Result<(), String> {
