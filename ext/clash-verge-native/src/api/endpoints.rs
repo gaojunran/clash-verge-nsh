@@ -127,6 +127,26 @@ pub async fn rules() -> Result<String, String> {
         .map_err(|error| format!("the rule list does not serialize: {error}"))
 }
 
+/// `GET /providers/rules`: the rule providers the core holds, as mihomo's own
+/// JSON (`models::RuleProviders`), for the rules page's provider dialog.
+pub async fn rule_providers() -> Result<String, String> {
+    let providers = core()?
+        .get_rule_providers()
+        .await
+        .map_err(|error| error.to_string())?;
+    serde_json::to_string(&providers)
+        .map_err(|error| format!("the rule providers do not serialize: {error}"))
+}
+
+/// `PUT /providers/rules/{name}`: re-fetches one rule provider; the next
+/// `rule_providers()` read carries its new `updatedAt`.
+pub async fn update_rule_provider(name: String) -> Result<(), String> {
+    core()?
+        .update_rule_provider(&name)
+        .await
+        .map_err(|error| error.to_string())
+}
+
 /// `GET /proxies/{name}/delay` — or, for a node a provider holds,
 /// `/providers/proxies/{provider}/{name}/healthcheck` — measuring one node in
 /// milliseconds; `0` is mihomo's way of saying it timed out (upstream draws that

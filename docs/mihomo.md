@@ -12,7 +12,7 @@ REST API 和 WebSocket；这个模块是它在 Rust 侧的客户端，TSX 只经
 |---|---|
 | `mihomo/` | `tauri-plugin-mihomo` 0.7.1（commit `7e4fa86`）的 `mihomo.rs` / `models.rs` / `stream.rs` / `error.rs` 分叉，保留 GPL-3.0 头。改动只有三处：去掉 Tauri（`InvokeResponseBody`、`tauri::async_runtime`）、WebSocket 回调改成 `Fn(&str)`、`build_client` 不加载任何 CA（见下）。 |
 | `api/mod.rs` | TSX 看到的类型（`ApiVersion` / `ApiConfigs` / `Traffic` / `Memory` / `ConnectionRow` / `ConnectionsSnapshot` / `NodeDelay` / `SiteTestResult`）与两套实现的 `cfg` 分派。 |
-| `api/endpoints.rs` | 一次请求一个函数：`version` / `configs` / `proxy_view` / `rules` / `delay` / `select` / `patch_config` / `close_connection` / `close_all_connections`；`load_view` 与 `measure`/`latency_settings` 供测试页复用。 |
+| `api/endpoints.rs` | 一次请求一个函数：`version` / `configs` / `proxy_view` / `rules` / `rule_providers` / `update_rule_provider` / `delay` / `select` / `patch_config` / `close_connection` / `close_all_connections`；`load_view` 与 `measure`/`latency_settings` 供测试页复用。 |
 | `api/test.rs` | 测试页后端（`docs/tests.md`）：经混合端口的网站连通性探测（静态 webpki 根 TLS）与按组/全部节点并发延迟测量。 |
 | `api/view.rs` | `GET /proxies` + `GET /providers/proxies` 组装成上游的 `clash_verge_proxy_view::ProxyViewV1`，从 `src-tauri/src/feat/proxy_view.rs:14` 与 `feat/proxy_view/groups.rs` 抄来：同名节点归属哪个 provider、组的顺序、`use` 的作用域都在那里判断，重写一遍会让两个客户端对同一个内核显示不同的列表。 |
 | `api/streams.rs` | 三条推送流：流量（`ws /traffic`）、内存（`ws /memory`）与连接（`ws /connections`，一条 socket 同时喂完整快照和连接数两个 `Signal`），写进 `Signal`。 |
@@ -20,8 +20,8 @@ REST API 和 WebSocket；这个模块是它在 Rust 侧的客户端，TSX 只经
 
 `lib.rs` 里只有一行一个的委托：`mihomo_version` / `mihomo_configs` / `proxy_view` /
 `mihomo_rules` / `mihomo_delay` / `delay_nodes` / `test_delay` / `mihomo_select` /
-`mihomo_patch_config` / `traffic` / `memory` / `connections_count` / `connections` /
-`close_connection` / `close_all_connections`。
+`mihomo_patch_config` / `rule_providers` / `update_rule_provider` / `traffic` / `memory` /
+`connections_count` / `connections` / `close_connection` / `close_all_connections`。
 
 ## 为什么客户端不加载 CA
 
@@ -63,13 +63,18 @@ const snapshot = await Native.connections();
 - `closeConnection(id)` / `closeAllConnections()` 直接调 `DELETE /connections/{id}` 与
   `DELETE /connections`；mihomo 的连接 id 是 UUID（安全字符，路径无需再编码）。关闭后下一帧
   自然反映，页面不需要自己维护删除。
+- 规则提供者（P6）：`ruleProviders()` 走 `GET /providers/rules`，把 `models::RuleProviders`
+  原样序列化为 JSON；`updateRuleProvider(name)` 走 `PUT /providers/rules/{name}`（分叉客户端
+  已有 `update_rule_provider`，30s 超时覆盖内核 20s 的拉取）。页面在更新后重新读两个接口，
+  `updatedAt` 和规则数因此来自内核下一次回答，而不是本地猜测。
 - 内核未运行时页面通过 `coreStatus()` 显示空态；Web 目标没有连接，替身返回空 `Signal`。
 
 ## 验收
 
 1. `cargo test`（默认全绿）：`src/mihomo/models.rs` 用 `tests/fixtures/*.json` 解析真实内核的
-   `/proxies`、`/providers/proxies`、`/connections`，断言 `history[].delay`、`providers[].vehicleType`、
-   连接的 `metadata` / `chains` / `rule` 等字段；`src/api/streams.rs` 用 `connections.json` 验证行展示
+   `/proxies`、`/providers/proxies`、`/connections`、`/providers/rules`，断言 `history[].delay`、
+   `providers[].vehicleType`、规则提供者的 `behavior` / `format` / `type` / `vehicleType` /
+   `ruleCount` / `updatedAt`、连接的 `metadata` / `chains` / `rule` 等字段；`src/api/streams.rs` 用 `connections.json` 验证行展示
    字段、两帧差分速率/新连接速率 0、非连接帧（错误对象/缺字段）被忽略；`src/api/view.rs` 断言组顺序
    与 provider 作用域。夹具由 `scripts/mihomo-fixtures.sh` 从本机的内核现场拍下来（内核在
    `.tmp/core/verge-mihomo`，不进仓库）。

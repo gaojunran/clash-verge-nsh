@@ -406,6 +406,17 @@ impl Native {
         api::rules().await
     }
 
+    /// `GET /providers/rules`: the rule providers as JSON, for the rules
+    /// page's provider dialog.
+    pub async fn rule_providers() -> Result<String, String> {
+        api::rule_providers().await
+    }
+
+    /// `PUT /providers/rules/{name}`: re-fetches one rule provider.
+    pub async fn update_rule_provider(name: String) -> Result<(), String> {
+        api::update_rule_provider(name).await
+    }
+
     /// Measures one node of the proxies page and resolves with its delay in
     /// milliseconds (`0`: it timed out), using `verge.yaml`'s test URL and timeout.
     /// `provider` is the provider `ProxyViewV1` names for that node, or empty for a

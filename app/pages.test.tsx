@@ -566,8 +566,10 @@ test("the connections page draws live rows and filters them by host, rule or cha
   expect(app.texts()).toContain("example.com:443");
   expect(app.texts()).toContain("Rule(DOMAIN-SUFFIX,example.com)");
   expect(app.texts()).toContain("Select / node-a");
-  expect(app.texts()).toContain("↑ 1.0 KB · 512 B/s");
-  expect(app.texts()).toContain("↓ 2.0 KB · 1.0 KB/s");
+  expect(app.texts()).toContain("↑ 1.0 KB");
+  expect(app.texts()).toContain("↓ 2.0 KB");
+  expect(app.texts()).toContain("512 B/s");
+  expect(app.texts()).toContain("1.0 KB/s");
   expect(app.texts()).toContain("HTTPS(tcp)");
   expect(app.texts()).toContain("curl");
   expect(app.texts().some((text) => /^\d\d-\d\d \d\d:\d\d:\d\d$/.test(text))).toBe(true);
@@ -593,6 +595,116 @@ test("the connections page draws live rows and filters them by host, rule or cha
   await app.press("id:connections-close-all");
   await app.waitUntil(() => closeAllCalls === 1);
   expect(closeAllCalls).toBe(1);
+});
+
+test("the connections page sorts by column headers and toggles direction", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.coreStatus": RUNNING,
+      "Native.connections": async () => CONNECTIONS,
+    }),
+  });
+  await app.press("id:route-connections");
+  await app.waitFor("id:connection-c-1");
+  await app.waitFor("id:connection-c-2");
+  const top = (id: string) => app.layout(id)!.y;
+  // Default order is start time descending (c-2 started later).
+  expect(top("id:connection-c-2")).toBeLessThan(top("id:connection-c-1"));
+
+  // Upload: c-1 has 1.0 KB, c-2 has 100 B. First click sorts ascending.
+  await app.press("id:connections-header-upload");
+  await app.waitUntil(() => top("id:connection-c-2") < top("id:connection-c-1"));
+  await app.press("id:connections-header-upload");
+  await app.waitUntil(() => top("id:connection-c-1") < top("id:connection-c-2"));
+  // A different header starts its own ascending sort: download speeds 1 KB/s vs 0.
+  await app.press("id:connections-header-dlSpeed");
+  await app.waitUntil(() => top("id:connection-c-2") < top("id:connection-c-1"));
+  await app.press("id:connections-header-dlSpeed");
+  await app.waitUntil(() => top("id:connection-c-1") < top("id:connection-c-2"));
+  // Third click clears sorting and returns to the newest-first default.
+  await app.press("id:connections-header-dlSpeed");
+  await app.waitUntil(() => top("id:connection-c-2") < top("id:connection-c-1"));
+});
+
+test("the connections page hides columns, persists the choice and resets it", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    storage: { "connection-table-visibility": JSON.stringify({ chains: false }) },
+    modules: modules({
+      "Native.coreStatus": RUNNING,
+      "Native.connections": async () => CONNECTIONS,
+    }),
+  });
+  await app.press("id:route-connections");
+  await app.waitFor("id:connection-c-1");
+  await app.waitUntil(() => !app.shows("id:connections-header-chains"));
+  expect(app.texts()).not.toContain("Select / node-a");
+
+  await app.press("id:connections-columns");
+  await app.waitFor("id:connections-columns-dialog");
+  expect(app.accessibility("id:connections-column-chains")?.checked).toBe("false");
+  await app.press("id:connections-column-chains");
+  await app.waitUntil(() => app.shows("id:connections-header-chains"));
+  expect(JSON.parse(app.storage()["connection-table-visibility"])).toEqual({});
+
+  await app.press("id:connections-column-dlSpeed");
+  await app.waitUntil(() => !app.shows("id:connections-header-dlSpeed"));
+  expect(JSON.parse(app.storage()["connection-table-visibility"])).toEqual({ dlSpeed: false });
+
+  await app.press("id:connections-columns-reset");
+  await app.waitUntil(() => app.shows("id:connections-header-dlSpeed"));
+  expect(JSON.parse(app.storage()["connection-table-visibility"])).toEqual({});
+  await app.press("id:connections-columns-close");
+  await app.waitUntil(() => !app.shows("id:connections-columns-dialog"));
+});
+
+test("the connections page toggles pause and resume from the header", async () => {
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.coreStatus": RUNNING,
+      "Native.connections": async () => CONNECTIONS,
+    }),
+  });
+  await app.press("id:route-connections");
+  await app.waitFor("id:connection-c-1");
+
+  await app.press("id:connections-pause");
+  await app.waitFor("text:Paused");
+  expect(app.accessibility("id:connections-pause")?.label).toBe("Resume");
+  expect(app.shows("id:connection-c-1")).toBe(true);
+
+  await app.press("id:connections-pause");
+  await app.waitUntil(() => !app.shows("text:Paused"));
+  expect(app.accessibility("id:connections-pause")?.label).toBe("Pause");
+  expect(app.shows("id:connection-c-1")).toBe(true);
+});
+
+test("clicking a connection row opens its detail dialog and closes it from there", async () => {
+  const closed: string[] = [];
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.coreStatus": RUNNING,
+      "Native.connections": async () => CONNECTIONS,
+      "Native.closeConnection": async (id: string) => {
+        closed.push(id);
+      },
+    }),
+  });
+  await app.press("id:route-connections");
+  await app.waitFor("id:connection-c-1");
+  await app.press("id:connection-open-c-1");
+  await app.waitFor("id:connection-detail-dialog");
+  expect(app.texts()).toContain("Connection Details");
+  expect(app.texts()).toContain("127.0.0.1:50000");
+  expect(app.texts()).toContain("93.184.216.34:443");
+  expect(app.texts()).toContain("Rule(DOMAIN-SUFFIX,example.com)");
+  await app.press("id:connection-detail-close-connection");
+  await app.waitUntil(() => closed.length === 1);
+  expect(closed).toEqual(["c-1"]);
+  await app.waitUntil(() => !app.shows("id:connection-detail-dialog"));
 });
 
 test("the connections page shows the empty state when the core is not running", async () => {
@@ -1617,6 +1729,79 @@ test("the rules page lists the core's rules and filters them by payload", async 
   await app.type("id:rules-search", "no-such-rule");
   await app.waitFor("text:No matching rules");
   expect(app.shows("id:rule-1")).toBe(false);
+});
+
+test("the rules page opens rule providers and updates one", async () => {
+  const RULES = {
+    rules: [
+      { type: "DomainSuffix", index: 0, payload: "github.com", proxy: "Proxy", size: 0 },
+      { type: "RuleSet", index: 1, payload: "fixture-domain", proxy: "DIRECT", size: 0 },
+    ],
+  };
+  let updatedAt = "2026-12-15T04:00:00Z";
+  let ruleCount = 2;
+  const updated: string[] = [];
+  const providerPayload = () =>
+    JSON.stringify({
+      providers: {
+        "fixture-http": {
+          behavior: "Classical",
+          format: "TextRule",
+          name: "fixture-http",
+          ruleCount: 2,
+          type: "Rule",
+          vehicleType: "HTTP",
+          updatedAt,
+        },
+        "fixture-domain": {
+          behavior: "Domain",
+          format: "YamlRule",
+          name: "fixture-domain",
+          ruleCount,
+          type: "Rule",
+          vehicleType: "File",
+          updatedAt,
+        },
+      },
+    });
+  const app = await open("./App.tsx", {
+    ...DESKTOP,
+    modules: modules({
+      "Native.mihomoRules": async () => JSON.stringify(RULES),
+      "Native.ruleProviders": async () => providerPayload(),
+      "Native.updateRuleProvider": async (name: string) => {
+        updated.push(name);
+        updatedAt = "2026-12-15T05:30:00Z";
+        ruleCount = 3;
+      },
+    }),
+  });
+
+  await app.press("id:route-rules");
+  await app.waitFor("id:rules-page");
+  await app.waitFor("id:rules-providers-open");
+  await app.press("id:rules-providers-open");
+  await app.waitFor("id:rules-providers-dialog");
+  expect(app.texts()).toContain("fixture-domain");
+  expect(app.texts()).toContain("fixture-http");
+  expect(app.texts()).toContain("Type: Rule");
+  expect(app.texts()).toContain("Vehicle: File");
+  expect(app.texts()).toContain("Vehicle: HTTP");
+  expect(app.texts()).toContain("2 Rules");
+  const updatedTexts = () => app.texts().filter((text) => text.startsWith("Update At:"));
+  const beforeTexts = updatedTexts();
+  expect(beforeTexts.length).toBe(2);
+  expect(beforeTexts.every((text) => text.includes("2026-12-15"))).toBe(true);
+
+  await app.press("id:rule-provider-update-fixture-domain");
+  await app.waitUntil(() => updated.length === 1);
+  expect(updated).toEqual(["fixture-domain"]);
+  await app.waitUntil(() => app.texts().includes("3 Rules"));
+  await app.waitUntil(() =>
+    updatedTexts().length === 2 && updatedTexts().every((text) => !beforeTexts.includes(text)),
+  );
+  await app.press("id:rules-providers-close");
+  await app.waitUntil(() => !app.shows("id:rules-providers-dialog"));
 });
 
 test("the rules page shows empty and failed states, and retry reloads the rules", async () => {

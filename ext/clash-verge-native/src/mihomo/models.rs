@@ -1161,7 +1161,7 @@ mod tests {
                 }
             };
         }
-        fixtures!("proxies", "providers", "connections")
+        fixtures!("proxies", "providers", "connections", "rule-providers")
     }
 
     #[test]
@@ -1214,6 +1214,27 @@ mod tests {
             providers.providers["fixture-provider"].updated_at.is_some(),
             true
         );
+    }
+
+    #[test]
+    fn a_rule_provider_says_what_kind_it_is_and_how_many_rules_it_holds() {
+        let providers: RuleProviders =
+            serde_json::from_str(fixture("rule-providers")).expect("the core's own shape");
+
+        let domain = &providers.providers["fixture-domain"];
+        assert_eq!(domain.name, "fixture-domain");
+        assert_eq!(domain.provider_type, ProviderType::Rule);
+        assert_eq!(domain.vehicle_type, VehicleType::File);
+        assert_eq!(domain.behavior, RuleBehavior::Domain);
+        assert_eq!(domain.format, RuleFormat::Yaml);
+        assert_eq!(domain.rule_count, 2);
+        assert!(domain.updated_at.contains('T'), "RFC 3339: {:?}", domain.updated_at);
+
+        let http = &providers.providers["fixture-http"];
+        assert_eq!(http.vehicle_type, VehicleType::HTTP);
+        assert_eq!(http.behavior, RuleBehavior::Classical);
+        assert_eq!(http.format, RuleFormat::Text);
+        assert_eq!(http.rule_count, 2);
     }
 
     #[test]

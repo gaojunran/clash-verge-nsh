@@ -24,8 +24,15 @@ port=18797
 web=18080
 tunnel=18081
 
+# The core's unix socket path must stay under Unix's 108-byte limit; long
+# worktrees fall back to a short directory outside the project.
+abs_work="$(pwd)/$work"
+if [ $(( ${#abs_work} + 18 )) -ge 108 ]; then
+  work=/tmp/opencode/mihomo-fixtures
+fi
+
 rm -rf "$work"
-mkdir -p "$work/providers" "$work/www" "$out"
+mkdir -p "$work/providers" "$work/rules" "$work/www" "$out"
 sock=$(cd "$work" && pwd)/verge-mihomo.sock
 
 # A core with every shape the fixtures need: two proxies of its own, a select
@@ -52,7 +59,22 @@ proxy-groups:
   - {name: Select, type: select, proxies: [node-a, node-b, DIRECT]}
   - {name: Auto, type: url-test, proxies: [node-a, node-b], url: "http://127.0.0.1:$web/", interval: 600}
   - {name: FromProvider, type: select, use: [fixture-provider]}
+rule-providers:
+  fixture-domain:
+    type: file
+    behavior: domain
+    format: yaml
+    path: ./rules/domain.yaml
+  fixture-http:
+    type: http
+    behavior: classical
+    format: text
+    url: http://127.0.0.1:$web/rules/classical.txt
+    path: ./rules/classical.txt
+    interval: 86400
 rules:
+  - RULE-SET,fixture-domain,DIRECT
+  - RULE-SET,fixture-http,DIRECT
   - MATCH,DIRECT
 YAML
 
@@ -60,6 +82,17 @@ cat >"$work/providers/fixture.yaml" <<YAML
 proxies:
   - {name: provider-node, type: http, server: 127.0.0.1, port: $web, udp: true}
 YAML
+
+cat >"$work/rules/domain.yaml" <<YAML
+payload:
+  - '+.example.com'
+  - '+.example.org'
+YAML
+
+cat >"$work/rules/classical.txt" <<'TEXT'
+DOMAIN,ads.example.com
+DOMAIN-SUFFIX,tracking.example.org
+TEXT
 
 # The delay test reads one page from it; nothing else does.
 printf '<!doctype html><title>fixture</title>\n' >"$work/www/index.html"
@@ -129,6 +162,7 @@ transfer_pid= tunnel_pid=
 
 curl -fsS --unix-socket "$sock" http://localhost/proxies | jq . >"$out/proxies.json"
 curl -fsS --unix-socket "$sock" http://localhost/providers/proxies | jq . >"$out/providers.json"
+curl -fsS --unix-socket "$sock" http://localhost/providers/rules | jq . >"$out/rule-providers.json"
 # The logrus lines the core wrote during the run (debug includes `[Rule]` and `[TCP]`).
 cp "$work/core.log" "$out/core.log"
 
