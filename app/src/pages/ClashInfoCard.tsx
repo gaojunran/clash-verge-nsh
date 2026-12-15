@@ -21,6 +21,7 @@ import { IconButton } from "../components/IconButton";
 type Version = Awaited<ReturnType<typeof Native.mihomoVersion>>;
 type Configs = Awaited<ReturnType<typeof Native.mihomoConfigs>>;
 type Status = ReturnType<typeof Native.coreStatus>;
+type AppInfo = ReturnType<typeof Native.appInfo>;
 
 function formatUptime(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
@@ -39,10 +40,12 @@ export function ClashInfoCard(props: {
   configs: Configs | null;
   status: Status;
   failure: string;
+  info: AppInfo;
+  corePath: string;
   onReload: () => void;
 }) {
-  const info = Native.appInfo();
-  const corePath = Native.corePath();
+  const info = props.info;
+  const corePath = props.corePath;
   const now = signal(Math.floor(Date.now() / 1000));
   const installed = signal("");
   const busy = signal(false);

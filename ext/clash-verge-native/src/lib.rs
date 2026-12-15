@@ -47,6 +47,24 @@ const MANIFEST: &str = include_str!("../Cargo.toml");
 /// Third-party notices shown by the about card and shipped with the app.
 const THIRD_PARTY_NOTICES: &str = include_str!("../../../NOTICE");
 
+/// Runs page data reads away from the engine thread so a route switch paints
+/// before YAML, file or serialization work can hold the frame loop.
+#[cfg(not(target_arch = "wasm32"))]
+async fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    nsh_core::element::blocking(work)
+        .await
+        .map_err(|error| format!("the background read failed: {error}"))
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    Ok(work())
+}
+
 /// What the shell asks the native side.
 #[module]
 pub struct Native;
@@ -99,6 +117,41 @@ impl Native {
     /// store keeps rather than a hand-picked few.
     pub fn verge() -> String {
         store::verge_json()
+    }
+
+    /// [`Self::verge`] read off the engine thread for page mounts.
+    pub async fn load_verge() -> Result<String, String> {
+        off_thread(store::verge_json).await
+    }
+
+    /// [`Self::app_info`] read off the engine thread for page mounts.
+    pub async fn load_app_info() -> Result<AppInfo, String> {
+        off_thread(store::app_info).await
+    }
+
+    /// [`Self::clash_config`] read off the engine thread for page mounts.
+    pub async fn load_clash_config() -> Result<String, String> {
+        off_thread(store::clash_json).await
+    }
+
+    /// [`Self::core_path`] resolved off the engine thread for page mounts.
+    pub async fn load_core_path() -> Result<String, String> {
+        off_thread(core::path).await
+    }
+
+    /// [`Self::system_info`] read off the engine thread for page mounts.
+    pub async fn load_system_info() -> Result<system::SystemInfo, String> {
+        off_thread(system::system_info).await
+    }
+
+    /// [`Self::profile_summary`] read off the engine thread for page mounts.
+    pub async fn load_profile_summary() -> Result<render::ProfileSummary, String> {
+        off_thread(render::summary).await
+    }
+
+    /// [`Self::system_language`] resolved off the engine thread for page mounts.
+    pub async fn load_system_language() -> Result<String, String> {
+        off_thread(|| clash_verge_i18n::system_language().into_owned()).await
     }
 
     /// Merges `patch` — a JSON object of `verge.yaml` fields — into the store,

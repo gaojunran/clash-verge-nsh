@@ -76,7 +76,7 @@ export function UpdateCard() {
       error.set(errorMessage(failure));
     }
   };
-  void check();
+  setTimeout(() => void check(), 0);
 
   const percent = () => {
     const all = total();

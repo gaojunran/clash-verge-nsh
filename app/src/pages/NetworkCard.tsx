@@ -34,13 +34,15 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function NetworkCard() {
-  const verge = parseObject(Native.verge());
+type AppInfo = ReturnType<typeof Native.appInfo>;
+
+export function NetworkCard(props: { verge: Record<string, unknown>; info: AppInfo }) {
+  const verge = props.verge;
   const systemProxy = signal(verge.enable_system_proxy === true);
   const tunEnabled = signal(verge.enable_tun_mode === true);
   const service = signal<ServiceState | null>(null);
   const coreMode = signal(Native.coreStatus().mode);
-  const port = signal(Native.appInfo().mixedPort);
+  const port = signal(props.info.mixedPort);
   const error = signal("");
   const systemBusy = signal(false);
   const tunBusy = signal(false);
@@ -60,7 +62,7 @@ export function NetworkCard() {
 
   const syncTunFromVerge = async () => {
     try {
-      const latest = parseObject(await Native.verge());
+      const latest = parseObject(await Native.loadVerge());
       if ("enable_tun_mode" in latest) tunEnabled.set(latest.enable_tun_mode === true);
       else if (service()?.state !== "installed") tunEnabled.set(false);
     } catch {
@@ -70,7 +72,9 @@ export function NetworkCard() {
 
   const tick = setInterval(() => {
     coreMode.set(Native.coreStatus().mode);
-    port.set(Native.appInfo().mixedPort);
+    void Native.loadAppInfo()
+      .then((next) => port.set(next.mixedPort))
+      .catch(() => {});
   }, 1000);
   cleanup(() => clearInterval(tick));
 

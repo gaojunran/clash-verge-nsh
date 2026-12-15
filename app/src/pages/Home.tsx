@@ -14,7 +14,7 @@ import settingsIcon from "../../assets/icons/nav/settings.svg";
 import { HomeCardsDialog } from "../components/HomeCardsDialog";
 import { IconButton } from "../components/IconButton";
 import { PageHeader } from "../components/PageHeader";
-import { type HomeCardKey, parseHomeCards } from "../home-cards";
+import { DEFAULT_HOME_CARDS, type HomeCardKey, parseHomeCards } from "../home-cards";
 import { coreStartVersion } from "../core-start";
 import { profileSummaryVersion } from "../profile-summary";
 import { type ProxyGroup, type ProxyView } from "../proxy-view";
@@ -33,9 +33,29 @@ import { UpdateCard } from "./UpdateCard";
 type Version = Awaited<ReturnType<typeof Native.mihomoVersion>>;
 type Configs = Awaited<ReturnType<typeof Native.mihomoConfigs>>;
 type Status = ReturnType<typeof Native.coreStatus>;
+type Summary = ReturnType<typeof Native.profileSummary>;
+type AppInfo = ReturnType<typeof Native.appInfo>;
+type SystemInfo = ReturnType<typeof Native.systemInfo>;
+
+const EMPTY_SUMMARY: Summary = {
+  current: null,
+  items: [],
+  chain: { merge: "", script: "", rules: "", proxies: "", groups: "" },
+};
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function parseObject(text: string): Record<string, unknown> {
+  try {
+    const value = JSON.parse(text);
+    return value !== null && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
 }
 
 export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: () => void }) {
@@ -43,10 +63,15 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
   const configs = signal<Configs | null>(null);
   const view = signal<ProxyView | null>(null);
   const status = signal<Status>(Native.coreStatus());
-  const profiles = signal(Native.profileSummary());
+  const profiles = signal<Summary>(EMPTY_SUMMARY);
+  const verge = signal<Record<string, unknown>>({});
+  const info = signal<AppInfo | null>(null);
+  const corePath = signal("");
+  const systemInfo = signal<SystemInfo | null>(null);
   const failure = signal("");
   const busy = signal(false);
-  const cards = signal(parseHomeCards(Native.verge()));
+  const cards = signal<Record<string, boolean>>({ ...DEFAULT_HOME_CARDS });
+  const ready = signal(false);
   const cardsOpen = signal(false);
   const cardsBusy = signal(false);
   const cardsError = signal("");
@@ -54,7 +79,9 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
   let lastRaw = "";
   const load = async () => {
     // profiles.yaml can change on the profiles page while this page is mounted.
-    profiles.set(Native.profileSummary());
+    void Native.loadProfileSummary()
+      .then((next) => profiles.set(next))
+      .catch(() => {});
     try {
       const [reported, settings, raw] = await Promise.all([
         Native.mihomoVersion(),
@@ -73,6 +100,38 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
       failure.set(errorMessage(error));
     }
   };
+
+  let active = true;
+  let pageLoaded = false;
+  const loadPage = async () => {
+    try {
+      const [summary, vergeRaw, appInfo, path, machine] = await Promise.all([
+        Native.loadProfileSummary(),
+        Native.loadVerge(),
+        Native.loadAppInfo(),
+        Native.loadCorePath(),
+        Native.loadSystemInfo(),
+      ]);
+      if (!active) return;
+      profiles.set(summary);
+      verge.set(parseObject(vergeRaw));
+      cards.set(parseHomeCards(vergeRaw));
+      info.set(appInfo);
+      corePath.set(path);
+      systemInfo.set(machine);
+      ready.set(true);
+    } catch (error) {
+      if (!active) return;
+      failure.set(errorMessage(error));
+    }
+    pageLoaded = true;
+    void load();
+  };
+  const timer = setTimeout(() => void loadPage(), 0);
+  cleanup(() => {
+    active = false;
+    clearTimeout(timer);
+  });
 
   // The core is another process: it starts, restarts and stops under the app, and this
   // page is the one that says what it is doing, so the read follows it. The whole
@@ -115,7 +174,7 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
   effect(() => {
     profileSummaryVersion();
     coreStartVersion();
-    void load();
+    if (pageLoaded) void load();
   });
 
   const switchMode = async (mode: string) => {
@@ -231,7 +290,7 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
             <View class="col-span-12">
               <UpdateCard />
             </View>
-            <If when={shows("profile")}>
+            <If when={shows("profile") && ready()}>
               <View class="col-span-6">
                 <HomeProfileCard summary={profiles} onOpenProfiles={props.onOpenProfiles} />
               </View>
@@ -248,9 +307,9 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
               </View>
             </If>
 
-            <If when={shows("network")}>
+            <If when={shows("network") && ready() && info()}>
               <View class="col-span-6">
-                <NetworkCard />
+                <NetworkCard verge={verge()} info={info()!} />
               </View>
             </If>
             <If when={shows("mode")}>
@@ -276,20 +335,22 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
               </View>
             </If>
 
-            <If when={shows("clashinfo")}>
+            <If when={shows("clashinfo") && ready() && info()}>
               <View class="col-span-6">
                 <ClashInfoCard
                   version={version()}
                   configs={configs()}
                   status={status()}
                   failure={failure()}
+                  info={info()!}
+                  corePath={corePath()}
                   onReload={() => void load()}
                 />
               </View>
             </If>
-            <If when={shows("systeminfo")}>
+            <If when={shows("systeminfo") && ready() && systemInfo()}>
               <View class="col-span-6">
-                <SystemInfoCard onOpenSettings={props.onOpenSettings} />
+                <SystemInfoCard info={systemInfo()!} onOpenSettings={props.onOpenSettings} />
               </View>
             </If>
           </View>

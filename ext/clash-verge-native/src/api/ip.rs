@@ -331,7 +331,9 @@ pub async fn ip_info(refresh: bool) -> Result<IpInfo, String> {
         return Ok(cached.clone());
     }
     let proxy = proxy_settings();
-    let client = client_for(&proxy)?;
+    let client = nsh_core::element::blocking(move || client_for(&proxy))
+        .await
+        .map_err(|error| format!("the IP info client task failed: {error}"))??;
     let info = fetch_first(&client, &upstream_sources()).await?;
     *cache = Some(info.clone());
     Ok(info)

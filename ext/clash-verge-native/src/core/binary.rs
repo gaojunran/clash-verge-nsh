@@ -20,6 +20,41 @@ pub fn resolve(paths: &Paths, name: &str) -> Result<PathBuf, String> {
     resolve_from(std::env::var_os(ENV), paths, name)
 }
 
+/// Where the core binary is without unpacking the bundled one: safe for a path
+/// display on a page while a start is still materializing it elsewhere.
+pub fn locate(paths: &Paths, name: &str) -> Result<PathBuf, String> {
+    locate_from(std::env::var_os(ENV), paths, name)
+}
+
+fn locate_from(
+    named: Option<std::ffi::OsString>,
+    paths: &Paths,
+    name: &str,
+) -> Result<PathBuf, String> {
+    if let Some(path) = named.map(PathBuf::from) {
+        // A variable that names nothing is a typo, not an invitation to guess: say so
+        // rather than silently running a different core than the one asked for.
+        return match is_executable(&path) {
+            true => Ok(path),
+            false => Err(format!(
+                "{ENV} names {}, which is not an executable file",
+                path.display()
+            )),
+        };
+    }
+    let managed = paths.core_binary(name);
+    if is_executable(&managed) {
+        return Ok(managed);
+    }
+    if let Some(found) = search_path(name) {
+        return Ok(found);
+    }
+    Err(format!(
+        "no {name} core: put one in {} or name one in {ENV}",
+        managed.display()
+    ))
+}
+
 /// [`resolve`] with the variable already read, so a test says what it names rather than
 /// writing to the process's environment.
 fn resolve_from(
@@ -40,18 +75,7 @@ fn resolve_from(
     }
 
     super::bundled::ensure(paths, name)?;
-    let managed = paths.core_binary(name);
-    if is_executable(&managed) {
-        return Ok(managed);
-    }
-    if let Some(found) = search_path(name) {
-        return Ok(found);
-    }
-
-    Err(format!(
-        "no {name} core: put one in {} or name one in {ENV}",
-        managed.display()
-    ))
+    locate_from(None, paths, name)
 }
 
 /// The version a binary reports (`Mihomo Meta v1.19.30 linux amd64 with go1.22`): its

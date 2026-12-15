@@ -58,7 +58,9 @@ pub async fn configs() -> Result<ApiConfigs, String> {
 /// the groups their order; without it the view uses the core's.
 pub async fn proxy_view() -> Result<String, String> {
     let view = load_view().await?;
-    serde_json::to_string(&view)
+    nsh_core::element::blocking(move || serde_json::to_string(&view))
+        .await
+        .map_err(|error| format!("the proxy view task failed: {error}"))?
         .map_err(|error| format!("the proxy view does not serialize: {error}"))
 }
 
