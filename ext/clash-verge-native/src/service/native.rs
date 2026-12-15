@@ -2172,29 +2172,60 @@ mod tests {
 mod platform_live_tests {
     use super::*;
 
-    fn print_interfaces() {
-        let output = if cfg!(windows) {
-            std::process::Command::new("ipconfig")
-                .args(["/all"])
-                .output()
-        } else {
-            std::process::Command::new("ifconfig").output()
-        };
-        if let Ok(output) = output {
-            let text = String::from_utf8_lossy(&output.stdout);
-            let interesting: Vec<&str> = text
-                .lines()
-                .filter(|line| {
-                    line.starts_with(|c: char| !c.is_whitespace())
-                        || line.contains("utun")
-                        || line.contains("TUN")
-                        || line.contains("tun")
-                })
-                .take(120)
-                .collect();
-            println!("-- interfaces --\n{}", interesting.join("\n"));
+    #[cfg(target_os = "macos")]
+    fn interface_names() -> Vec<String> {
+        std::process::Command::new("ifconfig")
+            .arg("-l")
+            .output()
+            .map(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn interface_names() -> Vec<String> {
+        Vec::new()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn print_interface(name: &str) {
+        if let Ok(output) = std::process::Command::new("ifconfig").arg(name).output() {
+            println!(
+                "-- ifconfig {name} --\n{}",
+                String::from_utf8_lossy(&output.stdout).trim_end()
+            );
         }
     }
+
+    #[cfg(not(target_os = "macos"))]
+    fn print_interface(_name: &str) {}
+
+    #[cfg(target_os = "macos")]
+    fn print_tun_routes(new_utun: &[String]) {
+        if let Ok(output) = std::process::Command::new("netstat")
+            .args(["-rn", "-f", "inet"])
+            .output()
+        {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let routes: Vec<&str> = text
+                .lines()
+                .filter(|line| {
+                    new_utun.iter().any(|name| line.contains(name.as_str()))
+                        || line.contains("198.18.")
+                        || line.contains("default")
+                })
+                .take(80)
+                .collect();
+            println!("-- routes --\n{}", routes.join("\n"));
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn print_tun_routes(_new_utun: &[String]) {}
 
     #[tokio::test]
     #[ignore = "live service E2E: run via .github/workflows/service-e2e.yml"]
@@ -2229,11 +2260,19 @@ mod platform_live_tests {
             macos_proxy: None,
         };
         let tun_mode = std::env::var("NSH_SERVICE_E2E_TUN").ok().as_deref() == Some("1");
+        let before_interfaces = if tun_mode {
+            interface_names()
+        } else {
+            Vec::new()
+        };
+        if tun_mode {
+            println!("-- interfaces before --\n{}", before_interfaces.join(" "));
+        }
         let started = match start_clash(&paths, &credentials, &request).await {
             Ok(started) => started,
             Err(error) if tun_mode => {
                 println!("TUN_RESULT: FAILED start: {error}");
-                print_interfaces();
+                println!("-- interfaces after --\n{}", interface_names().join(" "));
                 return;
             }
             Err(error) => panic!("service start failed: {error}"),
@@ -2253,7 +2292,7 @@ mod platform_live_tests {
                         .map(|logs| logs.join("\n"))
                         .unwrap_or_else(|log_error| format!("logs unavailable: {log_error}"));
                     println!("TUN_RESULT: FAILED core /version: {error}\n{logs}");
-                    print_interfaces();
+                    println!("-- interfaces after --\n{}", interface_names().join(" "));
                     let _ = stop_clash(&paths, &credentials, &proof).await;
                     return;
                 }
@@ -2280,12 +2319,28 @@ mod platform_live_tests {
         }
         println!("service status active: pid={pid}, logs={}", logs.len());
         if tun_mode {
-            print_interfaces();
-            let utun = std::process::Command::new("ifconfig")
-                .output()
-                .map(|output| String::from_utf8_lossy(&output.stdout).contains("utun"))
-                .unwrap_or(false);
-            println!("TUN_RESULT: {} (utun_present={utun})", if utun { "OK" } else { "NO_UTUN" });
+            let after_interfaces = interface_names();
+            println!("-- interfaces after --\n{}", after_interfaces.join(" "));
+            let new_interfaces: Vec<String> = after_interfaces
+                .iter()
+                .filter(|name| !before_interfaces.contains(name))
+                .cloned()
+                .collect();
+            let new_utun: Vec<String> = new_interfaces
+                .iter()
+                .filter(|name| name.starts_with("utun"))
+                .cloned()
+                .collect();
+            println!("-- new interfaces --\n{}", new_interfaces.join(" "));
+            for name in &new_utun {
+                print_interface(name);
+            }
+            print_tun_routes(&new_utun);
+            println!(
+                "TUN_RESULT: {} (new_utun={})",
+                if new_utun.is_empty() { "FAILED" } else { "OK" },
+                new_utun.join(",")
+            );
         } else {
             assert!(!logs.is_empty(), "core logs should arrive through the service");
         }
