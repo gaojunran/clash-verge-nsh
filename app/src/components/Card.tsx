@@ -1,18 +1,9 @@
-// Upstream's `EnhancedCard` (`src/components/home/enhanced-card.tsx`): a header of an
-// icon plate, an 18/500 title and the card's actions over a divider, then the body.
+// A grouped surface (`docs/native-design-plan.md` §3.4/§5.2): a single-color icon,
+// a title and optional actions over the body, with no colored plate or title divider.
 import { type ImageAsset, type JSX, Text, View } from "nsh";
 import { Icon } from "./Icon";
 
 export type Tone = "primary" | "secondary" | "info" | "success" | "warning" | "error";
-
-const PLATE: Record<Tone, string> = {
-  primary: "bg-primary/12",
-  secondary: "bg-secondary/12",
-  info: "bg-info/12",
-  success: "bg-success/12",
-  warning: "bg-warning/12",
-  error: "bg-destructive/12",
-};
 
 export const TINT: Record<Tone | "neutral", string> = {
   neutral: "tint-muted-foreground",
@@ -36,24 +27,20 @@ export function Card(props: {
   testID?: string;
   children: JSX.Element;
 }) {
-  const tone = () => props.tone ?? "primary";
   return (
-    <View testID={props.testID} class="h-full rounded-2xl bg-card">
-      <View class="flex-row items-center border-b border-border px-4 py-2">
-        <View
-          accessibilityLabel={props.iconLabel}
-          class={`mr-3 size-[38px] shrink-0 items-center justify-center rounded-xl ${PLATE[tone()]}`}
-        >
-          <Icon src={props.icon} class={TINT[props.iconTone ?? tone()]} />
+    <View testID={props.testID} class="h-full rounded-(--radius-surface) bg-surface">
+      <View class="flex-row items-center gap-2 px-3 pt-2.5 pb-1.5">
+        <View accessibilityLabel={props.iconLabel} class="size-4 shrink-0 items-center justify-center">
+          <Icon src={props.icon} size={16} class={TINT[props.iconTone ?? "neutral"]} />
         </View>
-        <Text class="flex-1 text-lg font-medium text-card-foreground" style={{ numberOfLines: 1 }}>
+        <Text class="flex-1 text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>
           {props.title}
         </Text>
         <If when={props.action}>
-          <View class="ml-4 shrink-0 flex-row items-center gap-2">{props.action}</View>
+          <View class="ml-2 shrink-0 flex-row items-center gap-2">{props.action}</View>
         </If>
       </View>
-      <View class={props.noPadding ? "" : "p-4"}>{props.children}</View>
+      <View class={props.noPadding ? "" : "px-3 pb-3"}>{props.children}</View>
     </View>
   );
 }

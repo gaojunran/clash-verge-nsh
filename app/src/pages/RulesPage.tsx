@@ -32,22 +32,23 @@ interface RuleRow {
   proxy: string;
 }
 
-// Upstream's `rule-item.tsx`: the proxy name picks its color from the character
-// code sum over this list.
-const PROXY_COLORS = [
-  "text-primary",
-  "text-secondary",
-  "text-info",
-  "text-warning",
-  "text-success",
+// Upstream's `rule-item.tsx` proxy colors, reduced to a small status dot beside
+// the (neutral) proxy name (`docs/native-design-plan.md` §3.4).
+const PROXY_DOT_COLORS = [
+  "bg-primary",
+  "bg-secondary",
+  "bg-info",
+  "bg-warning",
+  "bg-success",
 ] as const;
 
-function proxyColor(proxy: string): string {
-  if (proxy === "REJECT" || proxy === "REJECT-DROP") return "text-destructive";
-  if (proxy === "DIRECT") return "text-foreground";
+function proxyDotColor(proxy: string): string {
+  if (!proxy) return "bg-muted-foreground/50";
+  if (proxy === "REJECT" || proxy === "REJECT-DROP") return "bg-destructive";
+  if (proxy === "DIRECT") return "bg-muted-foreground";
   let sum = 0;
   for (let i = 0; i < proxy.length; i++) sum += proxy.charCodeAt(i);
-  return PROXY_COLORS[sum % PROXY_COLORS.length];
+  return PROXY_DOT_COLORS[sum % PROXY_DOT_COLORS.length];
 }
 
 function parseRules(raw: string): RuleRow[] {
@@ -65,14 +66,14 @@ function RuleItem(props: { item: () => RuleRow }) {
   return (
     <View
       testID={`rule-${row().lineNo}`}
-      class="flex-row border-b border-border px-2 py-1"
+      class="min-h-(--row-height) flex-row border-b border-separator px-2 py-1.5"
     >
-      <Text class="mr-4 w-[30px] shrink-0 text-center text-sm leading-7 text-muted-foreground">
+      <Text class="mr-4 w-[30px] shrink-0 pt-0.5 text-center text-xs leading-5 text-muted-foreground">
         {String(row().lineNo)}
       </Text>
       <View class="min-w-0 flex-1" selectable>
         <Text
-          class="text-base text-foreground"
+          class="text-sm text-foreground"
           style={{ numberOfLines: 1 }}
         >
           {row().payload || "-"}
@@ -81,12 +82,15 @@ function RuleItem(props: { item: () => RuleRow }) {
           <View class="min-w-[120px] shrink-0 items-start">
             <TypeBadge label={row().type} />
           </View>
-          <Text
-            class={`flex-1 text-sm ${proxyColor(row().proxy)}`}
-            style={{ numberOfLines: 1 }}
-          >
-            {row().proxy}
-          </Text>
+          <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+            <View class={`size-1.5 shrink-0 rounded-full ${proxyDotColor(row().proxy)}`} />
+            <Text
+              class="flex-1 text-sm text-muted-foreground"
+              style={{ numberOfLines: 1 }}
+            >
+              {row().proxy}
+            </Text>
+          </View>
         </View>
       </View>
     </View>
@@ -262,11 +266,11 @@ export function RulesPage() {
                 {(provider) => (
                   <View
                     testID={`rule-provider-${provider().name}`}
-                    class="flex-row items-center gap-3 rounded-xl border border-border px-3 py-2"
+                    class="flex-row items-center gap-3 rounded-(--radius-control) bg-surface-2 px-3 py-2"
                   >
                     <View class="min-w-0 flex-1 gap-1">
                       <View class="flex-row items-center gap-2">
-                        <Text class="text-sm font-medium text-card-foreground" style={{ numberOfLines: 1 }}>
+                        <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>
                           {provider().name}
                         </Text>
                         <TypeBadge
