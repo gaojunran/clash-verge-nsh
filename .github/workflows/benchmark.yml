@@ -12,4 +12,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: bash scripts/benchmark/macos-probe2.sh
+      - name: Probe
+        run: bash scripts/benchmark/macos-probe3.sh
+      - name: Upload probe artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe3
+          path: |
+            /tmp/probe3/*.png
+            /tmp/probe3/*.log
+          if-no-files-found: ignore
