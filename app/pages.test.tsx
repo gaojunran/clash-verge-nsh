@@ -444,7 +444,7 @@ const TOOLS_VIEW = {
       ...VIEW.groups[0],
       name: "Other",
       now: "node-b",
-      icon: "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32' fill='#007aff'/></svg>",
+      icon: "<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32' fill='#0759bd'/></svg>",
       members: [
         { kind: "node" as const, name: "node-b", recordId: "r-b" },
         { kind: "node" as const, name: "node-a", recordId: "r-a" },
