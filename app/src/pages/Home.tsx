@@ -17,6 +17,7 @@ import { NetworkCard } from "./NetworkCard";
 import { SystemInfoCard } from "./SystemInfoCard";
 import { TestCard } from "./TestCard";
 import { TrafficStatsCard } from "./TrafficStatsCard";
+import { UpdateCard } from "./UpdateCard";
 
 type Version = Awaited<ReturnType<typeof Native.mihomoVersion>>;
 type Configs = Awaited<ReturnType<typeof Native.mihomoConfigs>>;
@@ -113,6 +114,9 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
 
   return (
     <View class="grid grid-cols-12 gap-3">
+      <View class="col-span-12">
+        <UpdateCard />
+      </View>
       <View class="col-span-6">
         <HomeProfileCard summary={profiles} onOpenProfiles={props.onOpenProfiles} />
       </View>

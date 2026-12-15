@@ -45,6 +45,8 @@ pub struct LogEntry {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod apply;
 #[cfg(not(target_arch = "wasm32"))]
+mod bundled;
+#[cfg(not(target_arch = "wasm32"))]
 mod binary;
 #[cfg(not(target_arch = "wasm32"))]
 mod download;
