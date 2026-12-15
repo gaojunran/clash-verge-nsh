@@ -720,8 +720,9 @@ export function ProxiesPage() {
   effect(() => void load());
 
   // A delay changes without anyone pressing anything — a url-test group picks again, a
-  // health check runs — so the list follows the core rather than the last read.
-  const tick = setInterval(() => void load(), 2000);
+  // health check runs — so the list follows the core rather than the last read, on
+  // upstream's 15-second refetch cadence (`proxy-groups.tsx`).
+  const tick = setInterval(() => void load(), 15000);
   cleanup(() => clearInterval(tick));
 
   const switchMode = async (next: string) => {
