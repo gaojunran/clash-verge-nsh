@@ -270,6 +270,15 @@ async function killAllApps() {
 }
 
 let baselineWebkit = new Set();
+let sampleExtraWebkit = new Set();
+
+function currentWebkitPids() {
+  return new Set(
+    listProcesses()
+      .filter((process) => WEBKIT_PROCESS.test(process.command))
+      .map((process) => process.pid),
+  );
+}
 
 function mainPid(app) {
   const pids = pidsMatching(
@@ -445,7 +454,9 @@ function relatedProcesses(app, mainPidValue) {
         process.command.includes(app.bundleId)
       ) {
         pids.add(process.pid);
-      } else if (WEBKIT_PROCESS.test(process.command) && !baselineWebkit.has(process.pid)) {
+      } else if (app === upstream && WEBKIT_PROCESS.test(process.command) && sampleExtraWebkit.has(process.pid)) {
+        // WebKit helpers are XPC children of launchd; attribute the ones that
+        // appeared after this sample launched upstream. Our native app spawns none.
         pids.add(process.pid);
       }
     }
@@ -738,6 +749,7 @@ async function runSample(app, sampleIndex, bigProfile) {
   await killAllApps();
   restoreHome(app, path.join(TMP, `snapshot-${app.id}`));
   await sleep(1000);
+  const webkitBeforeLaunch = currentWebkitPids();
 
   // --- cold start to first frame (external frame capture) ---
   const startupStream = startStream(5.0, [20, 40, 984, 660]);
@@ -783,6 +795,9 @@ async function runSample(app, sampleIndex, bigProfile) {
   await waitFor(() => socketReady(app), { timeoutMs: 12_000, label: `${app.id} core socket` });
   pid = await waitFor(() => mainPid(app), { timeoutMs: 12_000, label: `${app.id} main process after relaunch` });
   await sleep(3500);
+  sampleExtraWebkit = new Set([...currentWebkitPids()].filter((value) => !webkitBeforeLaunch.has(value)));
+  record.webkitPids = [...sampleExtraWebkit];
+  log(`[${options.target}] sample ${sampleIndex + 1} ${app.id}: webkit helpers ${record.webkitPids.length}`);
 
   // --- home idle ---
   const homeMemory = measureMemory(app, pid);
