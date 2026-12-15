@@ -64,6 +64,11 @@ impl Native {
         perf::enabled()
     }
 
+    /// The `CLASH_VERGE_PERF` experiment mode string (empty when unset).
+    pub fn perf_experiment() -> String {
+        perf::mode()
+    }
+
     /// The system's language, resolved by the upstream app's own crate
     /// (`clash-verge-i18n`), whose tags the shell maps to BCP 47.
     pub fn system_language() -> String {

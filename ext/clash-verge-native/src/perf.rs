@@ -7,10 +7,22 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Whether `CLASH_VERGE_PERF=1` asks for timing lines.
+/// The `CLASH_VERGE_PERF` experiment mode (empty when unset).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn mode() -> String {
+    std::env::var("CLASH_VERGE_PERF").unwrap_or_default()
+}
+
+/// Always empty on the web target.
+#[cfg(target_arch = "wasm32")]
+pub fn mode() -> String {
+    String::new()
+}
+
+/// Whether `CLASH_VERGE_PERF` asks for timing lines or an experiment toggle.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn enabled() -> bool {
-    std::env::var_os("CLASH_VERGE_PERF").is_some_and(|value| value == "1")
+    !matches!(mode().as_str(), "" | "0" | "false")
 }
 
 /// Always false on the web target.

@@ -3,13 +3,15 @@
 // benchmark uses for launch and captured frames.
 import { Native } from "clash-verge-native";
 
-export const perfEnabled: boolean = (() => {
+export const perfMode: string = (() => {
   try {
-    return Native.perfDiagnostics() === true;
+    return Native.perfExperiment() ?? "";
   } catch {
-    return false;
+    return "";
   }
 })();
+
+export const perfEnabled: boolean = perfMode !== "" && perfMode !== "0" && perfMode !== "false";
 
 const origin = Date.now();
 

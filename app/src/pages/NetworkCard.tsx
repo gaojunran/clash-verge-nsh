@@ -6,6 +6,7 @@ import { cleanup, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import { perfMark } from "../perf";
+import { afterFirstFrame } from "../first-frame";
 import dns from "../../assets/icons/ui/dns.svg";
 import { Card } from "../components/Card";
 import { notifyEvent } from "../notify";
@@ -58,7 +59,7 @@ export function NetworkCard() {
       error.set(errorMessage(failure));
     }
   };
-  void refreshService();
+  afterFirstFrame(() => void refreshService());
 
   const syncTunFromVerge = async () => {
     try {

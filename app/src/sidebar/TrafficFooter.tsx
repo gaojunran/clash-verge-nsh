@@ -4,8 +4,8 @@
 import { effect, signal, Text, View, type ImageAsset } from "nsh";
 import { Line, Plot } from "nsh/base/plot";
 import { t } from "nsh/i18n";
-import { Native } from "clash-verge-native";
 import { perfMark } from "../perf";
+import { memory, traffic } from "../streams";
 import down from "../../assets/icons/ui/down.svg";
 import memoryIcon from "../../assets/icons/ui/memory.svg";
 import themeDark from "../../assets/icons/ui/theme-dark.svg";
@@ -17,9 +17,6 @@ import { IconButton } from "../components/IconButton";
 import { memoryUsage } from "../preferences";
 import { trafficParts } from "../proxy-view";
 import { setThemeMode, themeMode, type ThemeMode } from "../theme";
-
-const traffic = await Native.traffic();
-const memory = await Native.memory();
 
 // Upstream's graph keeps 30 points (`traffic-graph.tsx:5`); one more keeps the left edge filled.
 const POINTS = 31;

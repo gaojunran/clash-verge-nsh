@@ -6,6 +6,7 @@ import { cleanup, signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
+import { afterFirstFrame } from "../first-frame";
 import cloudDownload from "../../assets/icons/ui/cloud-download.svg";
 import developerBoard from "../../assets/icons/ui/developer-board.svg";
 import pause from "../../assets/icons/ui/pause.svg";
@@ -57,7 +58,7 @@ export function ClashInfoCard(props: {
       installed.set("");
     }
   };
-  void readInstalled();
+  afterFirstFrame(() => void readInstalled());
 
   const running = () => props.status.mode !== "notRunning";
   const statusLabel = () =>

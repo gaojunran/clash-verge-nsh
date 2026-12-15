@@ -1009,7 +1009,7 @@ async function runSample(app, sampleIndex, bigProfile) {
   record.connections = { memory: connectionsMemory, trafficOutput: connectionsTraffic };
   if (app === ours) {
     const perfLog = readOursPerfLog(app);
-    record.perfLog = perfLog.slice(-240);
+    record.perfLog = perfLog.slice(-4000);
     for (const line of record.perfLog) log(`[perf] ${line}`);
   }
   persist();

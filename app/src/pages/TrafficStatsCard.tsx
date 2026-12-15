@@ -4,8 +4,8 @@
 import { effect, signal, View } from "nsh";
 import { Area, Plot } from "nsh/base/plot";
 import { t } from "nsh/i18n";
-import { Native } from "clash-verge-native";
 import { perfMark } from "../perf";
+import { connections, memory, traffic } from "../streams";
 import cloudDownload from "../../assets/icons/ui/cloud-download.svg";
 import cloudUpload from "../../assets/icons/ui/cloud-upload.svg";
 import down from "../../assets/icons/ui/down.svg";
@@ -17,10 +17,6 @@ import { Card } from "../components/Card";
 import { StatTile } from "../components/StatTile";
 import { memoryUsage, trafficGraph } from "../preferences";
 import { trafficParts } from "../proxy-view";
-
-const traffic = await Native.traffic();
-const connections = await Native.connectionsCount();
-const memory = await Native.memory();
 
 /** Upstream's graph keeps 240 points in a ring (`enhanced-canvas-traffic-graph.tsx`). */
 const SAMPLES = 240;

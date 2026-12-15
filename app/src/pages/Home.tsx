@@ -9,6 +9,7 @@ import { cleanup, effect, openUrl, Scroll, signal, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Native } from "clash-verge-native";
 import { perfMark } from "../perf";
+import { afterFirstFrame } from "../first-frame";
 import lightweightIcon from "../../assets/icons/ui/lightweight.svg";
 import helpIcon from "../../assets/icons/ui/help.svg";
 import settingsIcon from "../../assets/icons/nav/settings.svg";
@@ -119,7 +120,7 @@ export function HomePage(props: { onOpenProfiles: () => void; onOpenSettings: ()
   effect(() => {
     profileSummaryVersion();
     coreStartVersion();
-    void load();
+    afterFirstFrame(() => void load());
   });
 
   const switchMode = async (mode: string) => {
