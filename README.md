@@ -1,133 +1,307 @@
 # Clash Verge Rev · NSH 原生客户端
 
-用 [NSH (Native Shell)](https://nsh.dev) 重写的 clash-verge-rev 桌面客户端：UI 是 TSX，
-运行时是 NSH 的 Rust 扩展（nshm），上游 `clash-verge-rev/crates/*` 通过 **Cargo git 依赖 + 固定 rev** 复用，
+用 [NSH (Native Shell)](https://nsh.dev) 重写的 [clash-verge-rev](https://github.com/clash-verge-rev/clash-verge-rev) 桌面客户端：
+界面是一套 TSX（`app/`），运行时是 NSH 的 Rust 扩展 `clash-verge-native`（nshm，`ext/clash-verge-native/`），
 不依赖 Tauri。
 
-当前进度：**P1 骨架 + P2-A 配置存储 + C0/P2-C 内核进程 + P2-B 配置渲染**。外壳（自绘标题栏、8 个路由的
-侧边栏、主题 token、i18n）、托盘雏形与 `quitMode: explicit` 已打通；`ext/clash-verge-native/src/store/`
-读写了 `verge.yaml` / `config.yaml` / `profiles.yaml`，首启生成默认文件，设置页显示它们的真实值
-（`docs/store.md`）；`ext/clash-verge-native/src/core/` 解析内核二进制（环境变量 → `<home>/core` →
-`PATH`）、可下载 mihomo release、并以系统级互斥锁起停这一个内核进程（`docs/core.md`），首页/设置页的
-内核卡片显示路径、版本与状态；`src/render/` 把当前 profile 渲染成内核能读的
-`<home>/clash-verge.yaml`，订阅页触发这次生成并显示链与键数（`docs/render.md`）。其余页面仍是占位。
+- **复用上游内核与渲染链**：`clash-verge-rev/crates/*` 通过 Cargo git 依赖 + 固定 rev 复用（profile 渲染、
+  merge/script 链、订阅解析、配置存储、代理视图、日志、备份、服务 IPC 协议类型等），版本固定写在
+  `ext/clash-verge-native/Cargo.toml` 的 `[workspace.dependencies]`。
+- **自带内核**：打包时把稳定版 mihomo v1.19.35 内嵌进 Rust 扩展，首次使用时释放到应用数据目录，离线可用。
+- **独立数据目录**：应用 id 为 `io.github.clash-verge-rev.clash-verge-nsh`，与 Tauri 版
+  （`io.github.clash-verge-rev.clash-verge-rev`）互不影响。
+- **界面与文案**：沿用上游 clash-verge-rev 的视觉设计（图标卡头、两列首页、侧栏流量与主题切换）、
+  应用图标和 15 种语言文案；支持浅色 / 深色 / 跟随系统。
 
-## 目录
+## 能做什么
 
-```
-nsh.json                    应用清单：id、entry、隐藏标题栏、quitMode、nshm 依赖
-theme.json                  主题 token（shadcn cssVars，light/dark；含 up/down 两色）
-app/
-  App.tsx                   入口：mount(<Window id="main">)
-  tsconfig.json             只 extends ./.nsh/tsconfig.json（NSH 生成）
-  src/
-    Shell.tsx               外壳：标题栏 + 侧边栏 + 页面，托盘与关窗常驻在这里
-    routes.ts               8 个路由（顺序与上游 src/pages/_navigation-meta.ts 一致）
-    i18n.ts                 语言列表、启动语言（问 Rust 侧要系统语言）、切换
-    titlebar/TitleBar.tsx   自绘标题栏：拖动区域 + 语言菜单
-    sidebar/Sidebar.tsx     侧边栏，可折叠
-    pages/RoutePage.tsx     页框：标题、占位卡片、设置页的 nshm 回报与配置存储真实值
-    pages/CorePanel.tsx     内核卡片：状态、二进制路径、版本、启动/重启/停止/下载
-    pages/ProfilesPage.tsx  P2-B 订阅页：current / 链 / 键数，并在进入时渲染一次运行时配置
-    components/Field.tsx    一行“标签 + 值”，两个页面共用
-  assets/icons/             8 个导航图标（来自上游）+ 托盘图标
-ext/clash-verge-native/      Rust 扩展（nshm）：上游 crate 的 rev 只在这里声明一次
-  src/lib.rs                module 函数：版本、系统语言、上游 rev、appInfo/verge/patchVerge/reloadConfig、core*、generateConfig/profileSummary
-  src/store/                P2-A 配置存储：Paths、YAML 原子读写、IVerge/IClashTemp、Config 单例；profiles.rs 读当前 profile
-  src/core/                 C0 + P2-C 内核：二进制定位/下载、guard、spawn、就绪探测、热载、日志
-  src/render/               P2-B 渲染链：chain.rs（链项 + mtime 缓存）、mod.rs（组装 + 生成编排）、write.rs（写盘）
-locales/                    rust-i18n 的 `_version: 2` 文件；shell.yml 手写，其余由脚本生成
-docs/                       阶段文档：store.md（P2-A）、core.md（C0/P2-C）、render.md（P2-B），其余是运行时计划与截图方法
-scripts/locales.mjs         上游 src/locales/*.json → locales/*.yml
-scripts/upstream-bump.sh    把 rev 推进到 upstream/dev 的 HEAD 并重新解析
-```
+- **订阅**：URL 订阅导入、本地 YAML 导入、更新当前 / 全部订阅、切换、删除、排序；编辑当前订阅的
+  增强链（`merge`、`script`、`rules`、`proxies`、`groups` 等）并渲染出 `clash-verge.yaml`；支持
+  `clash://install-config?url=...&name=...` 与 `clash-verge://` 深链，弹窗确认后导入。
+- **代理**：按组展示节点、搜索 / 按延迟或名称排序 / 显示隐藏组、组图标、单节点测速与整组「测速全部」；
+  链式代理（把 `dialer-proxy` 链写入运行时配置并持久化到 `runtime.yaml`，重启后回放）；代理 provider
+  集合列表与刷新。
+- **规则**：查看当前规则、搜索、展示类型与目标；规则 provider 列表与刷新。
+- **连接**：实时连接流（主机、流量、速率、链路、规则、连接时间），搜索、列头排序、列显示设置、暂停 /
+  继续、行详情、关闭单条或全部连接。
+- **日志**：内核日志（最近 1000 条），按级别 / 类别过滤、搜索、暂停、复制与清空。
+- **测试**：节点延迟（单节点 / 按组 / 全部节点）与网站连通性测试（上游 `test_list`）。
+- **内核**：自动释放内嵌稳定版 mihomo；解析顺序 `NSH_CLASH_CORE` 环境变量 → 数据目录下
+  `core/verge-mihomo` → `PATH`；启动 / 停止 / 重启 / 热载（`PUT /configs?force=true`，失败才重启）；
+  显示路径与版本；可手动下载最新内核覆盖当前内核（`verge.yaml` 的 `clash_core` 可指定
+  `verge-mihomo-alpha`，需先配置并下载）。
+- **系统集成**：系统代理开关（Linux 写 gsettings/dconf 并读回校验，混合端口变化自动同步；可开启
+  代理守卫定时重写）、开机自启（Linux 写 `~/.config/autostart/<id>.desktop`）、静默启动、
+  TUN 模式（虚拟网卡）、特权服务安装 / 卸载 / 状态检查、完整托盘菜单（显示窗口、规则/全局/直连模式、
+  系统代理、TUN、复制混合端口、复制外部控制地址、重启内核、退出）、全局热键（8 个功能，Linux 走
+  xdg-desktop-portal GlobalShortcuts）。
+- **设置与数据**：主题、语言、启动页；Clash 配置（混合端口、日志级别、局域网连接、IPv6、统一延迟、
+  DNS 覆写、外部控制器）；内存占用 / 流量图开关；本地 zip 备份导出 / 导入（结构与安全校验，失败回滚）；
+  WebDAV 备份上传、列表、恢复（凭据 AES-256-GCM 加密存盘）；查看第三方许可。
+- **自动更新**：首页更新卡片检查带签名的发布清单，下载并校验 SHA-256 后按安装形态安装（tar.gz 目录、
+  AppImage、deb），失败或不支持自更新时打开 GitHub Release 页面。
+- **界面**：首页、代理、订阅、连接、规则、日志、测试、设置 8 个路由；自绘标题栏、可折叠侧栏、实时
+  流量面积图、当前节点、代理模式、IP 信息、Clash 信息、系统信息与可配置的首页卡片。
 
-## 工具链（都在项目内，不装全局）
+## 截图
+
+> 以下截图均为 1100×720 的 GTK 原生宿主真实窗口（真实 Rust 扩展与内核数据，截图方法见
+> `docs/linux-screenshots.md`），深色由应用内主题按钮实际切换。
+
+| 首页（浅色） | 首页（深色） |
+|---|---|
+| ![首页浅色](docs/images/home-light.png) | ![首页深色](docs/images/home-dark.png) |
+
+| 代理与链式代理（浅色） | 连接（深色） |
+|---|---|
+| ![代理链式代理](docs/images/proxies-chain-light.png) | ![连接](docs/images/connections-dark.png) |
+
+| 规则（浅色） | 设置（深色） |
+|---|---|
+| ![规则](docs/images/rules-light.png) | ![设置](docs/images/settings-dark.png) |
+
+| 备份与 WebDAV（浅色） | 在线更新（浅色） |
+|---|---|
+| ![WebDAV 备份](docs/images/webdav-light.png) | ![更新](docs/images/update-available.png) |
+
+## 安装
+
+### Linux（GitHub Releases）
+
+发布工作流（`.github/workflows/release.yml`）在推送 `v*` 标签且标签与 `nsh.json` 的 `version`
+一致时构建并发布三个 x86_64 产物（当前 `nsh.json` 版本为 `0.1.0`）：
+
+| 产物 | 说明 |
+|---|---|
+| `Clash-Verge-<version>-x86_64.AppImage` | 单文件免安装；需要系统提供 GTK 4.14+/WebKitGTK 6.0 运行库，不内置 |
+| `clash-verge_<version>_amd64.deb` | Debian/Ubuntu 包；声明依赖 `libgtk-4-1`、`libwebkitgtk-6.0-4` |
+| `Clash-Verge-<version>-linux-x86_64.tar.gz` | 解压即用的目录安装；放在用户可写目录时可应用内自更新 |
 
 ```sh
-mise install          # rust 1.100.1 + node 26.15.0 + nsh 0.9.0（GitHub release）
-mise run check        # nsh check（tsc + cargo check nshm）
-mise run run          # nsh run：桌面开发宿主
-mise run screenshot   # 把界面渲染成 .tmp/shots/*.png（web target，见 docs/screenshots.md）
-mise run screenshot:native  # 用 GTK 原生宿主截图（真实窗口，见 docs/linux-screenshots.md）
-mise run test         # nsh test
-mise run locales      # 重新生成 locales/
-mise run upstream:bump
+VERSION=0.1.0
+
+# AppImage
+chmod +x "Clash-Verge-$VERSION-x86_64.AppImage"
+./"Clash-Verge-$VERSION-x86_64.AppImage"
+
+# deb（Debian/Ubuntu）
+sudo apt install "./clash-verge_${VERSION}_amd64.deb"
+
+# tar.gz（解压即用；目录内可执行文件为 ClashVerge）
+tar -xzf "Clash-Verge-$VERSION-linux-x86_64.tar.gz"
+./"Clash Verge/ClashVerge"
 ```
 
-## 上游 crate 的引用方式
+### macOS / Windows
 
-`ext/clash-verge-native/Cargo.toml` 的 `[workspace.dependencies]` 是全项目唯一写 rev 的地方：
+当前仓库的发布工作流只发布 Linux x86_64 产物；macOS/Windows 安装包由 NSH 打包命令在对应平台的 CI 或
+开发机上生成：
 
-```toml
-clash-verge-profile = { git = "https://github.com/clash-verge-rev/clash-verge-rev", rev = "56cae8e9…" }
+- **macOS**：在 Mac 上运行 `nsh package --target macos`（需要 Xcode Command Line Tools），产出
+  `Clash Verge.app` 与供自更新使用的 `tar.gz`；默认 ad-hoc 签名，可用 `--sign` 指定签名，公证 / staple
+  需在 NSH 之外完成。NSH 0.9.0 不生成 dmg。
+- **Windows**：在 Windows 上运行 `nsh package --target windows`（需要 VS Build Tools、Windows SDK 与
+  LLVM/libclang），或在 Linux 上运行 `mise run windows:package` 交叉构建；产出 `Clash Verge/` 目录、
+  `.zip`、`.iss` 脚本，装有 Inno Setup 6 时生成 `Clash Verge-setup.exe`；`--format msix` 产出 `.msix`。
+
+### 首次运行
+
+1. **自动释放内核**：首次解析内核时，应用会把内嵌的稳定版 mihomo v1.19.35 解压到
+   `<数据目录>/core/verge-mihomo`，执行 `verge-mihomo -v` 校验版本后原子发布；已有该文件时不覆盖。
+   若设置了 `NSH_CLASH_CORE`，优先使用该路径；`verge.yaml` 的 `clash_core` 可切到 alpha
+   （`verge-mihomo-alpha`，需下载）。首次运行还会在数据目录生成默认的 `verge.yaml`、`config.yaml`、
+   `profiles.yaml`。数据目录：Linux `$XDG_DATA_HOME/io.github.clash-verge-rev.clash-verge-nsh`
+   （未设时 `~/.local/share/...`）、macOS `~/Library/Application Support/...`、Windows `%APPDATA%\...`。
+2. **系统代理**：设置页「系统」卡打开「系统代理」，会写入 `127.0.0.1:<混合端口>` 并读回校验；
+   可选「代理守卫」按间隔（默认 30 秒，范围 1–86400）重新应用。混合端口修改后如代理已开启会自动同步。
+3. **开机自启**：设置页打开「开机自启」，在 Linux 写入
+   `$XDG_CONFIG_HOME/autostart/io.github.clash-verge-rev.clash-verge-nsh.desktop`（未设时
+   `~/.config/autostart/...`）；目前仅 Linux 实现，其他平台会明确报错。
+4. **TUN 模式**：设置页「系统服务」先点「安装服务」（会走 pkexec，失败回退 `sudo -n`，不收集密码），
+   安装成功后再打开「TUN 模式」。开启时使用默认模板（`stack: mips`、`auto-route: true`、
+   `auto-detect-interface: true`、`dns-hijack: [any:53]`）并强制 DNS fake-ip；以 root 服务模式运行内核。
+   关闭 TUN 会移除 `config.yaml` 的 `tun` 段并回退到 sidecar 内核。
+5. **托盘与热键**：关闭窗口只隐藏到托盘（`nsh.json` 的 `application.quitMode: explicit`，退出请用
+   托盘「退出」）；设置页可配置静默启动与 8 个全局热键。
+
+## 更新机制
+
+- **清单与签名**：应用读取 `nsh.json` 的 `update.manifest`
+  （`https://github.com/gaojunran/clash-verge-nsh/releases/latest/download/latest.json`，本地验证可用
+  环境变量 `NSH_UPDATE_URL` 覆盖），同时拉取 `latest.json.sig`。签名算法是 Ed25519，签名为
+  `nsh-updater-manifest\0` 前缀 + `latest.json` 精确字节，`latest.json.sig` 存 base64 签名。
+  `checkUpdate()` 在解析版本号之前先验签，并核对应用 id、只接受 HTTPS（回环地址仅本机测试）与版本递增。
+- **公钥位置**：唯一公钥配置是 `nsh.json` 的 `update.publicKey`（当前值
+  `FtWEIB1EbSWdgUjKOapji5qOUMeZpdhN1LHZiVHwdoo=`）；密钥轮换过渡期可加 `update.publicKeys` 同时信任
+  新旧公钥。签名私钥**不进仓库**：`scripts/update-manifest.mjs` 只从环境变量
+  `NSH_UPDATE_SIGNING_KEY` 读取 base64 私有种子，GitHub Actions 通过同名 Secret 注入，脚本生成时还会
+  核对派生公钥与 `nsh.json` 一致。
+- **发布流程**：版本号唯一来源是 `nsh.json` 的 `version`。推送 `v<version>` 标签触发
+  `.github/workflows/release.yml`：`scripts/release-notes.sh` 从上一个 `v*` 标签生成 `CHANGES.md` →
+  `mise run package` 构建 `dist/` 三格式产物 → `scripts/update-manifest.mjs` 生成并自检
+  `latest.json` / `latest.json.sig`（`--verify` 复核）→ `gh release` 上传产物、清单、签名和说明。
+  本地验签：`node scripts/update-manifest.mjs --verify --out dist`。
+- **应用内更新**：首页顶部更新卡片显示有更新 / 已是最新 / 错误三态。有更新时可下载（流式显示进度，
+  结束校验清单中的 SHA-256）并按安装形态替换：
+  - `tar.gz` 目录安装：解包到 staging、校验后两次 `rename` 原子换入（父目录需可写）；
+  - AppImage：临时文件写入原 `.AppImage` 同目录、`chmod 755`、`fsync` 后 `rename` 覆盖；
+  - deb：尝试 `pkexec dpkg -i <file>`，失败回退 `sudo -n dpkg -i <file>`。
+  安装完成后提示「立即重启」，由 `restartUpdate()` 重启应用（AppImage 会等待旧进程退出后启动新文件）。
+  若当前形态不在清单中或无法自更新，卡片提供「前往发布页」按钮打开
+  `https://github.com/gaojunran/clash-verge-nsh/releases/tag/v<version>`。
+
+## 常见问题（FAQ）
+
+### 1. 启动或下载订阅时报 `No CA certificates were loaded from the system`
+
+- **原因**：订阅下载和内核下载走真实 HTTPS，使用系统信任库（`rustls-native-certs` 读取
+  `SSL_CERT_DIR` / `SSL_CERT_FILE` 或系统 CA）。最小容器、chroot 或精简系统没有 `/etc/ssl/certs` 时会构造
+  HTTPS 客户端失败。内核 IPC 客户端与 mihomo API 客户端只走 unix socket 上的明文 HTTP，使用空信任库
+  （不读系统 CA），不受影响；更新检查/下载、IP 查询、网站连通性测试、WebDAV 使用内置静态
+  `webpki-roots` 根证书，也不依赖系统 CA。
+- **解决**：安装系统 CA 包（如 `ca-certificates`），或把 `SSL_CERT_DIR` / `SSL_CERT_FILE` 指向有效的
+  CA 目录 / 文件。注意 `rustls-native-certs` 在 `SSL_CERT_DIR` 存在时优先使用它，只设置
+  `SSL_CERT_FILE` 而保留空目录可能无效。使用 `webpki-roots` 的功能不信任企业自签 CA。
+
+### 2. 服务安装失败 / 提示找不到 `clash-verge-nsh-service`
+
+- 设置页点「安装服务」时，应用先尝试 `pkexec`（需要桌面 polkit agent），无法完成时回退 `sudo -n`
+  （需要已有 sudo 凭据缓存且非交互）。两者都失败时，错误信息会给出可在终端执行的完整
+  `sudo <服务二进制路径> install ...` 命令；在终端执行（或先 `sudo -v` 缓存凭据）后回到设置页重新安装。
+  应用不会收集或保存密码。
+- 若提示 `the service binary .../clash-verge-nsh-service was not found beside the app`：说明当前运行环境
+  没有找到服务二进制（例如开发构建或安装包未附带）。先在构建环境中编译
+  `cargo build --manifest-path ext/clash-verge-native/Cargo.toml --features server --bin clash-verge-nsh-service`，
+  或用环境变量 `CLASH_VERGE_NSH_SERVICE_BIN` 指向该二进制，再重新安装服务。
+- 服务升级后若状态显示「需重新安装」（版本或已批准内核摘要不符），在设置页重新安装即可。卸载服务可
+  在设置页点「卸载」，或手动执行（只删除我们的专属路径）：
+
+  ```sh
+  sudo systemctl stop clash-verge-nsh-service.service 2>/dev/null || true
+  sudo systemctl disable clash-verge-nsh-service.service 2>/dev/null || true
+  sudo rm -f /etc/systemd/system/clash-verge-nsh-service.service
+  sudo systemctl daemon-reload
+  sudo rm -rf /var/lib/clash-verge-nsh-service /run/clash-verge-nsh-service
+  ```
+
+### 3. TUN 模式与上游 clash-verge-service 共存
+
+- 我们的服务使用唯一命名：systemd unit `clash-verge-nsh-service.service`、状态目录
+  `/var/lib/clash-verge-nsh-service`、运行时目录 `/run/clash-verge-nsh-service`、socket
+  `/run/clash-verge-nsh-service/service.sock`。安装、卸载、启动和状态检查都**不会读取、写入、删除或
+  探测**上游的 `/etc/systemd/system/clash-verge-service.service`、`/var/lib/clash-verge-service`、
+  `/run/clash-verge-service`，两者可以同时安装。
+- 两个客户端 / 服务不能同时运行内核：内核启动前会获取共享的系统执行锁
+  `/tmp/clash-verge-service.core-execution.lock`（Sidecar、我们的服务、上游服务共用）。若上游客户端或
+  服务正持有内核，我们会明确报冲突而不会自动杀掉占用进程；请先停止占用方再启动。
+- 打开 TUN 前必须已安装我们的特权服务；服务不可用或启动时发现未安装/版本不符，会自动关闭
+  `enable_tun_mode` 并回退到 sidecar 启动（错误原因显示在界面上）。服务重启后不会自动恢复内核状态，
+  需要从应用重新启动内核。
+
+## 开发
+
+工具链由 `mise` 管理在项目内，不依赖全局安装（见 `mise.toml`：Rust 1.100.1、Node 26.15.0、nsh 0.9.0 等）：
+
+```sh
+mise install               # 安装 rust / node / nsh 等工具
+mise run check             # TSX 类型检查 + cargo check（含 wasm32/web 目标约束）
+mise run test              # nsh test：Rust 扩展单测 + TSX（app/pages.test.tsx）测试
+mise run locales:check     # 检查 locales/：15 语言、无裸键、占位符、已用键齐全
+mise run screenshot        # 通过 web target 无头渲染 .tmp/shots/*.png
+mise run package           # 构建 Linux tar.gz / AppImage / deb 到 dist/
 ```
 
-- 同一 URL 下的 crate 必须同一个 rev，否则 cargo 视作不同 source，同一 crate 会编译两份、类型不兼容。
-- 本地联调：`cp .cargo/config.toml.example .cargo/config.toml`，用 `[patch."<url>"]` 指向
-  `../clash-verge-rev/crates`。此时 `ext/clash-verge-native/Cargo.lock` 里的 source 会消失，**不要提交**这种 lock。
-- `mise run upstream:bump` 把 rev 换成 `upstream/dev` 的 HEAD，`cargo check` 过后一起提交 manifest 和 lock。
+其他常用任务：
 
-## i18n
+| 任务 | 作用 |
+|---|---|
+| `mise run dev`（或 `run`） | 在桌面开发宿主运行（Linux 需要 GTK 4.14+ 开发库） |
+| `mise run screenshot:native` | 在 GTK 原生宿主中截图（真实窗口，见 `docs/linux-screenshots.md`） |
+| `mise run locales` | 从上游 `src/locales` 重新生成 `locales/*.yml`（手写的 `locales/shell.yml` 不受影响） |
+| `mise run fmt` | `cargo fmt` Rust 扩展 |
+| `mise run build` | `nsh build` 构建 bundle |
+| `mise run big-profile` | 生成 3000 节点大订阅到 `.tmp/` 供性能测试 |
+| `mise run windows:target` / `windows:package` | 添加 MSVC target / 交叉构建 Windows 产物 |
+| `mise run upstream:bump` | 把上游 crate rev 推进到 `upstream/dev` HEAD 并重新解析 |
 
-上游是 i18next 的 `src/locales/<语言>/<命名空间>.json`，NSH 用 rust-i18n 的文件。`mise run locales` 做四件事：
+- **web target 必须持续可编译**：不涉及文件系统/内核/服务的 Rust 函数在 `#[cfg(target_arch = "wasm32")]`
+  下有同签名替身，TSX 只保留一套调用形状。
+- **测试**：Rust 测试通过 `mise run test`（或
+  `cargo test --manifest-path ext/clash-verge-native/Cargo.toml`）；TSX 测试全部位于
+  `app/pages.test.tsx`。真实内核 / 特权服务的端到端脚本见 `scripts/service-e2e.sh`、
+  `scripts/tun-e2e.sh`（需要 sudo 与真实内核，密码只通过环境变量传入、不落盘）。
+- **i18n**：新增文案写入 `locales/shell.yml`，15 种语言齐全，不写裸键；`mise run locales:check` 会校验。
 
-1. 嵌套 JSON 拍平成 `<命名空间>.<键>` 的点分键（上游把所有命名空间合进 i18next 的 `translation`，
-   所以 `t("layout.components.navigation.tabs.home")` 的写法不变）；
-2. `{{name}}` → `%{name}`（rust-i18n 的插值）；
-3. `jp` → `ja`、`zhtw` → `zh-TW`、`zh` → `zh-CN`（`nsh/i18n` 只接受 BCP 47）；
-4. 某语言缺的键用上游的 fallback（中文）补齐，保证 15 种语言都是完整的键集，
-   与 Tauri 版显示一致。占位符不一致时脚本会告警。
+## 目录结构
 
-生成的 `locales/*.yml` 提交进仓库（打包时不需要 Node，也不需要上游检出）；
-手写的 `locales/shell.yml` 是本客户端自己的文案，脚本不会碰它。
+```text
+nsh.json                     NSH 应用清单（id、入口、窗口、schemes、update 清单/公钥等）
+theme.json                   颜色与外观 token（light/dark）
+mise.toml                    工具链与任务定义
+locales/                     rust-i18n 文案（shell.yml 手写，其余由上游生成）
+app/                         TSX 界面
+  App.tsx                    根组件：窗口、托盘、深链监听、热键、更新卡片入口
+  src/
+    Shell.tsx                标题栏 + 侧边栏 + 路由页面
+    routes.ts                8 个路由定义
+    i18n.ts / theme.ts       语言与主题
+    deep-link.ts             深链解析与导入确认
+    tray.ts                  托盘菜单模型
+    hotkeys.ts               全局热键
+    pages/                   首页、代理、订阅、连接、规则、日志、测试、设置等页面
+    components/              共享组件与对话框
+    sidebar/ titlebar/       侧栏与标题栏
+  assets/                    图标、logo 等
+ext/clash-verge-native/      Rust 扩展（nshm），wasm32 有同签名替身
+  src/lib.rs                 #[module] impl Native 的全部委托函数
+  src/store/                 路径、YAML 原子读写、verge/config/profiles 存储、订阅、备份、WebDAV、加密
+  src/core/                  内核定位/内嵌释放/下载、进程管理与互斥、就绪探测、热载、日志
+  src/render/                订阅渲染链与写盘
+  src/api/                   mihomo REST/WebSocket 客户端、测速、IP 信息、代理/规则视图
+  src/system/                系统代理、开机自启、系统信息
+  src/service/               特权服务端（server feature）与客户端、安装/卸载、IPC 协议
+  src/update/                签名清单检查、下载校验、按形态安装与重启
+  src/bin/nsh_service.rs     服务守护进程入口
+docs/                        各功能实现说明、规划与截图方法（见下方索引）
+scripts/                     打包、发布说明、更新清单、截图、locale 检查、e2e 脚本等
+.github/workflows/           发布流水线（tag v* 构建 Linux 产物并发布）
+NOTICE                       第三方组件许可声明
+LICENSE                      GPL-3.0
+```
 
-## 数据目录
+## 文档索引
 
-独立 identifier：`io.github.clash-verge-rev.clash-verge-nsh`。NSH 的应用数据目录由 `nsh.json`
-的 id 决定（Linux `$XDG_DATA_HOME/<id>`、Windows `%APPDATA%\<id>`、macOS `~/Library/Application Support/<id>`），
-与 Tauri 版（`io.github.clash-verge-rev.clash-verge-rev`）互不影响。设置页显示的就是这个路径。
-“从 Tauri 版导入”在 P6。
-
-和 Tauri 版一样有三处系统级互斥，两个客户端不能同时跑内核：app home 的单例锁、service 的
-`core-execution.lock`、service 只允许一个 active owner。内核启动前先拿 `CoreExecutionGuard`
-（`clash_verge_service_ipc::execution::reserve_sidecar()`），拿不到就把“另一个客户端或 service 正在用内核”
-报给界面，而不是静默失败（`docs/core.md`）。
-
-## 内核二进制
-
-NSH 没有 Tauri 的 `bundle.externalBin`，所以内核由应用自己找，顺序是：`NSH_CLASH_CORE` 环境变量 →
-`<数据目录>/core/verge-mihomo` → `PATH`。没有的话在首页的内核卡片上点“下载内核”（下载 MetaCubeX/mihomo
-release 到 `<数据目录>/core/`，校验版本后才替换；Linux amd64/arm64、macOS、Windows 的资产映射与上游
-`feat/core_upgrade.rs` 一致）。
-
-## Windows
-
-NSH 的 Windows 后端是 Win32 + Direct2D。构建要求（`website/docs/windows.md`、`docs/dev/windows.md`）：
-
-- VS Build Tools（Desktop development with C++）与 Windows SDK —— 编译 QuickJS 的 C；
-- LLVM / libclang —— `nsh-js` 在所有 native target 上开 `rquickjs` 的 `bindgen`，
-  交叉编译时**必然**跑 bindgen（只有 host == target 时才复用预生成的 bindings）。
-
-所以：
-
-| 方案 | 需要装什么 | 结论 |
-|---|---|---|
-| 在 Windows 上 `nsh run` / `nsh package` | Windows 侧 rustup + LLVM + VS Build Tools；`nsh`（或 mise） | 官方唯一端到端验证过的路径 |
-| WSL 交叉编译 `x86_64-pc-windows-msvc` | `cargo-xwin` + `rustup target add` + clang/lld + libclang | NSH CLI 里唯一认的交叉路径（`runtime.rs` 的 `cross_build`），也就是 `nsh run/package --target windows` 在 Linux 上会走的路；产物通过 WSL interop 直接启动 |
-| WSL 交叉编译 `x86_64-pc-windows-gnu` / gnullvm | mingw-w64 或 llvm-mingw | NSH 只对 gnullvm 做过 CI（Windows runner 上），对 `--target windows` 的 CLI 路径完全无效 |
-
-Linux 侧**跑起来**还需要 GTK 4.14+ 运行时和开发包（Linux 宿主链接 GTK）；不装就只能
-`--target tui`（终端渲染同一套 TSX）或 `--target web`。
-
-## 已知限制
-
-- `nsh run --target tui` 下没有托盘、标题栏和窗口控制（TUI 没有这些概念），
-  外壳的其余部分（侧边栏、路由、主题、i18n）与桌面一致。
-- 侧边栏拖拽排序、右键菜单、`menu_icon` 模式、迷你流量图在后续阶段。
-- 主题切换（light/dark/system 跟随系统）由 NSH 负责，应用层只提供 token；
-  用户选的 8 个主题色和自定义 CSS 需要在 P3 用 `setTheme` 实现。
+| 文档 | 内容 |
+|---|---|
+| [docs/store.md](docs/store.md) | 数据目录与配置存储：`Paths` 注入、YAML 原子读写、`IVerge`/`IClashTemp`/`IProfiles`、Config 单例 |
+| [docs/render.md](docs/render.md) | profile → `clash-verge.yaml` 的渲染链、链项与 mtime 缓存 |
+| [docs/core.md](docs/core.md) | 内核定位与内嵌释放、下载器、sidecar 进程管理、互斥守卫、就绪探测、热载、日志 |
+| [docs/mihomo.md](docs/mihomo.md) | mihomo REST / WebSocket 客户端、流量/连接/内存信号流、空信任库的原因 |
+| [docs/system.md](docs/system.md) | 系统代理（sysproxy + gsettings 读回校验）与 Linux 开机自启 |
+| [docs/p2-runtime.md](docs/p2-runtime.md) | P2 运行时设计与评估：数据目录、四层配置、渲染链、进程互斥、API client |
+| [docs/p3-plan.md](docs/p3-plan.md) | P3 规划：订阅、规则、连接、设置、日志、测试与系统代理 |
+| [docs/p4-plan.md](docs/p4-plan.md) | P4 规划：TUN 模式与私有特权服务方案 |
+| [docs/p5-packaging.md](docs/p5-packaging.md) | 打包矩阵、内嵌内核、更新清单格式、签名发布流水线、许可说明与验收记录 |
+| [docs/design-spec.md](docs/design-spec.md) | 对照上游 clash-verge-rev 的视觉规范、差距清单与验收记录 |
+| [docs/home.md](docs/home.md) | 首页卡片显隐、页头按钮、轻量模式入口与卡片设置对话框 |
+| [docs/proxies.md](docs/proxies.md) | 代理页搜索/排序/隐藏组、组图标、测速全部、链式代理与 provider 对话框 |
+| [docs/rules.md](docs/rules.md) | 规则页展示、过滤与规则 provider 面板 |
+| [docs/connections.md](docs/connections.md) | 连接页实时数据、排序、列设置、暂停、行详情与关闭连接 |
+| [docs/tests.md](docs/tests.md) | 测试页：节点延迟测速与网站连通性测试 |
+| [docs/settings.md](docs/settings.md) | 静默启动、代理守卫、DNS 覆写、热键、本地备份与 WebDAV 备份 |
+| [docs/tray.md](docs/tray.md) | 托盘菜单顺序、状态同步、画勾与动作、原生总线验收 |
+| [docs/deep-link.md](docs/deep-link.md) | `clash://` / `clash-verge://` 深链解析、确认导入与原生验收 |
+| [docs/service.md](docs/service.md) | 特权服务协议、路径隔离、安全边界、安装提权与清理命令 |
+| [docs/tun.md](docs/tun.md) | TUN 配置事务、默认模板、服务模式内核生命周期、UI 与真机验收 |
+| [docs/performance.md](docs/performance.md) | 3000 节点大订阅的性能测量与优化结果 |
+| [docs/upstream-deps.md](docs/upstream-deps.md) | 上游 crate rev 在 NSH 生成工程中的沿用方式与 CI 缓存注意点 |
+| [docs/screenshots.md](docs/screenshots.md) | web target 无头截图方法（`mise run screenshot`） |
+| [docs/linux-screenshots.md](docs/linux-screenshots.md) | 无桌面 Linux 上用 GTK 原生宿主截图的方法（chroot / Xvfb） |
 
 ## 许可
 
-上游 `clash-verge-rev` 是 GPL-3.0，本仓库复用它的 crate 与图标资源，因此同样以 GPL-3.0 发布。
+本项目以 **GNU General Public License v3.0 only** 发布，全文见 [`LICENSE`](LICENSE)。
+
+本仓库复用了上游 clash-verge-rev 的 Rust crates、图标/logo/主题与生成的文案，内嵌了 MetaCubeX/mihomo
+v1.19.35（GPL-3.0），并包含从 `tauri-plugin-mihomo` 0.7.1 分叉的文件与 MUI 图标（MIT）等；完整的
+来源、版本、版权与许可列表见 [`NOTICE`](NOTICE)，应用内「设置 → 关于 → 第三方许可」也可查看同一份声明。
