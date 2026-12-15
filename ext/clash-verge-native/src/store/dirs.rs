@@ -266,7 +266,7 @@ mod tests {
         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
         let home =
-            "/Users/support/Library/Application Support/io.github.clash-verge-rev.clash-verge-nsh";
+            "/Users/administrator/Library/Application Support/io.github.clash-verge-rev.clash-verge-nsh";
         let paths = Paths::at(home);
         let legacy = paths.home.join("verge-mihomo.sock");
         assert!(
