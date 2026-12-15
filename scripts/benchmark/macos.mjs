@@ -427,12 +427,31 @@ function saveShot(target, name) {
   return file;
 }
 
+const WINDOW_TARGET = { x: 42, y: 31, w: 940, h: 677 };
+
+async function normalizeWindow(app, pid) {
+  // Both apps are compared at the same 940x677 window (upstream's default on
+  // this 1024x768 runner display); our default is wider and clamped to 1024.
+  const tell = (command) => `tell application "System Events" to tell (first process whose unix id is ${pid}) to ${command}`;
+  run("osascript", ["-e", tell(`set size of window 1 to {${WINDOW_TARGET.w}, ${WINDOW_TARGET.h}}`)], {
+    allowFailure: true,
+    timeout: 8_000,
+  });
+  run("osascript", ["-e", tell(`set position of window 1 to {${WINDOW_TARGET.x}, ${WINDOW_TARGET.y}}`)], {
+    allowFailure: true,
+    timeout: 8_000,
+  });
+  await sleep(350);
+  const bounds = windowBounds(app);
+  log(`[${options.target}] ${app.id}: window ${bounds.x},${bounds.y} ${bounds.w}x${bounds.h}`);
+}
+
 function contentRegion(app, regionType) {
-  const bounds = windowBounds(app) ?? { x: 0, y: 31, w: 1024, h: 700 };
+  const bounds = windowBounds(app) ?? { ...WINDOW_TARGET };
   if (regionType === "proxies") {
     const x = Math.round(bounds.x + 240);
     const y = Math.round(bounds.y + 90);
-    const w = Math.max(100, Math.min(740, 1024 - x - 20));
+    const w = Math.max(100, Math.round(bounds.w - 240 - 12));
     const h = Math.max(100, Math.min(540, 768 - y - 100));
     return [x, y, w, h];
   }
@@ -700,6 +719,8 @@ async function startCoreViaSettingsRelaunch(app) {
   patchVerge(app, "start_page", '"/settings"');
   await launchApp(app);
   await sleep(1500);
+  const pid = await waitFor(() => mainPid(app), { timeoutMs: 12_000, label: `${app.id} main process after relaunch` });
+  await normalizeWindow(app, pid);
   await startCoreFromSettings(app);
   patchVerge(app, "start_page", '"/"');
 }
@@ -778,6 +799,7 @@ async function runSample(app, sampleIndex, bigProfile) {
   persist();
   let pid = await waitFor(() => mainPid(app), { timeoutMs: 12_000, label: `${app.id} main process` });
   log(`[${options.target}] sample ${sampleIndex + 1} ${app.id}: first frame ${firstFrameMs} ms, pid ${pid}`);
+  await normalizeWindow(app, pid);
 
   // Bring both apps to the same running-core state.
   if (app.autoStartsCore) {
@@ -794,6 +816,7 @@ async function runSample(app, sampleIndex, bigProfile) {
   }
   await waitFor(() => socketReady(app), { timeoutMs: 12_000, label: `${app.id} core socket` });
   pid = await waitFor(() => mainPid(app), { timeoutMs: 12_000, label: `${app.id} main process after relaunch` });
+  await normalizeWindow(app, pid);
   await sleep(3500);
   sampleExtraWebkit = new Set([...currentWebkitPids()].filter((value) => !webkitBeforeLaunch.has(value)));
   record.webkitPids = [...sampleExtraWebkit];
