@@ -9,7 +9,10 @@ use std::{
     process::Command,
 };
 
-const MIHOMO_VERSION: &str = "v1.19.35";
+#[path = "src/core/mihomo_asset.rs"]
+mod mihomo_asset;
+
+const MIHOMO_VERSION: &str = mihomo_asset::MIHOMO_VERSION;
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(nsh_bundled_core)");
@@ -62,22 +65,7 @@ fn main() {
 fn asset_name() -> Option<String> {
     let os = env::var("CARGO_CFG_TARGET_OS").ok()?;
     let arch = env::var("CARGO_CFG_TARGET_ARCH").ok()?;
-    let base = match (os.as_str(), arch.as_str()) {
-        ("windows", "x86_64") => "mihomo-windows-amd64-v2",
-        ("windows", "x86") => "mihomo-windows-386",
-        ("windows", "aarch64") => "mihomo-windows-arm64",
-        ("macos", "x86_64") => "mihomo-darwin-amd64-v2-go122",
-        ("macos", "aarch64") => "mihomo-darwin-arm64-go122",
-        ("linux", "x86_64") => "mihomo-linux-amd64-v2",
-        ("linux", "x86") => "mihomo-linux-386",
-        ("linux", "aarch64") => "mihomo-linux-arm64",
-        ("linux", "arm") => "mihomo-linux-armv7",
-        ("linux", "riscv64") => "mihomo-linux-riscv64",
-        ("linux", "loongarch64") => "mihomo-linux-loong64",
-        _ => return None,
-    };
-    let extension = if os == "windows" { "zip" } else { "gz" };
-    Some(format!("{base}-{MIHOMO_VERSION}.{extension}"))
+    mihomo_asset::release_asset_name(&os, &arch, false, MIHOMO_VERSION)
 }
 
 fn bundled_asset(asset: &str) -> Result<PathBuf, String> {
@@ -126,6 +114,7 @@ fn cache_dir() -> Result<PathBuf, String> {
     let base = env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(".cache")))
-        .ok_or_else(|| "neither XDG_CACHE_HOME nor HOME is set".to_owned())?;
+        .or_else(|| env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .ok_or_else(|| "neither XDG_CACHE_HOME, HOME nor LOCALAPPDATA is set".to_owned())?;
     Ok(base.join("clash-verge-nsh/mihomo"))
 }

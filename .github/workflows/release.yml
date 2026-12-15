@@ -4,13 +4,17 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+
 jobs:
-  release:
-    name: Build Linux artifacts and publish release
+  linux:
+    name: Package Linux (tar.gz, AppImage, deb)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -28,7 +32,7 @@ jobs:
             target
             ext/clash-verge-native/target
             ~/.cache/clash-verge-nsh/mihomo
-          key: ${{ runner.os }}-release-${{ hashFiles('ext/clash-verge-native/Cargo.lock', 'scripts/package.sh') }}
+          key: ${{ runner.os }}-release-${{ hashFiles('ext/clash-verge-native/Cargo.lock', 'scripts/package.sh', 'ext/clash-verge-native/build.rs') }}
 
       - name: Set up the project toolchain with mise
         uses: jdx/mise-action@v2
@@ -46,6 +50,7 @@ jobs:
             gzip tar file
 
       - name: Check the tag matches nsh.json's version
+        if: github.ref_type == 'tag'
         run: |
           version=$(node -p "require('./nsh.json').version")
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
@@ -53,38 +58,279 @@ jobs:
             exit 1
           fi
 
-      - name: Generate release notes from commits
-        run: scripts/release-notes.sh --out CHANGES.md
-
       - name: Package Linux tar.gz, AppImage and deb
         env:
           NSH_PACKAGE_NATIVE: "1"
         run: mise run package
 
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/Clash-Verge-*-linux-x86_64.tar.gz
+            dist/Clash-Verge-*-x86_64.AppImage
+            dist/clash-verge_*.deb
+          if-no-files-found: error
+
+  macos:
+    name: Package macOS arm64 (.app and tar.gz)
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      NSH_BUNDLED_CORE: "1"
+      MISE_AUTO_INSTALL: "false"
+      MISE_EXEC_AUTO_INSTALL: "false"
+    steps:
+      - name: Check out the commit and full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Cache Cargo and mihomo downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            ext/clash-verge-native/target
+            ${{ runner.temp }}/clash-verge-nsh-mihomo
+          key: ${{ runner.os }}-${{ runner.arch }}-release-${{ hashFiles('ext/clash-verge-native/Cargo.lock', 'nsh.json', 'ext/clash-verge-native/build.rs') }}
+
+      - name: Set up mise
+        uses: jdx/mise-action@v2
+        with:
+          install: false
+          cache: true
+
+      - name: Install the project toolchain
+        run: |
+          mise install rust@1.100.1 node@26.15.0 "github:longbridge/nsh@0.9.0"
+          mise exec -- rustc --version
+          mise exec -- nsh --version
+
+      - name: Ensure the arm64 Rust target
+        run: mise exec -- rustup target add aarch64-apple-darwin
+
+      - name: Package the .app and its update archive
+        env:
+          NSH_MIHOMO_CACHE: ${{ runner.temp }}/clash-verge-nsh-mihomo
+        run: |
+          set -euo pipefail
+          version=$(mise exec -- node -p "require('./nsh.json').version")
+          out="$RUNNER_TEMP/package-macos"
+          rm -rf "$out" dist
+          mkdir -p "$out" dist
+          mise exec -- nsh package --target macos --arch arm64 --out "$out"
+          test -d "$out/Clash Verge.app"
+          test -f "$out/Clash Verge.app/Contents/MacOS/ClashVerge"
+          COPYFILE_DISABLE=1 tar -czf "dist/Clash-Verge-$version-darwin-arm64.tar.gz" \
+            -C "$out" "Clash Verge.app"
+          ls -l dist
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/Clash-Verge-*-darwin-arm64.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Package Windows (zip and Inno Setup)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      NSH_BUNDLED_CORE: "1"
+      MISE_AUTO_INSTALL: "false"
+      MISE_EXEC_AUTO_INSTALL: "false"
+    steps:
+      - name: Check out the commit and full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Cache Cargo and mihomo downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            ext/clash-verge-native/target
+            ${{ runner.temp }}/clash-verge-nsh-mihomo
+          key: ${{ runner.os }}-${{ runner.arch }}-release-${{ hashFiles('ext/clash-verge-native/Cargo.lock', 'nsh.json', 'ext/clash-verge-native/build.rs') }}
+
+      - name: Set up mise
+        uses: jdx/mise-action@v2
+        with:
+          install: false
+          cache: true
+
+      - name: Install the project toolchain
+        run: |
+          mise install rust@1.100.1 node@26.15.0 "github:longbridge/nsh@0.9.0"
+          mise exec -- rustc --version
+          mise exec -- nsh --version
+
+      - name: Install Inno Setup 6
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = Get-ChildItem `
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe", `
+            "C:\Program Files\Inno Setup 6\ISCC.exe" `
+            -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) is not installed" }
+          Write-Host "Inno Setup: $($iscc.FullName)"
+
+      - name: Package the zip, Inno script and installer
+        env:
+          NSH_MIHOMO_CACHE: ${{ runner.temp }}/clash-verge-nsh-mihomo
+        run: |
+          $version = (mise exec -- node -p "require('./nsh.json').version").Trim()
+          $out = ".tmp/package-windows"
+          if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+          if (Test-Path dist) { Remove-Item -Recurse -Force dist }
+          New-Item -ItemType Directory -Path $out, dist | Out-Null
+          mise exec -- nsh package --target windows --out $out
+          $zip = Join-Path $out "Clash Verge.zip"
+          $iss = Join-Path $out "Clash Verge.iss"
+          $setup = Join-Path $out "Clash Verge-setup.exe"
+          if (-not (Test-Path $zip)) { throw "missing $zip" }
+          if (-not (Test-Path $iss)) { throw "missing $iss" }
+          if (-not (Test-Path $setup)) { throw "missing $setup (Inno Setup did not compile)" }
+          Copy-Item $zip "dist/Clash-Verge-$version-windows-x86_64.zip"
+          Copy-Item $iss "dist/Clash-Verge-$version-windows-x86_64.iss"
+          Copy-Item $setup "dist/Clash-Verge-$version-windows-x86_64-setup.exe"
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/Clash-Verge-*-windows-x86_64.zip
+            dist/Clash-Verge-*-windows-x86_64-setup.exe
+            dist/Clash-Verge-*-windows-x86_64.iss
+          if-no-files-found: error
+
+  release:
+    name: Sign manifest and publish release
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the commit and full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up mise
+        uses: jdx/mise-action@v2
+        with:
+          install: false
+          cache: true
+
+      - name: Install Node with mise
+        run: |
+          mise install node@26.15.0
+          mise exec -- node --version
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate release notes from commits
+        run: scripts/release-notes.sh --out CHANGES.md
+
+      - name: Verify packaged artifacts include the bundled mihomo
+        run: |
+          set -euo pipefail
+          version=$(mise exec -- node -p "require('./nsh.json').version")
+          ls -l dist
+          for file in \
+            "dist/Clash-Verge-$version-linux-x86_64.tar.gz" \
+            "dist/Clash-Verge-$version-x86_64.AppImage" \
+            "dist/clash-verge_${version}_amd64.deb" \
+            "dist/Clash-Verge-$version-darwin-arm64.tar.gz" \
+            "dist/Clash-Verge-$version-windows-x86_64.zip" \
+            "dist/Clash-Verge-$version-windows-x86_64-setup.exe" \
+            "dist/Clash-Verge-$version-windows-x86_64.iss"; do
+            test -s "$file" || { echo "missing $file" >&2; exit 1; }
+          done
+
+          rm -rf .tmp/verify
+          mkdir -p .tmp/verify/macos .tmp/verify/windows .tmp/verify/linux
+          tar -xzf "dist/Clash-Verge-$version-darwin-arm64.tar.gz" -C .tmp/verify/macos
+          macos_exe=".tmp/verify/macos/Clash Verge.app/Contents/MacOS/ClashVerge"
+          test -s "$macos_exe"
+          test "$(stat -c%s "$macos_exe")" -gt 20000000
+          grep -a -q "v1.19.35" "$macos_exe"
+
+          python3 -m zipfile -e "dist/Clash-Verge-$version-windows-x86_64.zip" .tmp/verify/windows
+          windows_exe=".tmp/verify/windows/Clash Verge/ClashVerge.exe"
+          test -s "$windows_exe"
+          test "$(stat -c%s "$windows_exe")" -gt 20000000
+          grep -a -q "v1.19.35" "$windows_exe"
+
+          tar -xzf "dist/Clash-Verge-$version-linux-x86_64.tar.gz" -C .tmp/verify/linux
+          linux_exe=".tmp/verify/linux/Clash Verge/ClashVerge"
+          test -s "$linux_exe"
+          test "$(stat -c%s "$linux_exe")" -gt 20000000
+          grep -a -q "v1.19.35" "$linux_exe"
+          echo "all platform runners contain the bundled mihomo v1.19.35"
+
       - name: Generate and sign latest.json
         env:
           NSH_UPDATE_SIGNING_KEY: ${{ secrets.NSH_UPDATE_SIGNING_KEY }}
         run: |
+          set -euo pipefail
           if [ -z "${NSH_UPDATE_SIGNING_KEY:-}" ]; then
             echo "missing repository secret NSH_UPDATE_SIGNING_KEY (contents of \`nsh keygen\`'s .secret)" >&2
             exit 1
           fi
-          node scripts/update-manifest.mjs \
+          version=$(mise exec -- node -p "require('./nsh.json').version")
+          mise exec -- node scripts/update-manifest.mjs \
             --dist dist \
             --out dist \
             --notes CHANGES.md \
-            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
-          node scripts/update-manifest.mjs --verify --out dist
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${version}"
+          mise exec -- node scripts/update-manifest.mjs --verify --out dist
+          mise exec -- node -e '
+            const manifest = require("./dist/latest.json");
+            for (const key of ["linux-x86_64", "darwin-arm64", "windows-x86_64"]) {
+              if (!manifest.platforms[key]) throw new Error(`latest.json is missing platform ${key}`);
+            }
+            console.log(JSON.stringify(manifest.platforms, null, 2));
+          '
+
+      - name: Upload signed manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-manifest
+          path: |
+            dist/latest.json
+            dist/latest.json.sig
+            CHANGES.md
+          if-no-files-found: error
 
       - name: Publish the GitHub Release
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(node -p "require('./nsh.json').version")
+          set -euo pipefail
+          version=$(mise exec -- node -p "require('./nsh.json').version")
           artifacts=(
             "dist/Clash-Verge-$version-linux-x86_64.tar.gz"
             "dist/Clash-Verge-$version-x86_64.AppImage"
             "dist/clash-verge_${version}_amd64.deb"
+            "dist/Clash-Verge-$version-darwin-arm64.tar.gz"
+            "dist/Clash-Verge-$version-windows-x86_64.zip"
+            "dist/Clash-Verge-$version-windows-x86_64-setup.exe"
+            "dist/Clash-Verge-$version-windows-x86_64.iss"
             dist/latest.json
             dist/latest.json.sig
             CHANGES.md

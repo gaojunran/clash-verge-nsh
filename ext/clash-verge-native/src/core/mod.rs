@@ -57,6 +57,8 @@ mod logs;
 #[cfg(not(target_arch = "wasm32"))]
 mod manager;
 #[cfg(not(target_arch = "wasm32"))]
+mod mihomo_asset;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod ready;
 #[cfg(not(target_arch = "wasm32"))]
 mod spawn;

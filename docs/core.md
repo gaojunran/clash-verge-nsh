@@ -12,6 +12,7 @@
 | `core/mod.rs` | 门面：`CoreStatus`（TSX 看到的形状）、`cfg` 分支与同名导出 |
 | `core/binary.rs` | C0：二进制定位顺序 + `<core> -v` 版本解析 |
 | `core/bundled.rs` | C0：构建期内嵌的稳定版 mihomo，首次解析时释放到 `<home>/core/verge-mihomo` |
+| `core/mihomo_asset.rs` | C0：按 `(os, arch, alpha)` 映射 mihomo release 资产名的纯函数（`build.rs` 与下载器共用，带单测） |
 | `core/download.rs` | C0：从 MetaCubeX/mihomo releases 下载、解包、校验、发布 |
 | `core/guard.rs` | 系统级互斥：`reserve_sidecar()`、`release_after_exit()` |
 | `core/manager.rs` | `CoreManager` 单例：状态机、生命周期锁、退出监视、`start/stop/restart/reload` |
@@ -43,12 +44,21 @@
 
 ### 内嵌内核的构建与许可
 
-- 版本固定在 `ext/clash-verge-native/build.rs` 的 `MIHOMO_VERSION = "v1.19.35"`，与 C0 下载器
-  解析到的版本一致；`build.rs` 按 `target_os`/`target_arch` 选资产
-  （Linux x86_64：`mihomo-linux-amd64-v2-v1.19.35.gz`，约 22.7 MB 压缩），缓存到
-  `$XDG_CACHE_HOME/clash-verge-nsh/mihomo`（或 `NSH_MIHOMO_CACHE`），不进仓库。
-- 打包时 `scripts/package.sh` 在宿主机预取并校验 `-v` 等于 `v1.19.35`，设置 `NSH_MIHOMO_GZ` 与
-  `NSH_BUNDLED_CORE=1` 交给 `nsh package`；`NSH_CLASH_CORE` 仍可在运行时覆盖。
+- 版本固定为 `v1.19.35`（`core/mihomo_asset.rs` 的 `MIHOMO_VERSION`，`build.rs` 引用同一个常量），
+  与 C0 下载器解析到的版本一致；资产映射在纯函数
+  `mihomo_asset::release_asset_name(os, arch, alpha, version)`：
+  - Linux x86_64：`mihomo-linux-amd64-v2-v1.19.35.gz`；
+  - macOS arm64：`mihomo-darwin-arm64-go122-v1.19.35.gz`；
+  - macOS x86_64：`mihomo-darwin-amd64-v2-go122-v1.19.35.gz`；
+  - Windows x86_64：`mihomo-windows-amd64-v2-v1.19.35.zip`（解包走 `zip` 分支）。
+  `build.rs` 按 `CARGO_CFG_TARGET_OS`/`CARGO_CFG_TARGET_ARCH` 选取（与上游 `core_upgrade.rs`
+  及实际 MetaCubeX/mihomo v1.19.35 release 资产名一致，单测见 `core::mihomo_asset::tests`）；
+  缓存到 `$XDG_CACHE_HOME/clash-verge-nsh/mihomo`（或 `NSH_MIHOMO_CACHE`；Windows 无 HOME 时回退
+  `LOCALAPPDATA`），不进仓库。
+- 打包时 `scripts/package.sh` 在宿主机预取 Linux 资产并校验 `-v` 等于 `v1.19.35`，设置
+  `NSH_MIHOMO_GZ` 与 `NSH_BUNDLED_CORE=1` 交给 `nsh package`；macOS/Windows 由 CI 设置
+  `NSH_BUNDLED_CORE=1` 与 `NSH_MIHOMO_CACHE`，由 `build.rs` 下载对应资产并内嵌（失败即构建失败，
+  不会静默产出无内核包）；`NSH_CLASH_CORE` 仍可在运行时覆盖。
 - 运行时日志在首次释放时写 `core: extracted bundled mihomo v1.19.35 to <path>`，`corePath()` /
   设置页「内核路径」显示 `<home>/core/verge-mihomo`。
 - 许可：本项目 GPL-3.0 与 mihomo GPL-3.0 兼容；内置版本 `v1.19.35` 对应
