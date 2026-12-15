@@ -1018,12 +1018,24 @@ async function main() {
   run("swiftc", [path.join(AX_DIR, "benchctl.swift"), "-O", "-o", BENCH], { timeout: 180_000 });
   const screens = run(BENCH, ["screens"], { allowFailure: true }).stdout;
   log("screens:\n" + screens);
+  const host = {
+    macosVersion: run("sw_vers", ["-productVersion"], { allowFailure: true }).stdout.trim(),
+    macosBuild: run("sw_vers", ["-buildVersion"], { allowFailure: true }).stdout.trim(),
+    uname: run("uname", ["-a"], { allowFailure: true }).stdout.trim(),
+    cpu: run("sysctl", ["-n", "machdep.cpu.brand_string"], { allowFailure: true }).stdout.trim(),
+    memoryBytes: Number(run("sysctl", ["-n", "hw.memsize"], { allowFailure: true }).stdout.trim()) || null,
+    node: process.version,
+    gitSha: process.env.GITHUB_SHA || run("git", ["-C", ROOT, "rev-parse", "HEAD"], { allowFailure: true }).stdout.trim(),
+    oursVersion: JSON.parse(readFileSync(path.join(ROOT, "nsh.json"), "utf8")).version,
+  };
+  log(`host: ${JSON.stringify(host)}`);
   Object.assign(statePayload.meta, {
     samples: options.samples,
     idleSeconds: options.idleSeconds,
     scrollSeconds: options.scrollSeconds,
     smoke: options.smoke,
     screens,
+    host,
   });
   baselineWebkit = baselineWebkitPids();
   log(`baseline webkit pids: ${[...baselineWebkit].join(",") || "none"}`);
